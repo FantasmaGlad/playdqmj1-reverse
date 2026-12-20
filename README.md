@@ -1,17 +1,26 @@
 # playdqmj1-reverse
 
-Multi-region extraction tools, inspection CLI, and differential emulator test harness for Dragon Quest Monsters: Joker.
+Reverse-engineering and verification toolkit for PlayDQMJ1. It hosts multi-region ROM extraction, inspection utilities, headless analysis scripts, and differential tests.
 
-## License
+## Workspace
 
-MIT: [LICENSE](LICENSE).
+| Component | Role |
+| :--- | :--- |
+| `dqmj1-extract` | Multi-region ROM verification and asset extraction |
+| `dqmj1-inspect` | Binary format and archive inspection CLI |
+| `ghidra` | Automated headless analysis scripts |
+| `diff-harness` | Differential verification harness against DS ROM |
 
 ## Related
 
 | Repository | Role |
 | :--- | :--- |
-| [playdqmj1-core](https://github.com/FantasmaGlad/playdqmj1-core) | Deterministic core library, DS formats, simulation and binary protocol |
-| [playdqmj1-reverse](https://github.com/FantasmaGlad/playdqmj1-reverse) | Extraction CLI, inspection tools and differential emulator harness |
-| [playdqmj1-client](https://github.com/FantasmaGlad/playdqmj1-client) | Native and WebAssembly wgpu 3D client, DS audio synthesizer and CLI bridge |
-| [playdqmj1-server](https://github.com/FantasmaGlad/playdqmj1-server) | Self-hosted Rust multiplayer server, public OpenAPI service and DS WFC gateway |
-| [playdqmj1-web](https://github.com/FantasmaGlad/playdqmj1-web) | Static web shell and public leaderboard portal for play.dqmj1.wiki |
+| [playdqmj1-core](https://github.com/FantasmaGlad/playdqmj1-core) | Core formats, deterministic logic, and protocol |
+| [playdqmj1-reverse](https://github.com/FantasmaGlad/playdqmj1-reverse) | ROM extraction, inspection, and verification tools |
+| [playdqmj1-client](https://github.com/FantasmaGlad/playdqmj1-client) | Native and WebAssembly 3D and audio client |
+| [playdqmj1-server](https://github.com/FantasmaGlad/playdqmj1-server) | Multiplayer server, public API, and DS WFC gateway |
+| [playdqmj1-web](https://github.com/FantasmaGlad/playdqmj1-web) | Static web shell and public portal for play.dqmj1.wiki |
+
+## License
+
+MIT: [LICENSE](LICENSE).

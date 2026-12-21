@@ -1,4 +1,4 @@
-pub mod sha256;
+pub mod digest;
 pub mod unpack;
 pub mod verify;
 

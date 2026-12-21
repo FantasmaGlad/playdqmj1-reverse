@@ -1,70 +1,10 @@
 use playdqmj1_core::sim::{
-    ActionKind, ActionOutcome, BattleMode, MAX_SLOTS, MAX_TURN_EVENTS, PrngState, RESISTANCE_COUNT,
+    ActionKind, BattleMode, MAX_SLOTS, MAX_TURN_EVENTS, PrngState, RESISTANCE_COUNT,
 };
 
+pub use crate::outcome::TraceOutcome;
+
 pub const TRACE_FORMAT_V1: &str = "dqmj1-trace-v1";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TraceOutcome {
-    HitDamage,
-    CriticalDamage,
-    Absorbed,
-    Bounced,
-    Immune,
-    Guarded,
-    TensionUp,
-    Healed,
-    CuredStatus,
-    SkippedDead,
-}
-
-impl TraceOutcome {
-    pub fn parse(raw: &str) -> Result<Self, String> {
-        match raw {
-            "hit_damage" => Ok(Self::HitDamage),
-            "critical_damage" => Ok(Self::CriticalDamage),
-            "absorbed" => Ok(Self::Absorbed),
-            "bounced" => Ok(Self::Bounced),
-            "immune" => Ok(Self::Immune),
-            "guarded" => Ok(Self::Guarded),
-            "tension_up" => Ok(Self::TensionUp),
-            "healed" => Ok(Self::Healed),
-            "cured_status" => Ok(Self::CuredStatus),
-            "skipped_dead" => Ok(Self::SkippedDead),
-            _ => Err(format!("unknown outcome: {raw}")),
-        }
-    }
-
-    pub const fn from_action_outcome(outcome: ActionOutcome) -> (Self, u16) {
-        match outcome {
-            ActionOutcome::HitDamage { amount } => (Self::HitDamage, amount),
-            ActionOutcome::CriticalDamage { amount } => (Self::CriticalDamage, amount),
-            ActionOutcome::Absorbed { amount } => (Self::Absorbed, amount),
-            ActionOutcome::Bounced { amount } => (Self::Bounced, amount),
-            ActionOutcome::Immune => (Self::Immune, 0),
-            ActionOutcome::Guarded => (Self::Guarded, 0),
-            ActionOutcome::TensionUp { stage } => (Self::TensionUp, stage as u16),
-            ActionOutcome::Healed { amount } => (Self::Healed, amount),
-            ActionOutcome::CuredStatus => (Self::CuredStatus, 0),
-            _ => (Self::SkippedDead, 0),
-        }
-    }
-
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::HitDamage => "hit_damage",
-            Self::CriticalDamage => "critical_damage",
-            Self::Absorbed => "absorbed",
-            Self::Bounced => "bounced",
-            Self::Immune => "immune",
-            Self::Guarded => "guarded",
-            Self::TensionUp => "tension_up",
-            Self::Healed => "healed",
-            Self::CuredStatus => "cured_status",
-            Self::SkippedDead => "skipped_dead",
-        }
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TraceSlot {

@@ -150,3 +150,67 @@ fn rejects_malformed_trace_inputs_without_panicking() {
     );
     assert!(parse_trace(&dup).is_err());
 }
+
+#[test]
+fn every_action_outcome_maps_to_a_distinct_parsable_trace_outcome() -> Result<(), String> {
+    use dqmj1_inspect::trace::TraceOutcome;
+    use playdqmj1_core::sim::{ActionOutcome, StatKind};
+    let outcomes = [
+        ActionOutcome::HitDamage { amount: 1 },
+        ActionOutcome::CriticalDamage { amount: 2 },
+        ActionOutcome::Absorbed { amount: 3 },
+        ActionOutcome::Bounced { amount: 4 },
+        ActionOutcome::Immune,
+        ActionOutcome::Guarded,
+        ActionOutcome::TensionUp { stage: 1 },
+        ActionOutcome::Healed { amount: 5 },
+        ActionOutcome::CuredStatus,
+        ActionOutcome::StatChanged {
+            stat: StatKind::Attack,
+            stage: -1,
+        },
+        ActionOutcome::StatChanged {
+            stat: StatKind::Defense,
+            stage: 1,
+        },
+        ActionOutcome::StatChanged {
+            stat: StatKind::Agility,
+            stage: 2,
+        },
+        ActionOutcome::StatChanged {
+            stat: StatKind::Wisdom,
+            stage: -2,
+        },
+        ActionOutcome::Evaded,
+        ActionOutcome::StatusBlocked,
+        ActionOutcome::PoisonTick { amount: 6 },
+        ActionOutcome::ScoutAttempt {
+            percent_bp: 2_500,
+            succeeded: true,
+        },
+        ActionOutcome::ScoutAttempt {
+            percent_bp: 2_500,
+            succeeded: false,
+        },
+        ActionOutcome::SkippedDead,
+    ];
+    let mut names = std::collections::BTreeSet::new();
+    for outcome in outcomes {
+        let (mapped, _) = TraceOutcome::from_action_outcome(outcome);
+        assert_eq!(TraceOutcome::parse(mapped.as_str())?, mapped);
+        assert!(
+            names.insert(mapped.as_str()),
+            "{} mapped twice",
+            mapped.as_str()
+        );
+    }
+    assert_eq!(
+        TraceOutcome::from_action_outcome(ActionOutcome::StatChanged {
+            stat: StatKind::Attack,
+            stage: -1
+        })
+        .1,
+        0xFF
+    );
+    Ok(())
+}

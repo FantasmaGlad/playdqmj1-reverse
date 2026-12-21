@@ -187,6 +187,7 @@ def run_gdb_session(
     with tempfile.NamedTemporaryFile("w", suffix=".gdb", delete=False) as tf:
         tf.write(build_gdb_script(port))
         gdb_script_path = Path(tf.name)
+    emu: subprocess.Popen[str] | None = None
     try:
         emu = subprocess.Popen(
             [
@@ -221,6 +222,9 @@ def run_gdb_session(
         emu_out, _ = emu.communicate(timeout=20)
         return emu_out, gdb.stdout
     finally:
+        if emu is not None and emu.poll() is None:
+            emu.kill()
+            emu.communicate()
         os.unlink(gdb_script_path)
 
 

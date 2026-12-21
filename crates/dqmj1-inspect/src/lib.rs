@@ -4,6 +4,7 @@ use playdqmj1_core::formats::audio::Sdat;
 use playdqmj1_core::nds::{FpkArchive, NdsError, Rom};
 use playdqmj1_core::save::SaveSlot;
 
+pub mod eval;
 pub mod trace;
 pub mod verify;
 

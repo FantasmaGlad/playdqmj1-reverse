@@ -4,6 +4,11 @@ use playdqmj1_core::formats::audio::Sdat;
 use playdqmj1_core::nds::{FpkArchive, NdsError, Rom};
 use playdqmj1_core::save::SaveSlot;
 
+pub mod trace;
+pub mod verify;
+
+pub const CORE_REV: &str = env!("PLAYDQMJ1_CORE_REV");
+
 pub fn format_header(rom: &Rom<'_>) -> String {
     let hdr = rom.header();
     let mut out = String::new();

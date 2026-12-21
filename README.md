@@ -7,9 +7,9 @@ Reverse-engineering and verification toolkit for PlayDQMJ1. It hosts multi-regio
 | Component | Role |
 | :--- | :--- |
 | `dqmj1-extract` | Multi-region ROM verification and asset extraction |
-| `dqmj1-inspect` | Binary format and archive inspection CLI |
+| `dqmj1-inspect` | Binary format inspection, battle trace verification, and formula CLI |
 | `ghidra` | Automated headless analysis scripts |
-| `diff-harness` | Differential verification harness against DS ROM |
+| `diff-harness` | ARM9/Overlay 1 Unicorn and emulator differential verification harness |
 
 ## Related
 

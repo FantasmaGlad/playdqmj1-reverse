@@ -3,14 +3,17 @@ use std::fs;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
+use dqmj1_inspect::eval::{
+    eval_formula_cli, eval_init_cli, eval_init_sort_cli, eval_item_cli, eval_scout_cli,
+};
 use dqmj1_inspect::trace::parse_trace;
-use dqmj1_inspect::verify::{eval_formula_cli, format_trace_report};
+use dqmj1_inspect::verify::format_trace_report;
 use dqmj1_inspect::{
     format_files, format_fpk, format_header, format_overlays, format_sdat, sample_save_slot_bytes,
 };
 use playdqmj1_core::nds::Rom;
 
-const USAGE: &str = "usage: dqmj1-inspect <header|overlays|files|fpk|sdat|emit-sample-save|verify-battle-trace|eval-formula> [rom.nds] [args...]";
+const USAGE: &str = "usage: dqmj1-inspect <header|overlays|files|fpk|sdat|emit-sample-save|verify-battle-trace|eval-formula|eval-item|eval-scout|eval-init|eval-init-sort> [rom.nds] [args...]";
 
 fn run_with_rom(cmd: &str, rom: &Rom<'_>, rest: &[String]) -> Result<(), String> {
     match cmd {
@@ -42,6 +45,10 @@ fn run_with_rom(cmd: &str, rom: &Rom<'_>, rest: &[String]) -> Result<(), String>
             print!("{}", format_trace_report(rom, &trace)?);
         }
         "eval-formula" => print!("{}", eval_formula_cli(rom, rest)?),
+        "eval-item" => print!("{}", eval_item_cli(rom, rest)?),
+        "eval-scout" => print!("{}", eval_scout_cli(rest)?),
+        "eval-init" => print!("{}", eval_init_cli(rom, rest)?),
+        "eval-init-sort" => print!("{}", eval_init_sort_cli(rest)?),
         _ => return Err(USAGE.to_owned()),
     }
     Ok(())

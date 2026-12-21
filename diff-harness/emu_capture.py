@@ -8,36 +8,7 @@ import tempfile
 import time
 from pathlib import Path
 
-SCENARIO_INPUTS: dict[str, list[str]] = {
-    "fight": [
-        "keys ffe",
-        "step 4",
-        "keys fff",
-        "step 450",
-    ],
-    "defend": [
-        "keys f7f",
-        "step 4",
-        "keys fff",
-        "step 15",
-        "keys ffe",
-        "step 4",
-        "keys fff",
-        "step 20",
-        "keys f7f",
-        "step 4",
-        "keys fff",
-        "step 15",
-        "keys ffe",
-        "step 4",
-        "keys fff",
-        "step 20",
-        "keys ffe",
-        "step 4",
-        "keys fff",
-        "step 450",
-    ],
-}
+from emu_scenarios import SCENARIO_INPUTS, build_gdb_script
 
 SLOT_BASE = 0x0221D438
 SLOT_STRIDE = 0x1F8
@@ -72,6 +43,8 @@ def parse_slots(raw: bytes) -> list[dict[str, object]]:
                 "level": block[0x85],
                 "hp": hp,
                 "max_hp": max_hp,
+                "init_hp": struct.unpack_from("<H", block, 0x1DA)[0],
+                "scout_rate": block[0x1D8],
                 "mp": mp,
                 "max_mp": max_mp,
                 "atk": atk,
@@ -81,55 +54,11 @@ def parse_slots(raw: bytes) -> list[dict[str, object]]:
                 "guard": (block[0x1DD] >> 1) & 1,
                 "wake": 1 if block[0x1CF] != 0 else 0,
                 "barrier": 0,
-                "tension": 0,
+                "tension": block[0x1F4] & 7,
                 "res": list(block[0x63 : 0x63 + RES_COUNT]),
             }
         )
     return slots
-
-
-def build_gdb_script(port: int) -> str:
-    return (
-        "set pagination off\n"
-        "set confirm off\n"
-        "set architecture arm\n"
-        f"target remote 127.0.0.1:{port}\n"
-        "b *0x02188b9c\n"
-        "commands\n"
-        "silent\n"
-        'printf "ACT_START atk=%d tgt=%d tokugi=%d mode=%d prng=0x%x:0x%x '
-        'hp0=%d hp4=%d mp0=%d mp4=%d g0=%d g4=%d w0=%d w4=%d\\n", '
-        "*(unsigned char*)0x0221e408, *(unsigned char*)0x0221e409, "
-        "*(unsigned char*)0x0221e40a, *(unsigned char*)0x0221e400, "
-        "*(unsigned int*)0x0209a764, *(unsigned int*)0x0209a768, "
-        "*(unsigned short*)0x0221d4ce, *(unsigned short*)0x0221dcae, "
-        "*(unsigned short*)0x0221d4d2, *(unsigned short*)0x0221dcb2, "
-        "(*(unsigned char*)0x0221d615 >> 1) & 1, (*(unsigned char*)0x0221ddf5 >> 1) & 1, "
-        "*(unsigned char*)0x0221d607, *(unsigned char*)0x0221dde7\n"
-        "c\n"
-        "end\n"
-        "b *0x02188bcc\n"
-        "commands\n"
-        "silent\n"
-        'printf "ACT_DONE prng=0x%x:0x%x r0_t=%d r0_v=%d r4_t=%d r4_v=%d g0=%d g4=%d\\n", '
-        "*(unsigned int*)0x0209a764, *(unsigned int*)0x0209a768, "
-        "*(unsigned char*)0x0221d2c0, *(short*)0x0221d2c2, "
-        "*(unsigned char*)0x0221d2e0, *(short*)0x0221d2e2, "
-        "(*(unsigned char*)0x0221d615 >> 1) & 1, (*(unsigned char*)0x0221ddf5 >> 1) & 1\n"
-        "c\n"
-        "end\n"
-        "b *0x0219638c\n"
-        "commands\n"
-        "silent\n"
-        'printf "APPLY_HP tgt=%d hp0=%d hp4=%d r0_v=%d r4_v=%d g0=%d g4=%d\\n", '
-        "$r0, *(unsigned short*)0x0221d4ce, *(unsigned short*)0x0221dcae, "
-        "*(short*)0x0221d2c2, *(short*)0x0221d2e2, "
-        "(*(unsigned char*)0x0221d615 >> 1) & 1, (*(unsigned char*)0x0221ddf5 >> 1) & 1\n"
-        "c\n"
-        "end\n"
-        "c\n"
-        "quit\n"
-    )
 
 
 def parse_kv_line(line: str) -> dict[str, str]:
@@ -158,9 +87,15 @@ def parse_gdb_events(gdb_stdout: str) -> list[dict[str, object]]:
             tgt = int(cur["target"])
             cur["prng_after"] = kv["prng"]
             cur["guard_after"] = {0: int(kv["g0"]), 4: int(kv["g4"])}
-            if int(cur["tokugi"]) == 218:
+            tokugi = int(cur["tokugi"])
+            if tokugi == 218:
                 cur["outcome"] = "guarded"
                 cur["amount"] = 0
+                cur["target_hp_after"] = cur["hp"][tgt]
+                cur["target_wake_after"] = cur["wake"][tgt]
+            elif tokugi == 220:
+                cur["outcome"] = "tension_up"
+                cur["amount"] = int(kv["r0_v"] if tgt == 0 else kv["r4_v"])
                 cur["target_hp_after"] = cur["hp"][tgt]
                 cur["target_wake_after"] = cur["wake"][tgt]
             else:
@@ -176,6 +111,27 @@ def parse_gdb_events(gdb_stdout: str) -> list[dict[str, object]]:
             cur["target_wake_after"] = 0 if amt > 0 else cur["wake"][tgt]
             cur["guard_after"] = {0: int(kv["g0"]), 4: int(kv["g4"])}
     return actions
+
+
+def parse_scout_events(gdb_stdout: str) -> dict[str, object]:
+    ev: dict[str, object] = {}
+    for raw in gdb_stdout.splitlines():
+        if raw.startswith("SCOUT_CALC "):
+            kv = parse_kv_line(raw)
+            ev["dmg"] = int(kv["dmg"])
+            ev["rate"] = int(kv["rate"])
+            ev["init_hp"] = int(kv["init_hp"])
+            ev["hp"] = int(kv["hp"])
+            ev["max_hp"] = int(kv["max_hp"])
+        elif raw.startswith("SCOUT_BP "):
+            ev["bp"] = int(parse_kv_line(raw)["bp"])
+        elif raw.startswith("SCOUT_ROLL "):
+            kv = parse_kv_line(raw)
+            ev["rounded_bp"] = int(kv["rounded_bp"])
+            ev["roll_prng"] = kv["prng"]
+        elif raw.startswith("SCOUT_RESULT "):
+            ev["ok"] = int(parse_kv_line(raw)["ok"])
+    return ev
 
 
 def format_trace_v1(
@@ -218,7 +174,8 @@ def format_trace_v1(
     lines.append("post_turn=1")
     for s in post_slots:
         lines.append(
-            f"post_slot={s['slot']} hp={s['hp']} mp={s['mp']} guard={s['guard']} wake={s['wake']}"
+            f"post_slot={s['slot']} hp={s['hp']} mp={s['mp']} guard={s['guard']} "
+            f"wake={s['wake']} tension={s['tension']}"
         )
     return "\n".join(lines) + "\n"
 
@@ -275,8 +232,8 @@ def capture_scenario(
     scenario: str,
     out_path: Path,
 ) -> None:
-    if scenario not in SCENARIO_INPUTS:
-        raise RuntimeError(f"unsupported scenario: {scenario}")
+    if scenario not in SCENARIO_INPUTS or scenario == "scout":
+        raise RuntimeError(f"unsupported trace scenario: {scenario}")
     emu_out, gdb_out = run_gdb_session(emu_bin, gdb_bin, rom_path, savestate_path, scenario)
     mem_dumps = [
         bytes.fromhex(line.split()[2])
@@ -295,3 +252,22 @@ def capture_scenario(
         actions,
     )
     out_path.write_text(trace_text, encoding="utf-8")
+
+
+def capture_scout_scenario(
+    emu_bin: str, gdb_bin: str, rom_path: Path, savestate_path: Path
+) -> dict[str, object]:
+    emu_out, gdb_out = run_gdb_session(emu_bin, gdb_bin, rom_path, savestate_path, "scout")
+    mem_dumps = [
+        bytes.fromhex(line.split()[2])
+        for line in emu_out.splitlines()
+        if line.startswith("MEM 0x221d438 ")
+    ]
+    if not mem_dumps:
+        raise RuntimeError("scout capture did not produce combatant RAM dump")
+    scout = parse_scout_events(gdb_out)
+    for key in ("dmg", "bp", "rounded_bp", "roll_prng", "ok"):
+        if key not in scout:
+            raise RuntimeError(f"scout capture missing {key}")
+    scout["pre_slots"] = parse_slots(mem_dumps[0])
+    return scout

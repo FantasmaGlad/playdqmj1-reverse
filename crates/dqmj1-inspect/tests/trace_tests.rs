@@ -10,6 +10,7 @@ fn synthetic_tables() -> (Vec<u8>, Vec<u8>) {
     dmg[0] = 0;
     dmg[8] = 2;
     dmg[218 * 8] = 1;
+    dmg[220 * 8] = 177;
 
     let mut tok = vec![0u8; 256 * 40];
     tok[28..32].copy_from_slice(&0x03B1_EF61u32.to_le_bytes());
@@ -17,6 +18,8 @@ fn synthetic_tables() -> (Vec<u8>, Vec<u8>) {
     tok[34..36].copy_from_slice(&0x0003u16.to_le_bytes());
     tok[218 * 40 + 28..218 * 40 + 32].copy_from_slice(&0x0002_0810u32.to_le_bytes());
     tok[218 * 40 + 32..218 * 40 + 34].copy_from_slice(&0xFFFFu16.to_le_bytes());
+    tok[220 * 40 + 28..220 * 40 + 32].copy_from_slice(&0x0002_0800u32.to_le_bytes());
+    tok[220 * 40 + 32..220 * 40 + 34].copy_from_slice(&0xFFFFu16.to_le_bytes());
     (dmg, tok)
 }
 
@@ -56,6 +59,24 @@ post_slot=0 hp=28 mp=12 guard=0 wake=0
 post_slot=4 hp=6 mp=0 guard=0 wake=1
 ";
 
+const VALID_PSYCHE_UP_TRACE: &str = "\
+format=dqmj1-trace-v1
+rom_game_code=AJRP
+mode=0
+turn_before=0
+player_side_bit=0
+enemy_side_bit=4
+prng_solo_before=0x40a2:0x06b5028a
+prng_synced_before=0x0:0x0
+slot=0 side=0 species=144 level=1 hp=29/29 mp=12/12 atk=16 def=8 agi=11 wis=8 guard=0 wake=1 barrier=0 tension=0 res=0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
+slot=4 side=1 species=1 level=1 hp=6/8 mp=0/0 atk=8 def=5 agi=10 wis=12 guard=0 wake=1 barrier=0 tension=0 res=0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
+action actor=0 target=0 tokugi=220 crit=0 prng_before=0x40a2:0x06b5028a prng_after=0x40a2:0x06b5028a outcome=tension_up amount=1 target_hp=29 actor_mp=12 target_guard=0 target_wake=1
+action actor=4 target=0 tokugi=0 crit=0 prng_before=0x40f5:0xd14547a9 prng_after=0x40f7:0x86409c6e outcome=hit_damage amount=3 target_hp=26 actor_mp=0 target_guard=0 target_wake=0
+post_turn=1
+post_slot=0 hp=26 mp=12 guard=0 wake=0 tension=1
+post_slot=4 hp=6 mp=0 guard=0 wake=1 tension=0
+";
+
 #[test]
 fn verifies_valid_attack_and_defend_traces_and_exposes_core_rev() -> Result<(), String> {
     assert_eq!(CORE_REV.len(), 40);
@@ -74,6 +95,11 @@ fn verifies_valid_attack_and_defend_traces_and_exposes_core_rev() -> Result<(), 
     let defend_report = verify_battle_trace(&rules, &defend)?;
     assert_eq!(defend_report.actions_verified, 2);
     assert_eq!(defend_report.turn_after, 1);
+
+    let psyche = parse_trace(VALID_PSYCHE_UP_TRACE)?;
+    let psyche_report = verify_battle_trace(&rules, &psyche)?;
+    assert_eq!(psyche_report.actions_verified, 2);
+    assert_eq!(psyche_report.turn_after, 1);
     Ok(())
 }
 
@@ -106,6 +132,12 @@ fn rejects_voluntary_divergences_with_field_diagnostics() -> Result<(), String> 
             "missing field {expected_field} in error: {err}"
         );
     }
+    let bad_tension = VALID_PSYCHE_UP_TRACE.replacen("tension=1", "tension=0", 1);
+    let trace = parse_trace(&bad_tension)?;
+    let Err(err) = verify_battle_trace(&rules, &trace) else {
+        return Err("expected divergence for tension".to_owned());
+    };
+    assert!(err.contains("divergence") && err.contains("tension"));
     Ok(())
 }
 

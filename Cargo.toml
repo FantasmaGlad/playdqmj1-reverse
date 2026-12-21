@@ -12,7 +12,7 @@ license = "MIT"
 repository = "https://github.com/FantasmaGlad/playdqmj1-reverse"
 
 [workspace.dependencies]
-playdqmj1-core = { version = "0.1.0", git = "https://github.com/FantasmaGlad/playdqmj1-core", rev = "4f287c695b7b4baa40771f36f2a567f5e128b0d4" }
+playdqmj1-core = { version = "0.1.0", git = "https://github.com/FantasmaGlad/playdqmj1-core", rev = "9475b103b85f4987be84f2d50750850bdebdd9f7" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

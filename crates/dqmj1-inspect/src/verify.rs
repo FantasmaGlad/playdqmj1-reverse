@@ -1,14 +1,12 @@
 use std::fmt::Write as _;
 
-use playdqmj1_core::formats::tables::growth::DamageTable;
+use playdqmj1_core::formats::tables::growth::{DamageItemTable, DamageTable};
+use playdqmj1_core::formats::tables::item::ItemTable;
 use playdqmj1_core::formats::tables::skill::TokugiTable;
 use playdqmj1_core::nds::Rom;
-use playdqmj1_core::sim::damage::{
-    apply_resistance_and_guard, eval_critical_base, eval_physical_base, eval_spell_base,
-};
 use playdqmj1_core::sim::{
-    BattleMode, BattlePrng, BattleRules, BattleState, Combatant, CombatantFlags, EventBuffer,
-    PrngState, ResistanceOutcome, SlotAction, end_turn, resolve_action,
+    BattlePrng, BattleRules, BattleState, Combatant, CombatantFlags, EventBuffer, PrngState,
+    SlotAction, end_turn, resolve_action,
 };
 
 use crate::CORE_REV;
@@ -47,6 +45,7 @@ fn slot_to_combatant(slot: &TraceSlot) -> Combatant {
         barrier_level: slot.barrier_level,
         tension_stage: slot.tension_stage,
         element_boost_mask: 0,
+        ..Combatant::default()
     }
 }
 
@@ -206,6 +205,14 @@ fn verify_post_slot(state: &BattleState, expected: TracePostSlot) -> Result<(), 
             expected.slot, expected.wake_on_damage
         ));
     }
+    if let Some(expected_tension) = expected.tension_stage
+        && got.tension_stage != expected_tension
+    {
+        return Err(format!(
+            "divergence at post_slot {} field tension: expected {expected_tension}, got {}",
+            expected.slot, got.tension_stage
+        ));
+    }
     Ok(())
 }
 
@@ -249,7 +256,19 @@ pub fn parse_rom_rules<'a>(rom: &'a Rom<'a>) -> Result<BattleRules<'a>, String> 
         .map_err(|err| format!("nds error: {err}"))?;
     let dmg = DamageTable::parse(dmg_raw).map_err(|err| format!("damage table error: {err}"))?;
     let tok = TokugiTable::parse(tok_raw).map_err(|err| format!("tokugi table error: {err}"))?;
-    Ok(BattleRules::new(dmg, tok))
+    let mut rules = BattleRules::new(dmg, tok);
+    if let (Some(di_res), Some(it_res)) = (
+        fs.file_by_path("DamageItemTbl.bin"),
+        fs.file_by_path("ItemTbl.bin"),
+    ) {
+        let di_raw = di_res.map_err(|err| format!("nds error: {err}"))?;
+        let it_raw = it_res.map_err(|err| format!("nds error: {err}"))?;
+        let dmg_items = DamageItemTable::parse(di_raw)
+            .map_err(|err| format!("damage item table error: {err}"))?;
+        let items = ItemTable::parse(it_raw).map_err(|err| format!("item table error: {err}"))?;
+        rules = rules.with_items(dmg_items, items);
+    }
+    Ok(rules)
 }
 
 pub fn format_trace_report(rom: &Rom<'_>, trace: &BattleTrace) -> Result<String, String> {
@@ -271,118 +290,4 @@ pub fn format_trace_report(rom: &Rom<'_>, trace: &BattleTrace) -> Result<String,
     let _ = writeln!(out, "post_digest={:#018x}", report.post_digest);
     let _ = writeln!(out, "status=OK");
     Ok(out)
-}
-
-fn parse_arg_u32(args: &[String], idx: usize) -> Result<u32, String> {
-    let raw = args
-        .get(idx)
-        .ok_or_else(|| format!("missing argument at index {idx}"))?;
-    if let Some(hex) = raw.strip_prefix("0x").or_else(|| raw.strip_prefix("0X")) {
-        u32::from_str_radix(hex, 16).map_err(|_| format!("invalid hex: {raw}"))
-    } else {
-        raw.parse::<u32>()
-            .map_err(|_| format!("invalid integer: {raw}"))
-    }
-}
-
-fn parse_arg_u16(args: &[String], idx: usize) -> Result<u16, String> {
-    u16::try_from(parse_arg_u32(args, idx)?).map_err(|_| format!("u16 overflow at index {idx}"))
-}
-
-fn parse_arg_u8(args: &[String], idx: usize) -> Result<u8, String> {
-    u8::try_from(parse_arg_u32(args, idx)?).map_err(|_| format!("u8 overflow at index {idx}"))
-}
-
-fn build_formula_pair(args: &[String]) -> Result<(Combatant, Combatant, BattlePrng), String> {
-    let atk = parse_arg_u16(args, 1)?;
-    let def = parse_arg_u16(args, 2)?;
-    let attacker = Combatant {
-        flags: CombatantFlags::new(CombatantFlags::ACTIVE),
-        side: 0,
-        level: parse_arg_u8(args, 4)?,
-        hp: 100,
-        max_hp: 100,
-        mp: 50,
-        max_mp: 50,
-        attack: atk,
-        defense: def,
-        wisdom: parse_arg_u16(args, 3)?,
-        tension_stage: parse_arg_u8(args, 5)?,
-        ..Combatant::default()
-    };
-    let defender = Combatant {
-        flags: CombatantFlags::new(CombatantFlags::ACTIVE),
-        side: 1,
-        hp: 100,
-        max_hp: 100,
-        defense: def,
-        resistances: [parse_arg_u8(args, 7)?; 20],
-        ..Combatant::default()
-    };
-    let seed = PrngState::new(parse_arg_u32(args, 8)?, parse_arg_u32(args, 9)?);
-    Ok((attacker, defender, BattlePrng::new(seed, seed)))
-}
-
-const fn resistance_outcome_parts(res: ResistanceOutcome) -> (&'static str, i16) {
-    match res {
-        ResistanceOutcome::Damage(v) => ("damage", v),
-        ResistanceOutcome::Immune => ("immune", 0),
-        ResistanceOutcome::Bounced(v) => ("bounced", v),
-        ResistanceOutcome::Absorbed(v) => ("absorbed", v),
-    }
-}
-
-pub fn eval_formula_cli(rom: &Rom<'_>, args: &[String]) -> Result<String, String> {
-    if args.len() != 10 {
-        return Err(
-            "usage: dqmj1-inspect eval-formula <rom.nds> <phys|crit|spell> <atk> <def> <wis> <lvl> <tension> <tokugi> <res_tier> <prng_cnt> <prng_val>"
-                .to_owned(),
-        );
-    }
-    let rules = parse_rom_rules(rom)?;
-    let profile = rules
-        .tokugi_profile(parse_arg_u8(args, 6)?)
-        .map_err(|err| format!("profile error: {err}"))?;
-    let (attacker, defender, mut prng) = build_formula_pair(args)?;
-    let raw = match args[0].as_str() {
-        "phys" => eval_physical_base(
-            &attacker,
-            &defender,
-            &profile,
-            BattleMode::WifiSynced,
-            0,
-            &mut prng,
-        ),
-        "crit" => eval_critical_base(
-            &attacker,
-            &defender,
-            &profile,
-            BattleMode::WifiSynced,
-            0,
-            4,
-            &mut prng,
-        ),
-        "spell" => eval_spell_base(
-            &attacker,
-            &defender,
-            &profile,
-            BattleMode::WifiSynced,
-            0,
-            4,
-            &mut prng,
-        ),
-        other => return Err(format!("unknown formula kind: {other}")),
-    };
-    let (res_kind, final_val) = resistance_outcome_parts(apply_resistance_and_guard(
-        raw,
-        &defender,
-        &profile,
-        BattleMode::WifiSynced,
-        4,
-        0,
-    ));
-    Ok(format!(
-        "core_rev={CORE_REV} raw={raw} outcome={res_kind} final={final_val} prng_cnt={:#x} prng_val={:#x}\n",
-        prng.synced.counter, prng.synced.value
-    ))
 }

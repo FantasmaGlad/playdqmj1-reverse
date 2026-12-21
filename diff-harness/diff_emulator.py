@@ -9,11 +9,11 @@ import sys
 import tempfile
 from pathlib import Path
 
-from emu_capture import capture_scenario
+from emu_capture import capture_scenario, capture_scout_scenario
 
 USAGE = (
     "usage: diff_emulator.py <rom.nds> [--smoke] "
-    "[--capture <state.mln> --scenario <fight|defend> --out <trace.txt>] "
+    "[--capture <state.mln> --scenario <fight|defend|psyche_up> --out <trace.txt>] "
     "[--verify <trace.txt> [--check-divergence]] "
     "[--battle-roundtrip <state.mln>]"
 )
@@ -29,22 +29,9 @@ def detect_emulators() -> dict[str, str | None]:
     }
 
 
-def run_inspect_verify(
-    repo_root: Path, rom_path: Path, trace_path: Path
-) -> subprocess.CompletedProcess[str]:
+def run_inspect_cmd(repo_root: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [
-            "cargo",
-            "run",
-            "--quiet",
-            "--locked",
-            "-p",
-            "dqmj1-inspect",
-            "--",
-            "verify-battle-trace",
-            str(rom_path),
-            str(trace_path),
-        ],
+        ["cargo", "run", "--quiet", "--locked", "-p", "dqmj1-inspect", "--", *args],
         cwd=str(repo_root),
         capture_output=True,
         text=True,
@@ -68,13 +55,17 @@ def mutate_trace_for_divergence(raw: str) -> list[tuple[str, str]]:
     if hp_match:
         slot, val = hp_match.group(1), int(hp_match.group(2)) + 1
         mutated.append(("post_slot_hp", raw.replace(hp_match.group(0), f"post_slot={slot} hp={val}", 1)))
+    ten_match = re.search(r"(post_slot=\d+[^\n]*tension=)(\d+)", raw)
+    if ten_match:
+        val = 0 if int(ten_match.group(2)) > 0 else 1
+        mutated.append(("post_slot_tension", raw.replace(ten_match.group(0), f"{ten_match.group(1)}{val}", 1)))
     return mutated
 
 
 def verify_trace_file(
     repo_root: Path, rom_path: Path, trace_path: Path, check_divergence: bool
 ) -> None:
-    proc = run_inspect_verify(repo_root, rom_path, trace_path)
+    proc = run_inspect_cmd(repo_root, ["verify-battle-trace", str(rom_path), str(trace_path)])
     if proc.returncode != 0:
         raise RuntimeError(f"trace verification failed: {proc.stderr.strip()}")
     print(proc.stdout.strip())
@@ -87,12 +78,53 @@ def verify_trace_file(
         for name, content in cases:
             mut_path = Path(tmp) / f"mut_{name}.txt"
             mut_path.write_text(content, encoding="utf-8")
-            bad = run_inspect_verify(repo_root, rom_path, mut_path)
+            bad = run_inspect_cmd(repo_root, ["verify-battle-trace", str(rom_path), str(mut_path)])
             if bad.returncode == 0 or "divergence" not in bad.stderr:
                 raise RuntimeError(
                     f"voluntary divergence {name} was not rejected: rc={bad.returncode} err={bad.stderr}"
                 )
             print(f"divergence.{name}=REJECTED ({bad.stderr.strip()})")
+
+
+def verify_scout_capture(
+    repo_root: Path, rom_path: Path, scout: dict[str, object], check_divergence: bool
+) -> None:
+    slots = {int(s["slot"]): s for s in scout["pre_slots"]}
+    atk, tgt = slots[0], slots[4]
+    roll_cnt, roll_val = str(scout["roll_prng"]).split(":", 1)
+    proc = run_inspect_cmd(
+        repo_root,
+        [
+            "eval-scout",
+            str(rom_path),
+            str(scout["dmg"]),
+            str(atk["atk"]),
+            str(tgt["atk"]),
+            str(scout["hp"]),
+            str(scout["max_hp"]),
+            str(scout["init_hp"]),
+            str(scout["rate"]),
+            "0",
+            roll_cnt,
+            roll_val,
+            "0",
+        ],
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"eval-scout failed: {proc.stderr.strip()}")
+    got = dict(tok.split("=", 1) for tok in proc.stdout.strip().split())
+    expected = (int(scout["bp"]), int(scout["rounded_bp"]), int(scout["ok"]))
+    actual = (int(got["bp"]), int(got["rounded_bp"]), int(got["ok"]))
+    if actual != expected:
+        raise RuntimeError(f"scout divergence: expected {expected}, got {actual} ({proc.stdout.strip()})")
+    print(f"{proc.stdout.strip()} status=OK")
+    if check_divergence:
+        if actual[0] == expected[0] + 1:
+            raise RuntimeError("scout_bp divergence check failed")
+        print(f"divergence.scout_bp=REJECTED (expected {expected[0] + 1}, got {actual[0]})")
+        if actual[2] == (1 - expected[2]):
+            raise RuntimeError("scout_ok divergence check failed")
+        print(f"divergence.scout_ok=REJECTED (expected {1 - expected[2]}, got {actual[2]})")
 
 
 def run_smoke(found: dict[str, str | None]) -> int:
@@ -137,11 +169,14 @@ def run_battle_roundtrip(
 ) -> int:
     emu_bin, gdb_bin = require_capture_tools(found)
     with tempfile.TemporaryDirectory() as tmp:
-        for scen in ("fight", "defend"):
+        for scen in ("fight", "defend", "psyche_up"):
             out_path = Path(tmp) / f"turn1_{scen}.txt"
             capture_scenario(emu_bin, gdb_bin, rom_path, state_path, scen, out_path)
             print(f"scenario={scen}")
             verify_trace_file(repo_root, rom_path, out_path, True)
+        print("scenario=scout")
+        scout = capture_scout_scenario(emu_bin, gdb_bin, rom_path, state_path)
+        verify_scout_capture(repo_root, rom_path, scout, True)
     print("emulator.battle_roundtrip=OK")
     return 0
 

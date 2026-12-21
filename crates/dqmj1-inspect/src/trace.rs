@@ -12,6 +12,9 @@ pub enum TraceOutcome {
     Bounced,
     Immune,
     Guarded,
+    TensionUp,
+    Healed,
+    CuredStatus,
     SkippedDead,
 }
 
@@ -24,6 +27,9 @@ impl TraceOutcome {
             "bounced" => Ok(Self::Bounced),
             "immune" => Ok(Self::Immune),
             "guarded" => Ok(Self::Guarded),
+            "tension_up" => Ok(Self::TensionUp),
+            "healed" => Ok(Self::Healed),
+            "cured_status" => Ok(Self::CuredStatus),
             "skipped_dead" => Ok(Self::SkippedDead),
             _ => Err(format!("unknown outcome: {raw}")),
         }
@@ -37,7 +43,10 @@ impl TraceOutcome {
             ActionOutcome::Bounced { amount } => (Self::Bounced, amount),
             ActionOutcome::Immune => (Self::Immune, 0),
             ActionOutcome::Guarded => (Self::Guarded, 0),
-            ActionOutcome::SkippedDead => (Self::SkippedDead, 0),
+            ActionOutcome::TensionUp { stage } => (Self::TensionUp, stage as u16),
+            ActionOutcome::Healed { amount } => (Self::Healed, amount),
+            ActionOutcome::CuredStatus => (Self::CuredStatus, 0),
+            _ => (Self::SkippedDead, 0),
         }
     }
 
@@ -49,6 +58,9 @@ impl TraceOutcome {
             Self::Bounced => "bounced",
             Self::Immune => "immune",
             Self::Guarded => "guarded",
+            Self::TensionUp => "tension_up",
+            Self::Healed => "healed",
+            Self::CuredStatus => "cured_status",
             Self::SkippedDead => "skipped_dead",
         }
     }
@@ -96,6 +108,7 @@ impl TraceAction {
         match self.tokugi_id {
             0 => ActionKind::Attack,
             218 => ActionKind::Defend,
+            220 => ActionKind::PsycheUp,
             id => ActionKind::Skill(id),
         }
     }
@@ -108,6 +121,7 @@ pub struct TracePostSlot {
     pub mp: u16,
     pub guarding: bool,
     pub wake_on_damage: bool,
+    pub tension_stage: Option<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -135,13 +149,11 @@ fn parse_u32_radix(raw: &str) -> Result<u32, String> {
 }
 
 fn parse_u16_radix(raw: &str) -> Result<u16, String> {
-    let v = parse_u32_radix(raw)?;
-    u16::try_from(v).map_err(|_| format!("u16 out of range: {raw}"))
+    u16::try_from(parse_u32_radix(raw)?).map_err(|_| format!("u16 out of range: {raw}"))
 }
 
 fn parse_u8_radix(raw: &str) -> Result<u8, String> {
-    let v = parse_u32_radix(raw)?;
-    u8::try_from(v).map_err(|_| format!("u8 out of range: {raw}"))
+    u8::try_from(parse_u32_radix(raw)?).map_err(|_| format!("u8 out of range: {raw}"))
 }
 
 fn parse_flag(raw: &str) -> Result<bool, String> {
@@ -193,10 +205,7 @@ fn collect_fields<'a>(tokens: &[&'a str]) -> Result<Vec<(&'a str, &'a str)>, Str
 }
 
 fn require_field<'a>(fields: &[(&str, &'a str)], name: &str) -> Result<&'a str, String> {
-    fields
-        .iter()
-        .find_map(|(k, v)| if *k == name { Some(*v) } else { None })
-        .ok_or_else(|| format!("missing field: {name}"))
+    optional_field(fields, name).ok_or_else(|| format!("missing field: {name}"))
 }
 
 fn parse_slot_line(tokens: &[&str]) -> Result<TraceSlot, String> {
@@ -252,18 +261,28 @@ fn parse_action_line(tokens: &[&str]) -> Result<TraceAction, String> {
     })
 }
 
+fn optional_field<'a>(fields: &[(&str, &'a str)], name: &str) -> Option<&'a str> {
+    fields
+        .iter()
+        .find_map(|(k, v)| if *k == name { Some(*v) } else { None })
+}
+
 fn parse_post_slot_line(tokens: &[&str]) -> Result<TracePostSlot, String> {
     let fields = collect_fields(tokens)?;
     let slot = parse_u8_radix(require_field(&fields, "post_slot")?)?;
     if usize::from(slot) >= MAX_SLOTS {
         return Err(format!("post_slot out of range: {slot}"));
     }
+    let tension_stage = optional_field(&fields, "tension")
+        .map(parse_u8_radix)
+        .transpose()?;
     Ok(TracePostSlot {
         slot,
         hp: parse_u16_radix(require_field(&fields, "hp")?)?,
         mp: parse_u16_radix(require_field(&fields, "mp")?)?,
         guarding: parse_flag(require_field(&fields, "guard")?)?,
         wake_on_damage: parse_flag(require_field(&fields, "wake")?)?,
+        tension_stage,
     })
 }
 

@@ -1,7 +1,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use dqmj1_extract::ExtractError;
-use dqmj1_extract::sha256::sha256_hex;
+use dqmj1_extract::digest::sha256_hex;
 use dqmj1_extract::unpack::{UnpackOptions, unpack_rom_bytes};
 use dqmj1_extract::verify::{verify_rom_bytes, verify_rom_path};
 use playdqmj1_core::nds::{Region, nds_crc16};

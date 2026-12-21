@@ -5,6 +5,7 @@ use playdqmj1_core::nds::{FpkArchive, NdsError, Rom};
 use playdqmj1_core::save::SaveSlot;
 
 pub mod eval;
+pub mod outcome;
 pub mod trace;
 pub mod verify;
 

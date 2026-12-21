@@ -5,7 +5,7 @@ use std::path::{Component, Path, PathBuf};
 use playdqmj1_core::nds::{FpkArchive, Rom};
 
 use crate::ExtractError;
-use crate::sha256::sha256_hex;
+use crate::digest::sha256_hex;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UnpackOptions {

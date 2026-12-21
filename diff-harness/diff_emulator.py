@@ -115,16 +115,30 @@ def verify_scout_capture(
     got = dict(tok.split("=", 1) for tok in proc.stdout.strip().split())
     expected = (int(scout["bp"]), int(scout["rounded_bp"]), int(scout["ok"]))
     actual = (int(got["bp"]), int(got["rounded_bp"]), int(got["ok"]))
-    if actual != expected:
-        raise RuntimeError(f"scout divergence: expected {expected}, got {actual} ({proc.stdout.strip()})")
+    error = scout_divergence(expected, actual)
+    if error is not None:
+        raise RuntimeError(f"{error} ({proc.stdout.strip()})")
     print(f"{proc.stdout.strip()} status=OK")
-    if check_divergence:
-        if actual[0] == expected[0] + 1:
-            raise RuntimeError("scout_bp divergence check failed")
-        print(f"divergence.scout_bp=REJECTED (expected {expected[0] + 1}, got {actual[0]})")
-        if actual[2] == (1 - expected[2]):
-            raise RuntimeError("scout_ok divergence check failed")
-        print(f"divergence.scout_ok=REJECTED (expected {1 - expected[2]}, got {actual[2]})")
+    if not check_divergence:
+        return
+    mutations = {
+        "scout_bp": (expected[0] + 1, expected[1], expected[2]),
+        "scout_rounded_bp": (expected[0], expected[1] + 1, expected[2]),
+        "scout_ok": (expected[0], expected[1], 1 - expected[2]),
+    }
+    for name, mutated in mutations.items():
+        rejected = scout_divergence(mutated, actual)
+        if rejected is None:
+            raise RuntimeError(f"voluntary divergence {name} was not rejected")
+        print(f"divergence.{name}=REJECTED ({rejected})")
+
+
+def scout_divergence(expected: tuple[int, int, int], actual: tuple[int, int, int]) -> str | None:
+    fields = ("bp", "rounded_bp", "ok")
+    for field, want, got in zip(fields, expected, actual):
+        if want != got:
+            return f"scout divergence field {field}: expected {want}, got {got}"
+    return None
 
 
 def run_smoke(found: dict[str, str | None]) -> int:
@@ -145,6 +159,24 @@ def run_smoke(found: dict[str, str | None]) -> int:
         return 1
     print("emulator.smoke=OK")
     return 0
+
+
+VALUE_FLAGS = frozenset({"--battle-roundtrip", "--capture", "--scenario", "--out", "--verify"})
+BOOL_FLAGS = frozenset({"--smoke", "--check-divergence"})
+
+
+def unknown_flags(argv: list[str]) -> list[str]:
+    unknown: list[str] = []
+    idx = 0
+    while idx < len(argv):
+        token = argv[idx]
+        if token in VALUE_FLAGS:
+            idx += 2
+            continue
+        if token not in BOOL_FLAGS:
+            unknown.append(token)
+        idx += 1
+    return unknown
 
 
 def arg_value(argv: list[str], flag: str) -> str | None:
@@ -184,6 +216,10 @@ def run_battle_roundtrip(
 def dispatch_cli(
     argv: list[str], found: dict[str, str | None], repo_root: Path, rom_path: Path
 ) -> int:
+    rejected = unknown_flags(argv)
+    if rejected:
+        print(f"error: unknown arguments {' '.join(rejected)}\n{USAGE}", file=sys.stderr)
+        return 2
     if "--smoke" in argv:
         return run_smoke(found)
     roundtrip = arg_value(argv, "--battle-roundtrip")
@@ -203,7 +239,9 @@ def dispatch_cli(
     verify_raw = arg_value(argv, "--verify")
     if verify_raw is not None:
         verify_trace_file(repo_root, rom_path, Path(verify_raw).resolve(), "--check-divergence" in argv)
-    return 0
+        return 0
+    print(USAGE, file=sys.stderr)
+    return 2
 
 
 def main() -> int:

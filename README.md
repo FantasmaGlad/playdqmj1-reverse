@@ -1,26 +1,59 @@
-# playdqmj1-reverse
+<p align="center">
+  <img src="docs/cover.png" width="240" alt="Cover art of Dragon Quest Monsters: Joker">
+</p>
 
-Reverse-engineering and verification toolkit for PlayDQMJ1. It hosts multi-region ROM extraction, inspection utilities, headless analysis scripts, and differential tests.
+<h1 align="center">playdqmj1-reverse</h1>
 
-## Workspace
+<p align="center">
+  <b>English</b> · <a href="docs/README.fr.md">Français</a> · <a href="docs/README.ja.md">日本語</a>
+</p>
 
-| Component | Role |
-| :--- | :--- |
-| `dqmj1-extract` | Multi-region ROM verification and asset extraction |
-| `dqmj1-inspect` | Binary format inspection, battle trace verification, and formula CLI |
-| `ghidra` | Automated headless analysis scripts |
-| `diff-harness` | ARM9/Overlay 1 Unicorn and emulator differential verification harness |
+<p align="center">
+  Tools that read a ROM of Dragon Quest Monsters: Joker, and proofs that PlayDQMJ1 behaves like it.
+</p>
+
+<p align="center">
+  <a href="https://play.dqmj1.wiki"><b>Play</b></a> ·
+  <a href="https://github.com/FantasmaGlad/playdqmj1-client"><b>The client</b></a> ·
+  <a href="docs/SECURITY.md">Security</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/FantasmaGlad/playdqmj1-reverse/actions/workflows/ci.yml"><img src="https://github.com/FantasmaGlad/playdqmj1-reverse/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue" alt="License: MIT"></a>
+</p>
+
+## Install
+
+Build the tools with [Rust](https://rustup.rs):
+
+```sh
+cargo install --locked --git \
+  https://github.com/FantasmaGlad/playdqmj1-reverse \
+  dqmj1-extract dqmj1-inspect
+dqmj1-extract verify game.nds
+```
+
+No game data is included: bring your own ROM.
+
+## Security
+
+Report a vulnerability privately: [security policy](docs/SECURITY.md).
+
+## Contributing
+
+Read the [contributing guide](docs/CONTRIBUTING.md) and the [code of conduct](docs/CODE_OF_CONDUCT.md) first.
 
 ## Related
 
-| Repository | Role |
+| Repository | Content |
 | :--- | :--- |
-| [playdqmj1-core](https://github.com/FantasmaGlad/playdqmj1-core) | Core formats, save handling, deterministic battle simulation, and binary protocol |
-| [playdqmj1-reverse](https://github.com/FantasmaGlad/playdqmj1-reverse) | ROM extraction, inspection, and differential verification tools |
-| [playdqmj1-client](https://github.com/FantasmaGlad/playdqmj1-client) | Native and WebAssembly renderer, DS audio synthesizer, and F3 diagnostics |
-| [playdqmj1-server](https://github.com/FantasmaGlad/playdqmj1-server) | WebSocket PvP server, ranked results, and public HTTP API |
-| [playdqmj1-web](https://github.com/FantasmaGlad/playdqmj1-web) | Game page and public portal for play.dqmj1.wiki |
+| [playdqmj1-client](https://github.com/FantasmaGlad/playdqmj1-client) | The client, for desktop and browser |
+| [playdqmj1-web](https://github.com/FantasmaGlad/playdqmj1-web) | [play.dqmj1.wiki](https://play.dqmj1.wiki) |
+| [playdqmj1-server](https://github.com/FantasmaGlad/playdqmj1-server) | PvP server and public API |
+| [playdqmj1-core](https://github.com/FantasmaGlad/playdqmj1-core) | Formats, battles and protocol |
+| [playdqmj1-security](https://github.com/FantasmaGlad/playdqmj1-security) | Vulnerability reports and release keys |
 
 ## License
 
-MIT: [LICENSE](LICENSE).
+MIT: [LICENSE](LICENSE). It covers neither the cover art nor the game Dragon Quest Monsters: Joker: all rights to both belong to SQUARE ENIX. PlayDQMJ1 is an unofficial fan project, not affiliated with SQUARE ENIX.

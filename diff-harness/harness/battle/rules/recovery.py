@@ -117,14 +117,11 @@ def two_step_skills(_match: Match) -> Iterator[Case]:
         fighter(hp=700),
     )
     foe = fighter(Skill.DEATH, Skill.SHARED_WOUND)
-    prepared = afflict(0, Skill.PREPARE_REVIVAL, 0, "PreparedRevival")
-    yield Case(
-        versus(own, (foe,)), ((attack(0, 4),),), 40, (prepared, _fall(1)), _recovered(1),
-    )
-    yield Case(
-        versus(own, (foe,)), ((cast(4, Skill.DEATH, 1),), (attack(0, 4),)), 40, (prepared,),
-        _recovered(1),
-    )
+    for fallen in (True, False):
+        yield Case(
+            versus(own, (foe,)), ((cast(0, Skill.PREPARE_REVIVAL, 1),), (attack(0, 4),)), 40,
+            (_fall(1),) if fallen else (), _recovered(1),
+        )
     hurt = once(cast(4, Skill.SHARED_WOUND, 1)), once(cast(4, Skill.SHARED_WOUND, 2))
     yield Case(
         versus(own, (foe,)), ((on_self(0, Skill.PREPARE_HEALING),), (attack(0, 4),)), 60, hurt,

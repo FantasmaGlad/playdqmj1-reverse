@@ -22,16 +22,15 @@ BATTLE = (
     Silenced(0x021C39B8, "moves the camera and the models, writes to an unloaded scene"),
     Silenced(0x021C81C0, "starts the fall of a model, waits for an animation that never runs"),
     Silenced(0x021C80AC, "starts a stand-alone effect, waits for an animation that never runs"),
+    Silenced(0x02212520, "clears the tiles of the status panels, over half of the run time of a turn"),
     Silenced(0x022134AC, "draws the status panels, writes to unmapped video memory"),
     Silenced(0x021C9B1C, "tells whether the models are idle, none is loaded", RETURN_ONE),
 )
 FIELD = (
-    Silenced(0x0203BA78, "marks a species as seen in the library of the save"),
-    Silenced(0x0203BAB4, "marks a species as owned in the library of the save"),
-    Silenced(0x0204BB50, "redraws the skill screen, writes to an unloaded window"),
-    Silenced(0x0204B118, "redraws the skill screen, writes to an unloaded window"),
-    Silenced(0x02052700, "redraws the skill screen, writes to an unloaded window"),
-    Silenced(0x02052B94, "redraws the skill screen, writes to an unloaded window"),
+    Silenced(0x0203BA78, "reads the enemy sheets from the cartridge, which are already in memory"),
+    Silenced(0x0204BB50, "draws the skill screen, walks an unloaded window without end"),
+    Silenced(0x02052700, "draws the skill screen, writes to an unloaded window"),
+    Silenced(0x02052B94, "draws the skill screen, walks an unloaded window without end"),
 )
 
 

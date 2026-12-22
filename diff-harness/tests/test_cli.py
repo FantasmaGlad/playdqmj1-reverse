@@ -1,0 +1,141 @@
+import contextlib
+import io
+import runpy
+import sys
+import tempfile
+import unittest
+from collections import Counter
+from pathlib import Path
+from unittest import mock
+
+from harness import cli
+from harness.benches import BENCHES
+from harness.errors import Unavailable
+from harness.report import Outcome, fault
+from harness.rom import KNOWN_ROMS, identify
+
+RUN = Path(__file__).resolve().parents[1] / "run.py"
+
+
+def quietly(action, *arguments):
+    output, errors = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+        code = action(*arguments)
+    return code, output.getvalue(), errors.getvalue()
+
+
+def refused(*arguments):
+    try:
+        quietly(cli.main, arguments)
+    except SystemExit as stop:
+        return stop.code
+    return None
+
+
+class ArgumentTest(unittest.TestCase):
+    def test_wrong_usage_exits_with_two(self):
+        for arguments in (
+            (), ("rom", "dance"), ("rom", "--case", "3"), ("rom", "rules", "battles", "--case", "3"),
+            ("rom", "--jobs", "0"), ("rom", "--unknown"),
+        ):
+            self.assertEqual(refused(*arguments), cli.UNAVAILABLE, arguments)
+
+    def test_no_name_runs_every_bench_once(self):
+        self.assertEqual(cli.parse(["rom"]).bench, list(BENCHES))
+        self.assertEqual(cli.parse(["rom", "rules", "rules"]).bench, ["rules"])
+
+    def test_the_help_names_each_silenced_function_and_exit_status(self):
+        with self.assertRaises(SystemExit) as stop, contextlib.redirect_stdout(io.StringIO()) as out:
+            cli.parse(["--help"])
+        self.assertEqual(stop.exception.code, 0)
+        shown = out.getvalue()
+        for function in (*cli.silence.BATTLE, *cli.silence.FIELD):
+            self.assertIn(f"{function.address:#010x}: {function.reason}", shown)
+        self.assertIn("2  wrong usage or missing prerequisite", shown)
+
+    def test_a_replay_command_names_the_bench_the_case_and_the_core(self):
+        options = cli.parse(["a.nds", "rules", "--core", "there"])
+        command = cli.replay_command(options, "rules", "poison:3")
+        self.assertEqual(
+            command, "python3 diff-harness/run.py a.nds rules --case poison:3 --core there"
+        )
+
+    def test_an_unknown_case_is_refused(self):
+        for bench, case in (
+            ("battles", "x"), ("rules", "dance:1"), ("formulas", "skill:99999999"),
+            ("primitives", "dice:1"), ("roster", "nobody-1"),
+        ):
+            with self.assertRaises(Unavailable):
+                list(BENCHES[bench].locate(case))
+
+
+class RomTest(unittest.TestCase):
+    def test_an_unknown_or_missing_rom_exits_with_two(self):
+        with tempfile.TemporaryDirectory() as directory:
+            other = Path(directory, "other.nds")
+            other.write_bytes(b"not a rom")
+            code, _, errors = quietly(cli.main, [str(other)])
+            self.assertEqual(code, cli.UNAVAILABLE)
+            self.assertIn("unknown rom, sha256=", errors)
+            code, _, errors = quietly(cli.main, [str(Path(directory, "absent.nds"))])
+            self.assertEqual(code, cli.UNAVAILABLE)
+            self.assertIn("cannot read the rom", errors)
+
+    def test_a_known_rom_gives_its_region(self):
+        with tempfile.TemporaryDirectory() as directory:
+            rom = Path(directory, "known.nds")
+            rom.write_bytes(b"known")
+            with mock.patch.dict(KNOWN_ROMS, {}, clear=True):
+                with self.assertRaises(Unavailable) as refusal:
+                    identify(rom)
+                digest = str(refusal.exception).split("sha256=")[1]
+                KNOWN_ROMS[digest] = "EUR"
+                self.assertEqual(identify(rom).region, "EUR")
+
+
+class VerdictTest(unittest.TestCase):
+    def settle(self, *divergences):
+        outcome = Outcome(Counter(turns=3), list(divergences))
+        options = cli.parse(["a.nds", "rules"])
+        return quietly(cli._settle, BENCHES["rules"], outcome, 1.0, options)
+
+    def test_a_conforming_bench_shows_its_counts(self):
+        conforms, output, _ = self.settle()
+        self.assertTrue(conforms)
+        self.assertTrue(output.startswith("rules OK rules=0 turns=3 "))
+
+    def test_a_diverging_bench_shows_each_case_and_its_replay(self):
+        many = [fault(f"poison:{n}", "turn", ValueError("x")) for n in range(7)]
+        conforms, output, _ = self.settle(*many)
+        self.assertFalse(conforms)
+        self.assertIn("rules DIVERGES", output)
+        self.assertEqual(output.count("replay: python3"), cli.SHOWN_DIVERGENCES)
+        self.assertIn("2 more cases diverge", output)
+
+    def test_the_exit_status_follows_the_verdict(self):
+        for conforms, status in ((True, cli.CONFORMS), (False, cli.DIVERGES)):
+            with (
+                mock.patch.object(cli, "identify"), mock.patch.object(cli, "prepare"),
+                mock.patch.object(cli.Materials, "gather"),
+                mock.patch.object(cli, "_run_all", return_value=conforms),
+            ):
+                self.assertEqual(quietly(cli.main, ["a.nds"])[0], status)
+
+    def test_a_missing_core_exits_with_two(self):
+        with (
+            mock.patch.object(cli, "identify"),
+            mock.patch.object(cli, "prepare", side_effect=Unavailable("no cargo")),
+        ):
+            code, _, errors = quietly(cli.main, ["a.nds"])
+        self.assertEqual((code, errors), (cli.UNAVAILABLE, "error: no cargo\n"))
+
+    def test_a_missing_emulator_exits_with_two(self):
+        kept = {name: None for name in ("unicorn", "unicorn.arm_const")}
+        gone = [name for name in sys.modules if name.split(".")[0] == "harness"]
+        with mock.patch.dict(sys.modules, kept):
+            for name in gone:
+                del sys.modules[name]
+            start = runpy.run_path(str(RUN))["start"]
+            code, _, errors = quietly(start)
+        self.assertEqual(code, 2)
+        self.assertIn("pip install --require-hashes", errors)

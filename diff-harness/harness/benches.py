@@ -7,7 +7,7 @@ from typing import NamedTuple
 
 from harness import known, primitives
 from harness.battle import campaign, formulas, scenes, scouting
-from harness.battle.rules import RULES
+from harness.battle.rules import DUE_TURNS, RULES
 from harness.battle.rules.script import perform
 from harness.battle.vectors import play_vectors
 from harness.errors import Unavailable
@@ -42,13 +42,21 @@ class Bench:
     locate: Callable[[str], Iterator[Shard]]
     play: Callable[[Workshop, Shard, Narrate], Outcome]
     headline: Callable[[Counter[str]], str]
+    units: tuple[str, ...]
     due: Mapping[str, int] = field(default_factory=dict)
     gap: Gap | None = None
+    least: Mapping[str, int] = field(default_factory=dict)
+
+    def compares(self, counts: Counter[str]) -> bool:
+        return any(counts[unit] for unit in self.units)
 
     def lost(self, counts: Counter[str]) -> list[str]:
         return [
             f"{name}: {due} due, {counts[name]} played"
             for name, due in self.due.items() if counts[name] != due
+        ] + [
+            f"{name}: at least {least} due, {counts[name]} played"
+            for name, least in self.least.items() if counts[name] < least
         ]
 
 
@@ -64,21 +72,21 @@ def _spread(bench: str, part: str, count: int, size: int) -> Iterator[Shard]:
 def _numbered(bench: str, limits: dict[str, int]) -> Callable[[str], Iterator[Shard]]:
     def locate(case: str) -> Iterator[Shard]:
         kind, _, number = case.partition(":")
-        if kind not in limits or not number.isdigit() or int(number) >= limits[kind]:
+        if kind not in limits or not number.isdecimal() or int(number) >= limits[kind]:
             raise Unavailable(f"{bench} has no case {case}")
         yield Shard(bench, kind, range(int(number), int(number) + 1), case)
     return locate
 
 
 def _locate_battle(case: str) -> Iterator[Shard]:
-    if not case.isdigit():
+    if not case.isdecimal() or int(case) >= campaign.BATTLES:
         raise Unavailable(f"battles has no case {case}")
     yield Shard("battles", "", range(int(case), int(case) + 1), case)
 
 
 def _locate_rule(case: str) -> Iterator[Shard]:
     name, _, turn = case.partition(":")
-    if name not in RULES or not (turn.isdigit() or case == name):
+    if name not in RULES or not (turn.isdecimal() or case == name):
         raise Unavailable(f"rules has no case {case}")
     yield Shard("rules", name, range(0), turn or None)
 
@@ -113,12 +121,9 @@ def _play_rule(shop: Workshop, shard: Shard, narrate: Narrate) -> Outcome:
 
 
 def _play_scenes(shop: Workshop, shard: Shard, narrate: Narrate) -> Outcome:
-    outcome = scenes.play_scenes(
+    return scenes.play_scenes(
         shop.scene_match, shop.scenes, shop.materials.recorded_battles, shard.only, narrate
     )
-    if shard.only and not outcome.counts["scenes"] and not outcome.divergences:
-        raise Unavailable(f"scenes has no case {shard.only}")
-    return outcome
 
 
 def _play_battles(shop: Workshop, shard: Shard, narrate: Narrate) -> Outcome:
@@ -149,6 +154,7 @@ PRIMITIVES = Bench(
         Shard("primitives", kind, range(count)) for kind, count in primitives.KINDS.items()
     ),
     _numbered("primitives", primitives.KINDS), _play_primitives, _plain("draws", "save_slots"),
+    ("draws", "save_slots"),
     {"draws": primitives.DUE_DRAWS, "save_slots": primitives.SLOTS},
 )
 FORMULAS = Bench(
@@ -156,7 +162,8 @@ FORMULAS = Bench(
     "One action by random fighters in every battle mode.",
     lambda: _spread("formulas", SKILL, formulas.SKILL_VECTORS, VECTORS_PER_SHARD),
     _numbered("formulas", {SKILL: formulas.SKILL_VECTORS}), _play_formulas,
-    _plain("vectors"), {"vectors": formulas.SKILL_VECTORS}, known.FORMULAS,
+    _plain("vectors", "actions"), ("vectors",),
+    {"vectors": formulas.SKILL_VECTORS, "actions": formulas.DUE_ACTIONS}, known.FORMULAS,
 )
 SCOUTING = Bench(
     "scouting",
@@ -166,7 +173,7 @@ SCOUTING = Bench(
         for shard in _spread("scouting", kind, count, VECTORS_PER_SHARD)
     ),
     _numbered("scouting", scouting.KINDS),
-    _play_scouting, _plain("vectors"),
+    _play_scouting, _plain("vectors"), ("vectors",),
     {"vectors": sum(scouting.KINDS.values())},
     known.SCOUTING,
 )
@@ -174,7 +181,8 @@ RULE_BOOK = Bench(
     "rules",
     "Directed turns for each battle rule, which must show every outcome the rule allows.",
     lambda: (Shard("rules", name, range(0)) for name in RULES),
-    _locate_rule, _play_rule, _plain("rules", "turns"), {"rules": len(RULES)},
+    _locate_rule, _play_rule, _plain("rules", "turns"), ("turns",),
+    {"rules": len(RULES), "turns": DUE_TURNS},
     known.RULE_BOOK,
 )
 SCENES = Bench(
@@ -182,14 +190,15 @@ SCENES = Bench(
     "The scenes of the core on its synthetic tables, and the record the core tests replay.",
     lambda: iter((Shard("scenes", "", range(0)),)),
     _locate_scene, _play_scenes, _plain("scenes", "turns", "actions"),
-    gap=known.SCENES,
+    ("turns",), gap=known.SCENES,
+    least={"scenes": scenes.LEAST_SCENES, "turns": scenes.LEAST_TURNS},
 )
 BATTLES = Bench(
     "battles",
     "Whole random battles with skills, items and the choices of the artificial players.",
     lambda: _spread("battles", "", campaign.BATTLES, BATTLES_PER_SHARD),
-    _locate_battle, _play_battles, _battles_headline,
-    {"battles": campaign.BATTLES, "endless": campaign.KNOWN_LOOPS},
+    _locate_battle, _play_battles, _battles_headline, ("turns", "choices", "scores"),
+    campaign.DUE,
     known.BATTLES,
 )
 ROSTER = Bench(
@@ -200,7 +209,7 @@ ROSTER = Bench(
         for source, parts in cases.SOURCES.items() for part in range(parts)
     ),
     _locate_member, _play_roster,
-    _plain(*cases.DUE), cases.DUE,
+    _plain(*cases.DUE), ("accepted", "refused", "ranges"), cases.DUE,
 )
 BENCHES = {
     bench.name: bench for bench in (

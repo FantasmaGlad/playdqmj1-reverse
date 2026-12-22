@@ -4,7 +4,7 @@ from collections.abc import Iterator
 from random import Random
 
 from harness.core.driver import Driver
-from harness.report import Divergence, Outcome
+from harness.report import Difference, Divergence, Outcome
 from harness.roster.court import (
     ACCEPTED,
     TeamCase,
@@ -42,7 +42,7 @@ class Roster:
     def renew(self) -> None:
         self.field = Field(self._image)
         self.arena = Arena(self._image)
-        self.ranges = Outcome()
+        self.ranges: dict[str, tuple[Difference, ...]] = {}
 
     def gifts(self, part: int, parts: int) -> Iterator[TeamCase]:
         for sheet in self.tables.owned_sheets()[part::parts]:
@@ -100,9 +100,7 @@ class Roster:
             yield TeamCase(f"forged-{name}-{number}", verdict, forged)
 
     def _check_range(self, name: str, member: Member, bounds: Range) -> None:
-        self.ranges.counts["ranges"] += 1
-        if differences := range_differences(self.driver, member, *bounds):
-            self.ranges.divergences.append(Divergence(f"range-{name}", "range", differences))
+        self.ranges[f"range-{name}"] = range_differences(self.driver, member, *bounds)
 
 
 SOURCES = {"bred": 12, "gifts": 8, "scouted": 2, "leftovers": 4}
@@ -120,8 +118,10 @@ def play_roster(roster: Roster, source: str, part: int, only: str | None, narrat
     outcome = try_cases(roster.driver, chosen, companions)
     if source == "gifts":
         outcome.counts["gift_sheets"] += len(roster.tables.owned_sheets()[part::parts])
-    outcome.absorb(roster.ranges)
-    if only:
-        outcome.divergences = [one for one in outcome.divergences if one.case == only]
+    ranges = {case: found for case, found in roster.ranges.items() if only in (None, case)}
+    outcome.counts["ranges"] += len(ranges)
+    outcome.divergences += [
+        Divergence(case, "range", found) for case, found in ranges.items() if found
+    ]
     outcome.notes[f"{source} {part}"] = [case.line() for case in cases]
     return outcome

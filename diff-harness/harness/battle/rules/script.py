@@ -79,8 +79,11 @@ class Performance:
         if self._only is None:
             self._check_witnesses((*self._rule.witnesses, *measured))
         self.outcome.counts["rules"] += 1
-        self.outcome.counts["turns"] += self._played
+        self.outcome.counts["turns"] += self._compared()
         return self.outcome
+
+    def _compared(self) -> int:
+        return self._played if self._only is None else int(0 < self._only <= self._played)
 
     def _name(self) -> str:
         return f"{self._rule.name}:{self._played}"

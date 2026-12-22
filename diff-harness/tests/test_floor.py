@@ -4,7 +4,6 @@ from types import SimpleNamespace
 from harness.arm.addresses import Data
 from harness.arm.machine import RETURN, ArmFault, Machine
 from harness.core.driver import parse_fields
-from harness.report import Outcome
 from harness.roster import cases
 from harness.roster.court import ACCEPTED, TeamCase
 from harness.roster.floor import Floor
@@ -102,7 +101,7 @@ class WornRoster(cases.Roster):
         self.renew()
 
     def renew(self):
-        self.worn, self.ranges = 0, Outcome()
+        self.worn, self.ranges = 0, {}
 
     def bred(self, _part, _parts):
         self.worn += 1
@@ -110,8 +109,8 @@ class WornRoster(cases.Roster):
         yield TeamCase(f"lineage-{self.worn}-0", ACCEPTED, MEMBER.changed(level=self.worn))
 
 
-def play_bred(roster):
-    return cases.play_roster(roster, "bred", 0, None, lambda _: None)
+def play_bred(roster, only=None):
+    return cases.play_roster(roster, "bred", 0, only, lambda _: None)
 
 
 class RangeControlTest(unittest.TestCase):
@@ -128,3 +127,12 @@ class RangeControlTest(unittest.TestCase):
             outcome = self.play(**bounds)
             self.assertEqual([one.case for one in outcome.divergences], ["range-recruit-1"])
             self.assertEqual(outcome.counts["ranges"], 1)
+
+    def test_a_replay_counts_the_case_it_names_and_nothing_else(self):
+        for only, counted in (
+            ("range-recruit-1", {"ranges": 1}), ("lineage-1-0", {"accepted": 1}),
+            ("range-nobody", {}), ("lineage-1-9999", {}),
+        ):
+            outcome = play_bred(WornRoster(RangeDriver("0,1", "9,9")), only)
+            self.assertEqual(+outcome.counts, counted)
+            self.assertEqual(len(outcome.divergences), counted.get("ranges", 0))

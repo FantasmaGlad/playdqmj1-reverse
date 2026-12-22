@@ -8,6 +8,7 @@ from harness.battle.vectors import Narrate, random_fighter, random_seed
 from harness.report import Difference
 
 SKILL_VECTORS = 24_000
+DUE_ACTIONS = 99_423
 MODES = tuple(Mode)
 STEALING_FORMULAS = frozenset((105, 106))
 

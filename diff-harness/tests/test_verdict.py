@@ -35,12 +35,14 @@ def locate(case):
     yield Shard("fake", "", range(number, number + 1), case)
 
 
-def player(broken=(), raising=(), actual="8", departing=()):
+def player(broken=(), raising=(), actual="8", departing=(), absent=()):
     def play(_shop, shard, _narrate):
         outcome = Outcome()
         for number in shard.numbers:
             if number in raising:
                 raise RuntimeError(f"case {number} broke the bench")
+            if number in absent:
+                continue
             outcome.counts["cases"] += 1
             if number in broken:
                 outcome.divergences.append(wrong(number, actual=actual))
@@ -50,10 +52,11 @@ def player(broken=(), raising=(), actual="8", departing=()):
     return play
 
 
-def fake_bench(cut=shards, gap=None, name="fake", **habits):
+def fake_bench(cut=shards, gap=None, name="fake", least=0, **habits):
     return Bench(
         name, "A bench without a ROM.", cut, locate, player(**habits),
-        lambda counts: f"cases={counts['cases']}", {"cases": CASES}, gap,
+        lambda counts: f"cases={counts['cases']}", ("cases",), {"cases": CASES}, gap,
+        {"cases": least},
     )
 
 
@@ -104,6 +107,13 @@ class NegativeControlTest(unittest.TestCase):
         bench = fake_bench(broken=(3,), gap=GAP)
         self.assertEqual(run(bench, case=("--case", "case:2"))[0], cli.CONFORMS)
         self.assertEqual(run(bench, case=("--case", "case:3"))[0], cli.DIVERGES)
+
+    def test_a_replay_that_compares_nothing_exits_with_two(self):
+        bench = fake_bench(broken=(3,), absent=(2, 3))
+        code, output, errors = run(bench, case=("--case", "case:2"))
+        self.assertEqual(code, cli.UNAVAILABLE)
+        self.assertIn("error: fake compares nothing in case case:2", errors)
+        self.assertNotIn("conforms", output)
 
     def test_a_rule_that_plays_no_turn_is_a_divergence(self):
         outcome = perform(FakeMatch(), Rule("blow", lambda _: iter(()), ()))
@@ -173,10 +183,17 @@ class KnownGapTest(unittest.TestCase):
 
 
 class DueTest(unittest.TestCase):
-    def test_every_bench_with_numbered_cases_says_how_many_are_due(self):
-        for name in ("primitives", "formulas", "scouting", "rules", "battles", "roster"):
-            self.assertTrue(BENCHES[name].due, name)
-            self.assertTrue(all(count > 0 for count in BENCHES[name].due.values()))
+    def test_every_bench_says_how_much_is_due_and_refuses_an_empty_run(self):
+        for name, bench in BENCHES.items():
+            due = {**bench.due, **bench.least}
+            self.assertTrue(due and all(count > 0 for count in due.values()), name)
+            self.assertEqual(judge(bench, Outcome(), True)[0].conforms, False, name)
+            self.assertFalse(bench.compares(Counter()), name)
+
+    def test_a_least_due_accepts_more_and_refuses_less(self):
+        for least, verdict in ((CASES - 1, "OK"), (CASES, "OK"), (CASES + 1, "INCOMPLETE")):
+            _, output, _ = run(fake_bench(least=least))
+            self.assertIn(f"fake {verdict}", output)
 
     def test_the_shards_of_a_bench_hold_each_case_that_is_due(self):
         units = {"formulas": "vectors", "scouting": "vectors", "battles": "battles"}

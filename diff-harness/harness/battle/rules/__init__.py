@@ -9,6 +9,7 @@ from harness.battle.rules import (
     turns,
 )
 
+DUE_TURNS = 72_891
 RULES = {
     rule.name: rule
     for group in (ailments, stages, blows, powers, recovery, reactions, turns, minds)

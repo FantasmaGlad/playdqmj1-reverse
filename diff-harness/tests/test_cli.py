@@ -54,7 +54,7 @@ class ArgumentTest(unittest.TestCase):
         shown = out.getvalue()
         for function in (*cli.silence.BATTLE, *cli.silence.FIELD):
             self.assertIn(f"{function.address:#010x}: {function.reason}", shown)
-        self.assertIn("2  wrong usage or missing prerequisite", shown)
+        self.assertIn("2  wrong usage, a case that does not exist or a missing prerequisite", shown)
 
     def test_a_replay_command_names_the_bench_the_case_and_the_core(self):
         options = cli.parse(["a.nds", "rules", "--core", "there"])
@@ -65,7 +65,8 @@ class ArgumentTest(unittest.TestCase):
 
     def test_an_unknown_case_is_refused(self):
         for bench, case in (
-            ("battles", "x"), ("rules", "dance:1"), ("formulas", "skill:99999999"),
+            ("battles", "x"), ("battles", "²"), ("battles", "1600"), ("rules", "poison:²"),
+            ("formulas", "skill:²"), ("rules", "dance:1"), ("formulas", "skill:99999999"),
             ("primitives", "dice:1"), ("scouting", "critical:9999"), ("roster", "nobody-1"),
         ):
             with self.assertRaises(Unavailable):

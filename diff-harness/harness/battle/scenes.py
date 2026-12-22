@@ -14,6 +14,7 @@ RULE_SIZE, ITEM_SIZE, ITEM_HEADER = 8, 92, 8
 RULE_TABLES = ("DamageTbl.bin", "DamageItemTbl.bin")
 ITEM_TABLE = "ItemTbl.bin"
 STAT_COUNT = 10
+LEAST_SCENES, LEAST_TURNS = 168, 492
 
 
 @dataclass

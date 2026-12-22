@@ -66,7 +66,7 @@ def _help() -> str:
         "", "exit status:",
         "  0  every bench conforms, KNOWN_GAP being a gap of the core that has not changed",
         "  1  a bench diverges, a known gap has changed or a case was not played",
-        "  2  wrong usage or missing prerequisite",
+        "  2  wrong usage, a case that does not exist or a missing prerequisite",
     ]
     return "\n".join(lines)
 
@@ -164,6 +164,8 @@ def _replay(options: argparse.Namespace, materials: Materials) -> dict[str, Verd
     shop, outcome, started = Workshop(materials), Outcome(), time.process_time()
     for shard in bench.locate(options.case):
         outcome.absorb(bench.play(shop, shard, print))
+    if not outcome.divergences and not bench.compares(outcome.counts):
+        raise Unavailable(f"{bench.name} compares nothing in case {options.case}")
     seconds = time.process_time() - started
     return {bench.name: _settle(bench, outcome, seconds, options, whole=False)}
 

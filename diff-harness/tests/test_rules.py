@@ -72,6 +72,10 @@ class RuleTest(unittest.TestCase):
         self.assertEqual([one.case for one in outcome.divergences], ["blow:1", "blow:3"])
         self.assertEqual({one.fallback for one in outcome.divergences}, {"lowest_wit_only"})
 
+    def test_only_a_turn_that_is_reached_counts_as_compared(self):
+        for only, turns in ((0, 0), (1, 1), (4, 1), (5, 0), (999_999, 0)):
+            self.assertEqual(perform(FakeMatch(), rule("hit"), only).counts["turns"], turns, only)
+
     def test_a_rule_that_never_shows_an_outcome_diverges(self):
         outcome = perform(FakeMatch(), rule("hit", "missed"))
         self.assertEqual([one.text() for one in outcome.divergences], [

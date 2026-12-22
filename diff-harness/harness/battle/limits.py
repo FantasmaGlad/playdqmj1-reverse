@@ -44,6 +44,8 @@ COUNTED = (
     "no_target counts the turns where a fighter of a higher wit finds no foe or ally worth "
     "aiming at: the game then aims at slot 255 (0x021E25D4), outside of the fighters. They are "
     "compared with the lowest wit, which always finds a target, and are part of the known gap.",
+    "choice_lowest_wit_only and choice_no_target count, in the same way, the choices of an "
+    "artificial player whose target conforms only with the lowest wit.",
     "endless counts the battles left at a turn the game never ends in the bench: a released "
     "revival (244) whose target is veiled (69), or a side that falls in a turn with an item. "
     "Whether a console loops too is not settled.",

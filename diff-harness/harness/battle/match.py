@@ -12,12 +12,17 @@ from harness.core.driver import Driver
 from harness.report import Difference, Divergence, compare
 
 LOWEST_WIT, NO_TARGET = "lowest_wit_only", "no_target"
+CHOICE_LOWEST_WIT, CHOICE_NO_TARGET = "choice_lowest_wit_only", "choice_no_target"
 SOMETIMES_UNSEEN = frozenset(("stock1", "winner"))
 
 
 class Departure(NamedTuple):
     fallback: str
     differences: tuple[Difference, ...]
+
+
+def _aimless(error: NoTarget) -> tuple[Difference, ...]:
+    return (Difference("target", str(error), "a fighter"),)
 
 
 class Match:
@@ -91,7 +96,7 @@ class Match:
         try:
             self.stage.play(orders)
         except NoTarget as error:
-            return Departure(NO_TARGET, (Difference("target", str(error), "a fighter"),))
+            return Departure(NO_TARGET, _aimless(error))
         self.seen = self.stage.observe()
         differences = self._compare(reply)
         return Departure(LOWEST_WIT, differences) if differences else None
@@ -118,7 +123,27 @@ class Match:
     def judge(self, slot: int, tactic: int) -> tuple[Difference, ...]:
         reply = self.driver.fields(f"choose {slot} {tactic} 0")
         reply["score"] = str(max(int(reply["score"]), -1))
-        verdict = self.stage.choose(slot, tactic)
+        before = self.stage.save()
+        differences: tuple[Difference, ...] = ()
+        if departure := self._choice_departure(slot, tactic, reply):
+            self.stage.restore(before)
+            differences = self._compare_choice(self.stage.choose(slot, tactic, dull=True), reply)
+            if not differences:
+                self._departures.append(departure)
+        return differences
+
+    def _choice_departure(
+        self, slot: int, tactic: int, reply: Mapping[str, str]
+    ) -> Departure | None:
+        try:
+            differences = self._compare_choice(self.stage.choose(slot, tactic), reply)
+        except NoTarget as error:
+            return Departure(CHOICE_NO_TARGET, _aimless(error))
+        return Departure(CHOICE_LOWEST_WIT, differences) if differences else None
+
+    def _compare_choice(
+        self, verdict: Verdict, reply: Mapping[str, str]
+    ) -> tuple[Difference, ...]:
         return self._compare_verdict(verdict, max(verdict.score, -1), reply)
 
     def judge_skill(

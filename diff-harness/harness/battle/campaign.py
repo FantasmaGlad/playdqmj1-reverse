@@ -174,6 +174,7 @@ def play_battle(match: Match, number: int, narrate=lambda _: None) -> Outcome:
         place = f"turn {turn + 1}"
         try:
             differences = commander.question_a_mind(outcome.counts)
+            outcome.divergences += match.departed(str(number), f"{place} mind")
             place += " mind" if differences else ""
             orders = () if differences else commander.orders()
             if orders:

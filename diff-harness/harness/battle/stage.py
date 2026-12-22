@@ -356,12 +356,14 @@ class Stage:
             **self._winner(),
         }
 
-    def choose(self, slot: int, tactic: int) -> Verdict:
+    def choose(self, slot: int, tactic: int, dull: bool = False) -> Verdict:
         with _Mind(self, slot, tactic, 0):
             self.machine.call(Routine.CHOOSE_SKILL, slot)
-        score = -1 if tactic == PLAIN_TACTIC else self._candidate_score()
-        self.machine.w8(self._combatant(slot, Combatant.CHOSEN_TARGET), UNDECIDED)
-        self.machine.call(Routine.PICK_TARGET, slot)
+            score = -1 if tactic == PLAIN_TACTIC else self._candidate_score()
+            self.machine.w8(self._combatant(slot, Combatant.CHOSEN_TARGET), UNDECIDED)
+            if dull:
+                self.machine.w8(self._combatant(slot, Combatant.WIT), DULL)
+            self.machine.call(Routine.PICK_TARGET, slot)
         skill, target = self.machine.read(self._combatant(slot, Combatant.CHOSEN_SKILL), 2)
         return self._verdict(skill, target, score)
 

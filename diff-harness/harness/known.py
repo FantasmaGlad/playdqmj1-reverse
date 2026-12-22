@@ -1,4 +1,4 @@
-from harness.battle.match import LOWEST_WIT, NO_TARGET
+from harness.battle.match import CHOICE_LOWEST_WIT, CHOICE_NO_TARGET, LOWEST_WIT, NO_TARGET
 from harness.gaps import Flaw, Gap, Known, freeze
 
 STRIKE = Flaw(
@@ -21,6 +21,12 @@ LOST_TARGET = Flaw(
     "A fighter of a higher wit finds no foe or ally worth aiming at and the game aims at slot 255 "
     "(0x021E25D4), outside of the fighters. The core aims at a fighter.",
 )
+DULL_CHOICES = Flaw(
+    CHOICE_LOWEST_WIT,
+    "The same column when an artificial player aims the skill it chose: at a higher wit the game "
+    "aims at another fighter or draws another count of numbers.",
+)
+LOST_CHOICE = Flaw(CHOICE_NO_TARGET, "The same slot 255 when an artificial player aims its skill.")
 
 FORMULAS = Gap((DULL_TARGETS,), {
     "skill lowest_wit_only": Known(153, "b8ec06d65b1e9aa9"),
@@ -66,7 +72,9 @@ RULE_BOOK = Gap((DULL_TARGETS, LAST_FALL), {
 SCENES = Gap((DULL_TARGETS,), {
     "lowest_wit_only": Known(6, "0eeaa41db3fcf627"),
 })
-BATTLES = Gap((DULL_TARGETS, LOST_TARGET), {
+BATTLES = Gap((DULL_TARGETS, LOST_TARGET, DULL_CHOICES, LOST_CHOICE), {
+    "choice_lowest_wit_only": Known(5849, "2d7ce02ac5eda455"),
+    "choice_no_target": Known(3, "8e34c1c59c0ba55d"),
     "lowest_wit_only": Known(1709, "326a3d2617e67019"),
     "no_target": Known(29, "0c850688bfd04c33"),
 })

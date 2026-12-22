@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shlex
 import sys
 import time
 from collections import Counter
@@ -26,6 +27,7 @@ CONFORMS, DIVERGES, UNAVAILABLE = 0, 1, 2
 SHOWN_DIVERGENCES = 5
 PROGRAM = "python3 diff-harness/run.py"
 BATTLE_BENCHES = ("formulas", "scouting", "rules", "scenes", "battles")
+EXPORTED = frozenset(("scenes", "roster"))
 ROSTER_ORDER = ("bred", "gifts", "scouted", "leftovers")
 
 _workshop: list[Workshop] = []
@@ -35,9 +37,13 @@ def _open_workshop(materials: Materials) -> None:
     _workshop[:] = [Workshop(materials)]
 
 
+def _keep_quiet(_text: str) -> None:
+    pass
+
+
 def _play(shard: Shard) -> tuple[Outcome, float]:
     started = time.process_time()
-    outcome = BENCHES[shard.bench].play(_workshop[0], shard, lambda _: None)
+    outcome = BENCHES[shard.bench].play(_workshop[0], shard, _keep_quiet)
     return outcome, time.process_time() - started
 
 
@@ -82,7 +88,7 @@ def parse(arguments: Sequence[str] | None) -> argparse.Namespace:
     )
     parser.add_argument("rom", type=Path, help="the ROM, opened read-only")
     parser.add_argument("bench", nargs="*", help="benches to run, all of them by default")
-    parser.add_argument("--case", help="replay this case of the only bench named, with its log")
+    parser.add_argument("--case", help="replay this case or kind of the only bench named")
     parser.add_argument("--core", type=Path, help="compare with this checkout of the core")
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="processes to use")
     parser.add_argument("--export", type=Path, help="write the records the core tests read here")
@@ -92,15 +98,19 @@ def parse(arguments: Sequence[str] | None) -> argparse.Namespace:
         parser.error(f"unknown bench {', '.join(unknown)}, expected {', '.join(BENCHES)}")
     if options.case is not None and len(options.bench) != 1:
         parser.error("--case needs the name of one bench")
+    if options.export and options.case is not None:
+        parser.error("--export needs whole benches, not --case")
     if options.jobs < 1:
         parser.error("--jobs needs a positive number")
     options.bench = list(dict.fromkeys(options.bench)) or list(BENCHES)
+    if options.export and not EXPORTED & set(options.bench):
+        parser.error(f"--export needs one of the benches {', '.join(sorted(EXPORTED))}")
     return options
 
 
 def replay_command(options: argparse.Namespace, bench: str, case: str) -> str:
-    core = f" --core {options.core}" if options.core else ""
-    return f"{PROGRAM} {options.rom} {bench} --case {case}{core}"
+    core = f" --core {shlex.quote(str(options.core))}" if options.core else ""
+    return f"{PROGRAM} {shlex.quote(str(options.rom))} {bench} --case {case}{core}"
 
 
 def _show(divergences: Iterable[Divergence], options: argparse.Namespace, bench: str) -> None:
@@ -168,7 +178,7 @@ def _replay(options: argparse.Namespace, materials: Materials) -> dict[str, Verd
     outcome, started = Outcome(), time.process_time()
     with Workshop(materials) as shop:
         for shard in bench.locate(options.case):
-            outcome.absorb(bench.play(shop, shard, print))
+            outcome.absorb(bench.play(shop, shard, print if shard.only else _keep_quiet))
     if not outcome.divergences and not bench.compares(outcome.counts):
         raise Unavailable(f"{bench.name} compares nothing in case {options.case}")
     seconds = time.process_time() - started
@@ -180,7 +190,7 @@ def _judge_benches(options: argparse.Namespace, materials: Materials) -> dict[st
         print("\n".join(_battle_limits()), flush=True)
     if "roster" in options.bench:
         print("\n".join(_roster_limits()), flush=True)
-    return (_replay if options.case else _run_all)(options, materials)
+    return (_run_all if options.case is None else _replay)(options, materials)
 
 
 def main(arguments: Sequence[str] | None = None) -> int:

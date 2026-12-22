@@ -115,6 +115,11 @@ class NegativeControlTest(unittest.TestCase):
         self.assertIn("error: fake compares nothing in case case:2", errors)
         self.assertNotIn("conforms", output)
 
+    def test_an_empty_case_never_runs_the_whole_bench(self):
+        with mock.patch.object(cli, "_run_all") as whole, self.assertRaises(ValueError):
+            run(fake_bench(), case=("--case", ""))
+        whole.assert_not_called()
+
     def test_a_rule_that_plays_no_turn_is_a_divergence(self):
         outcome = perform(FakeMatch(), Rule("blow", lambda _: iter(()), ()))
         self.assertEqual([one.place for one in outcome.divergences], ["rule"])

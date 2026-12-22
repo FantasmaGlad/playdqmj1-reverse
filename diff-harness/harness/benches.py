@@ -73,6 +73,9 @@ def _spread(bench: str, part: str, count: int, size: int) -> Iterator[Shard]:
 
 def _numbered(bench: str, limits: dict[str, int]) -> Callable[[str], Iterator[Shard]]:
     def locate(case: str) -> Iterator[Shard]:
+        if case in limits:
+            yield from _spread(bench, case, limits[case], VECTORS_PER_SHARD)
+            return
         kind, _, number = case.partition(":")
         if kind not in limits or not number.isdecimal() or int(number) >= limits[kind]:
             raise Unavailable(f"{bench} has no case {case}")

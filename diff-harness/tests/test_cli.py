@@ -1,15 +1,18 @@
 import contextlib
 import io
 import runpy
+import shlex
 import sys
 import tempfile
 import unittest
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
 from harness import cli
-from harness.benches import BENCHES
+from harness.benches import BENCHES, Shard
 from harness.errors import Unavailable
 from harness.report import Outcome, fault
 from harness.rom import KNOWN_ROMS, identify
@@ -38,7 +41,8 @@ class ArgumentTest(unittest.TestCase):
         for arguments in (
             (), ("rom", "dance"), ("rom", "--case", "3"),
             ("rom", "rules", "battles", "--case", "3"),
-            ("rom", "--jobs", "0"), ("rom", "--unknown"),
+            ("rom", "--jobs", "0"), ("rom", "--unknown"), ("rom", "rules", "--export", "there"),
+            ("rom", "scenes", "--case", "duel", "--export", "there"),
         ):
             self.assertEqual(refused(*arguments), cli.UNAVAILABLE, arguments)
 
@@ -63,14 +67,50 @@ class ArgumentTest(unittest.TestCase):
             command, "python3 diff-harness/run.py a.nds rules --case poison:3 --core there"
         )
 
+    def test_a_replay_command_quotes_a_path_with_a_space(self):
+        options = cli.parse(["my games/a.nds", "rules", "--core", "my core"])
+        command = shlex.split(cli.replay_command(options, "rules", "poison:3"))
+        self.assertEqual(cli.parse(command[2:]).rom, options.rom)
+        self.assertEqual(cli.parse(command[2:]).core, options.core)
+
+    def test_a_kind_of_cases_is_replayed_whole(self):
+        for bench, kind in (("scouting", "ordinary"), ("scouting", "random"), ("formulas", "known")):
+            replayed = list(BENCHES[bench].locate(kind))
+            self.assertEqual(replayed, [one for one in BENCHES[bench].shards() if one.part == kind])
+
     def test_an_unknown_case_is_refused(self):
         for bench, case in (
-            ("battles", "x"), ("battles", "²"), ("battles", "1600"), ("rules", "poison:²"),
+            ("battles", ""), ("rules", ""), ("roster", ""), ("battles", "x"), ("battles", "²"), ("battles", "1600"), ("rules", "poison:²"),
             ("formulas", "skill:²"), ("rules", "dance:1"), ("formulas", "skill:99999999"),
             ("primitives", "dice:1"), ("scouting", "critical:9999"), ("roster", "nobody-1"),
         ):
             with self.assertRaises(Unavailable):
                 list(BENCHES[bench].locate(case))
+
+
+class ExportTest(unittest.TestCase):
+    def exported(self, name, notes):
+        bench = replace(BENCHES[name], shards=lambda: iter((Shard(name, "", range(0)),)))
+        outcome = Outcome(Counter(), [fault("x", "turn", ValueError("x"))], notes)
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            mock.patch.dict(BENCHES, {name: bench}),
+            mock.patch.object(cli, "ProcessPoolExecutor", ThreadPoolExecutor),
+            mock.patch.object(cli, "Workshop"),
+            mock.patch.object(cli, "_play", return_value=(outcome, 0.0)),
+        ):
+            options = cli.parse(["a.nds", name, "--export", directory])
+            verdicts, _, _ = quietly(cli._run_all, options, None)
+            self.assertFalse(verdicts[name].conforms)
+            (written,) = Path(directory).iterdir()
+            return written.name, written.read_text(encoding="ascii")
+
+    def test_the_records_come_from_the_game_even_when_the_core_diverges(self):
+        self.assertEqual(self.exported("scenes", {"duel": ["a", "b"]}), (
+            "observed.txt", "[duel]\na\nb\n"
+        ))
+        notes = {"gifts 1": ["c"], "gifts 0": ["b"], "bred 0": ["a"], "leftovers 0": ["d"]}
+        self.assertEqual(self.exported("roster", notes), ("team_cases.txt", "a\nb\nc\nd\n"))
 
 
 class RomTest(unittest.TestCase):

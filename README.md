@@ -5,6 +5,10 @@
 <h1 align="center">playdqmj1-reverse</h1>
 
 <p align="center">
+  <b>English</b> · <a href="docs/README.fr.md">Français</a> · <a href="docs/README.ja.md">日本語</a>
+</p>
+
+<p align="center">
   Tools that read a ROM of Dragon Quest Monsters: Joker, and proofs that PlayDQMJ1 behaves like it.
 </p>
 

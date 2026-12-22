@@ -4,17 +4,8 @@ use std::io::Cursor;
 use dqmj1_inspect::drive::serve;
 
 const SKILL_COUNT: usize = 256;
-const UNUSED_FORMULA: u8 = 250;
 const FIGHTER: &str = "20 400 200 200 100 100 200 5 0 0";
 const TIERS: &str = "1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1";
-
-fn rules(count: usize) -> Vec<u8> {
-    let mut table = vec![0; count * 8];
-    for record in table.as_chunks_mut::<8>().0.iter_mut().skip(1) {
-        record[0] = UNUSED_FORMULA;
-    }
-    table
-}
 
 fn tokugi() -> Vec<u8> {
     let mut table = vec![0; SKILL_COUNT * 40];
@@ -27,9 +18,9 @@ fn sections() -> HashMap<&'static str, Vec<u8>> {
     let mut items = b"ITEM\x01\0\0\0".to_vec();
     items.resize(8 + 92, 0);
     HashMap::from([
-        ("DamageTbl.bin", rules(SKILL_COUNT)),
+        ("DamageTbl.bin", vec![0; SKILL_COUNT * 8]),
         ("TokugiDataTbl.bin", tokugi()),
-        ("DamageItemTbl.bin", rules(1)),
+        ("DamageItemTbl.bin", vec![0; 8]),
         ("ItemTbl.bin", items),
         ("AI_ActionTBL.bin", vec![0; 256]),
         ("AI_CorrectTbl.bin", vec![0; 2_048]),
@@ -156,13 +147,13 @@ fn a_refused_table_leaves_the_former_one() -> Result<(), String> {
     let replies = converse(&["skills", "table DamageTbl.bin 00", "skills"])?;
     assert!(replies[1].starts_with("error: "));
     assert_eq!(replies[0], replies[2]);
-    let mut changed = rules(SKILL_COUNT);
-    changed[8] = 0;
+    let mut changed = vec![0; SKILL_COUNT * 8];
+    changed[8] = 250;
     let digits = changed.iter().map(|byte| format!("{byte:02x}"));
     let digits = digits.collect::<Vec<_>>().concat();
     let replies = converse(&[&format!("table DamageTbl.bin {digits}"), "skills"])?;
     assert_eq!(replies[0], "ok");
-    assert!(replies[1].starts_with("0,0,0,2,0,0 0,0,0,0,0,0 250,"));
+    assert!(replies[1].starts_with("0,0,0,2,0 250,0,0,0,0 0,"));
     Ok(())
 }
 
@@ -204,7 +195,8 @@ fn a_mind_scores_a_skill_with_its_generators() -> Result<(), String> {
     assert_eq!(field(&replies[1], "score"), Some("0"));
     assert_eq!(field(&replies[1], "missing"), Some("0"));
     assert_eq!(field(&replies[2], "skill"), Some("0"));
-    assert_eq!(field(&replies[2], "solo"), Some("7:99"));
+    assert_eq!(field(&replies[2], "target"), Some("4"));
+    assert_eq!(field(&replies[2], "solo"), Some("8:2036022714"));
     assert!(replies[3].starts_with("error: "));
     Ok(())
 }

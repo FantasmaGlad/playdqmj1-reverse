@@ -5,7 +5,7 @@ from harness.roster.monsters import Member
 from harness.roster.tables import RosterTables
 
 REPLIES = {
-    "species": "0,0,0,0,0,0,0,0,0,0 1,2,3,10,900,1200,5,5,5,5 2,8,0,11,9,9,9,9,9,9 3,8,0,12,9,9,9,9,9,9",
+    "species": "0,0,0,0,0,0,0,0,0 1,2,10,900,1200,5,5,5,5 2,8,11,9,9,9,9,9,9 3,8,12,9,9,9,9,9,9",
     "enemies": "0,0,0,0,0 1,5,20,0,0 2,9,21,0,0 3,3,22,23,0",
     "skillsets": " ".join(["0" + ",0" * 20] + [f"100,{n % 30}" + ",0" * 19 for n in range(1, 31)]),
     "items": "0,0,0,0 1,0,26,24 2,3,0,0",

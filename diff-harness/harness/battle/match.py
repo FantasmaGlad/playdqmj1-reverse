@@ -104,6 +104,8 @@ class Match:
         verdict: Verdict, score: int, reply: Mapping[str, str]
     ) -> tuple[Difference, ...]:
         expected = {"skill": verdict.skill, "score": score, "missing": 0, **verdict.generators}
+        if verdict.target is not None:
+            expected["target"] = verdict.target
         return compare({name: str(value) for name, value in expected.items()}, reply)
 
     def events(self) -> str:

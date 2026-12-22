@@ -108,7 +108,8 @@ impl<'r> Catalog<'r> {
     pub fn battle_rules(&self) -> Result<BattleRules<'_>, String> {
         let (damage, tokugi) = self.skill_tables()?;
         let (damage_items, items) = self.item_tables()?;
-        Ok(BattleRules::new(damage, tokugi).with_items(damage_items, items))
+        let rules = BattleRules::new(damage, tokugi).map_err(|error| error.to_string())?;
+        Ok(rules.with_items(damage_items, items))
     }
 
     pub fn ai_tables(&self) -> Result<AiTables<'_>, String> {

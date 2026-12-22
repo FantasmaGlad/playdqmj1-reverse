@@ -18,21 +18,13 @@ pub struct Arena {
     log: BattleLog,
 }
 
-fn skill_kind(id: u8) -> ActionKind {
-    [ActionKind::Attack, ActionKind::Defend, ActionKind::PsycheUp]
-        .into_iter()
-        .zip([0, 218, 220])
-        .find(|(_, known)| *known == id)
-        .map_or(ActionKind::Skill(id), |(kind, _)| kind)
-}
-
 fn order(words: &mut Words<'_>) -> Result<BattleOrder, String> {
     let actor = words.number("actor")?;
     let target = words.number("target")?;
     let kind = words.text("kind")?;
     let id = words.number("id")?;
     let kind = match kind {
-        "skill" => skill_kind(id),
+        "skill" => ActionKind::from_skill(id),
         "item" => ActionKind::Item(id),
         other => return Err(format!("unknown kind of order {other}")),
     };
@@ -79,7 +71,7 @@ fn generators(words: &mut Words<'_>) -> Result<BattlePrng, String> {
 fn start(text: &str) -> Result<BattleState, String> {
     let mut parts = text.split(';').map(Words::new);
     let mut head = parts.next().ok_or("missing battle")?;
-    let mode = BattleMode::from_raw(head.number("mode")?);
+    let mode = BattleMode::from_raw(head.number("mode")?).ok_or("unknown mode")?;
     let prng = generators(&mut head)?;
     head.end()?;
     let mut teams = [Vec::new(), Vec::new()];
@@ -112,7 +104,7 @@ fn start(text: &str) -> Result<BattleState, String> {
 
 pub fn supported_actions(catalog: &Catalog<'_>) -> Result<String, String> {
     let rules = catalog.battle_rules()?;
-    let skills = (0..=u8::MAX).map(skill_kind);
+    let skills = (0..=u8::MAX).map(ActionKind::from_skill);
     let items = (0..ITEM_RULES).map(ActionKind::Item);
     let flags = skills.chain(items).map(|kind| rules.supports(kind));
     Ok(flags.map(|known| if known { '1' } else { '0' }).collect())
@@ -187,9 +179,12 @@ impl Arena {
         let state = self.state()?;
         let choice =
             choose_skill(state, slot, mind, &tables, &rules).map_err(|error| error.to_string())?;
+        let skill = (0..=u8::MAX)
+            .find(|&id| ActionKind::from_skill(id) == choice.order.kind)
+            .ok_or("the choice is not a skill")?;
         Ok(format!(
-            "skill={} score={} missing={} {}",
-            choice.skill_id,
+            "skill={skill} target={} score={} missing={} {}",
+            choice.order.target,
             choice.score.unwrap_or(i16::MIN),
             choice.missing_conditions,
             snapshot::generators(state)

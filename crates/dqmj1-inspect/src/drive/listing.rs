@@ -13,7 +13,6 @@ pub fn skills(damage: DamageTable<'_>, tokugi: TokugiTable<'_>) -> String {
             i16::from(entry.target_spread()),
             i16::from(entry.target_side()),
             entry.signed_mp_cost(),
-            i16::from(entry.element()),
         ]))
     });
     rows.collect::<Vec<_>>().join(" ")
@@ -30,7 +29,6 @@ pub fn species(tables: &RosterTables<'_>) -> String {
         list([
             u16::from(species.library_number()),
             u16::from(species.family()),
-            u16::from(species.weapon_types()),
             u16::from(species.skill_group()),
         ]) + ","
             + &list(species.max_stats().to_array())

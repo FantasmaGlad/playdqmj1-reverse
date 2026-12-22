@@ -15,7 +15,6 @@ class Skill(NamedTuple):
     spread_flag: int
     side: int
     cost: int
-    element: int
 
     @property
     def whole_side(self) -> bool:

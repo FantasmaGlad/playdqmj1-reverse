@@ -71,6 +71,7 @@ class BattleImage:
 @dataclass(frozen=True)
 class Verdict:
     skill: int
+    target: int | None
     score: int
     generators: Mapping[str, str]
 
@@ -356,20 +357,23 @@ class Stage:
         with _Mind(self, slot, tactic, 0):
             self.machine.call(Routine.CHOOSE_SKILL, slot)
         score = -1 if tactic == PLAIN_TACTIC else self._candidate_score()
-        return self._verdict(self.machine.r8(self._combatant(slot, Combatant.CHOSEN_SKILL)), score)
+        self.machine.w8(self._combatant(slot, Combatant.CHOSEN_TARGET), UNDECIDED)
+        self.machine.call(Routine.PICK_TARGET, slot)
+        skill, target = self.machine.read(self._combatant(slot, Combatant.CHOSEN_SKILL), 2)
+        return self._verdict(skill, target, score)
 
     def score(self, slot: int, tactic: int, instinct: int, skill: int) -> Verdict:
         with _Mind(self, slot, tactic, instinct):
             self._set_battle(Battle.CANDIDATES, slot)
             self._set_battle(Battle.CANDIDATES + 1, skill)
             self.machine.call(Routine.SCORE_SKILL, 0)
-        return self._verdict(skill, self._candidate_score())
+        return self._verdict(skill, None, self._candidate_score())
 
     def _candidate_score(self) -> int:
         return self.machine.s16(Data.BATTLE + Battle.CANDIDATE_SCORE)
 
-    def _verdict(self, skill: int, score: int) -> Verdict:
-        return Verdict(skill, score, snapshot.generators(self.machine))
+    def _verdict(self, skill: int, target: int | None, score: int) -> Verdict:
+        return Verdict(skill, target, score, snapshot.generators(self.machine))
 
 
 class _Mind:

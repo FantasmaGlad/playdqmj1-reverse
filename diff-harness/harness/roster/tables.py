@@ -17,7 +17,6 @@ class Species(NamedTuple):
     id: int
     library_number: int
     family: int
-    weapon_types: int
     group: int
     ceilings: tuple[int, ...]
 
@@ -54,7 +53,7 @@ class Item(NamedTuple):
 class RosterTables:
     def __init__(self, ask: Callable[[str], str]):
         self.species = [
-            Species(id, *row[:4], tuple(min(HIGHEST_STAT, stat) for stat in row[4:]))
+            Species(id, *row[:3], tuple(min(HIGHEST_STAT, stat) for stat in row[3:]))
             for id, row in enumerate(rows(ask("species")))
         ]
         self.enemies = [

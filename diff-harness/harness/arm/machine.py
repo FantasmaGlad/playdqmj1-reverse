@@ -3,7 +3,15 @@ from __future__ import annotations
 import struct
 from collections.abc import Callable, Iterable
 
-from unicorn import UC_ARCH_ARM, UC_HOOK_CODE, UC_HOOK_MEM_UNMAPPED, UC_MODE_ARM, Uc, UcError
+from unicorn import (
+    UC_ARCH_ARM,
+    UC_HOOK_CODE,
+    UC_HOOK_MEM_UNMAPPED,
+    UC_HOOK_MEM_WRITE,
+    UC_MODE_ARM,
+    Uc,
+    UcError,
+)
 from unicorn.arm_const import (
     UC_ARM_REG_LR,
     UC_ARM_REG_PC,
@@ -24,6 +32,7 @@ INSTRUCTION_LIMIT = 20_000_000
 RETURN = (0xE12FFF1E,)
 RETURN_ONE = (0xE3A00001, 0xE12FFF1E)
 WORD = 0xFFFFFFFF
+INSTRUCTION_SIZE = 4
 
 
 class ArmFault(Exception):
@@ -48,6 +57,9 @@ class Machine:
 
     def argument(self, index: int) -> int:
         return self._engine.reg_read(ARGUMENTS[index])
+
+    def caller(self) -> int:
+        return self._engine.reg_read(UC_ARM_REG_LR) - INSTRUCTION_SIZE
 
     def write(self, address: int, data: bytes) -> None:
         self._engine.mem_write(address, bytes(data))
@@ -95,7 +107,37 @@ class Machine:
             self._engine.reg_write(register, context)
         self._run(start, stop, limit)
 
+    def run_until_written(
+        self, start: int, address: int, context: int, limit: int = INSTRUCTION_LIMIT
+    ) -> int:
+        written: list[int] = []
+
+        def halt(engine, _access, _address, _size, value, _data) -> None:
+            written.append(value)
+            engine.emu_stop()
+
+        for register in CONTEXT_REGISTERS:
+            self._engine.reg_write(register, context)
+        self._engine.reg_write(UC_ARM_REG_LR, Memory.STOP)
+        hook = self._engine.hook_add(UC_HOOK_MEM_WRITE, halt, begin=address, end=address)
+        try:
+            self._emulate(start, Memory.STOP, limit)
+        finally:
+            self._engine.hook_del(hook)
+        if not written:
+            raise ArmFault(f"{routine_name(start)}: nothing is written at {address:#010x}")
+        return written[0]
+
     def _run(self, start: int, stop: int, limit: int) -> None:
+        self._emulate(start, stop, limit)
+        reached = self._engine.reg_read(UC_ARM_REG_PC)
+        if reached != stop:
+            raise ArmFault(
+                f"{routine_name(start)}: at {reached:#010x} after {limit} instructions, "
+                f"expected to stop at {int(stop):#010x}"
+            )
+
+    def _emulate(self, start: int, stop: int, limit: int) -> None:
         self._stray = None
         if stop != self._last_stop:
             self._engine.ctl_remove_cache(stop, stop + 4)
@@ -105,12 +147,6 @@ class Machine:
             self._engine.emu_start(start, stop, count=limit)
         except UcError as error:
             raise ArmFault(f"{routine_name(start)}: {error}{self._stray_text()}") from error
-        reached = self._engine.reg_read(UC_ARM_REG_PC)
-        if reached != stop:
-            raise ArmFault(
-                f"{routine_name(start)}: at {reached:#010x} after {limit} instructions, "
-                f"expected to stop at {int(stop):#010x}"
-            )
 
     def _stray_text(self) -> str:
         if self._stray is None:

@@ -41,3 +41,8 @@ SCOUTING = Gap(
         "wounded chance": 108, "wounded solo": 118, "wounded succeeded": 2,
     },
 )
+LAST_FALL = Gap(
+    "When both sides fall together in solo, the game gives the defeat to the player (0x021AC5DC) "
+    "and the core a draw.",
+    {"last_fall winner": 2},
+)

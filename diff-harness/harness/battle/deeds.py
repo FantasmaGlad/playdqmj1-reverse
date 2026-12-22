@@ -2,7 +2,17 @@ from __future__ import annotations
 
 import struct
 
-from harness.arm.addresses import COMBATANT_SIZE, RESULT_SIZE, Battle, Combatant, Data, Routine
+from harness.arm.addresses import (
+    COMBATANT_SIZE,
+    CRITICAL_HITS,
+    LOST_ACTIONS,
+    MISSED_TARGETS,
+    RESULT_SIZE,
+    Battle,
+    Combatant,
+    Data,
+    Routine,
+)
 from harness.arm.machine import ArmFault, Machine
 from harness.battle import snapshot
 from harness.battle.skills import Catalog
@@ -19,21 +29,45 @@ class Deeds:
         self._machine = machine
         self.catalog = catalog
         self.amounts: list[str] = []
+        self.criticals: list[str] = []
+        self.lost: list[str] = []
+        self.missed: list[str] = []
         self.performed: list[int] = []
+        self._critical = False
         self._machine.on_execute(Routine.ACTION_FORMULA, self._on_formula)
         self._machine.on_execute(Routine.APPLY_SKILL, lambda: self._on_apply(False, False))
         self._machine.on_execute(Routine.APPLY_ITEM, lambda: self._on_apply(True, False))
         self._machine.on_execute(Routine.APPLY_REFLECTION, lambda: self._on_apply(False, True))
+        self._machine.on_execute(Routine.ANNOUNCE, self._on_announce)
 
     def clear(self) -> None:
-        self.amounts.clear()
-        self.performed.clear()
+        for told in (self.amounts, self.criticals, self.lost, self.missed, self.performed):
+            told.clear()
+        self._critical = False
+
+    def shown(self) -> snapshot.Snapshot:
+        told = {
+            "amounts": self.amounts, "criticals": self.criticals, "lost": self.lost,
+            "missed": self.missed,
+        }
+        return {name: ",".join(values) for name, values in told.items()}
+
+    def _on_announce(self) -> None:
+        site = self._machine.caller()
+        actor, target = self._machine.read(Data.BATTLE + Battle.ACTOR, 2)
+        if site in LOST_ACTIONS:
+            self.lost.append(f"{actor}:{LOST_ACTIONS[site]}")
+        elif site in MISSED_TARGETS:
+            self.missed.append(f"{target}:{MISSED_TARGETS[site]}")
+        elif site in CRITICAL_HITS:
+            self._critical = True
 
     def _on_formula(self) -> None:
         self.performed.append(self._machine.r8(Data.BATTLE + Battle.SKILL))
 
     def _on_apply(self, is_item: bool, reflected: bool) -> None:
         actor, target, action = self._machine.read(Data.BATTLE + Battle.ACTOR, 3)
+        critical, self._critical = self._critical, False
         focus = actor if reflected else target
         if focus >= SLOTS:
             raise ArmFault(f"skill {action} of slot {actor} is applied to slot {focus}")
@@ -49,6 +83,8 @@ class Deeds:
                 continue
             if kind == DAMAGE_KIND:
                 self.amounts.append(f"-{amount}")
+                if critical:
+                    self.criticals.append(str(actor))
             elif kind in HEALING_KINDS:
                 self.amounts.append(f"+{amount}")
 

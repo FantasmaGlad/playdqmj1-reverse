@@ -12,8 +12,8 @@ from harness.battle.rules import RULES
 from harness.battle.rules.script import perform
 from harness.battle.vectors import play_vectors
 from harness.errors import Unavailable
+from harness.gaps import LAST_FALL, Gap
 from harness.gaps import SCOUTING as SCOUTING_GAP
-from harness.gaps import Gap
 from harness.report import Outcome, pairs
 from harness.roster import cases
 from harness.workshop import Workshop
@@ -179,6 +179,7 @@ RULE_BOOK = Bench(
     "Directed turns for each battle rule, which must show every outcome the rule allows.",
     lambda: (Shard("rules", name, range(0)) for name in RULES),
     _locate_rule, _play_rule, _plain("rules", "turns", *FALLBACKS), {"rules": len(RULES)},
+    LAST_FALL,
 )
 SCENES = Bench(
     "scenes",

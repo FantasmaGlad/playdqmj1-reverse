@@ -1,67 +1,8 @@
-use std::collections::HashMap;
 use std::io::Cursor;
 
 use dqmj1_inspect::drive::serve;
 
-const SKILL_COUNT: usize = 256;
-const FIGHTER: &str = "20 400 200 200 100 100 200 5 0 0";
-const TURN: &str = "turn 0 4 skill 0 4 4 skill 218";
-const TIERS: &str = "1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1";
-
-fn tokugi() -> Vec<u8> {
-    let mut table = vec![0; SKILL_COUNT * 40];
-    table[5] = 2;
-    table[32..34].fill(u8::MAX);
-    table
-}
-
-fn sections() -> HashMap<&'static str, Vec<u8>> {
-    let mut items = b"ITEM\x01\0\0\0".to_vec();
-    items.resize(8 + 92, 0);
-    HashMap::from([
-        ("DamageTbl.bin", vec![0; SKILL_COUNT * 8]),
-        ("TokugiDataTbl.bin", tokugi()),
-        ("DamageItemTbl.bin", vec![0; 8]),
-        ("ItemTbl.bin", items),
-        ("AI_ActionTBL.bin", vec![0; 256]),
-        ("AI_CorrectTbl.bin", vec![0; 2_048]),
-        ("AI_IntelTBL.bin", vec![0; 2_560]),
-        ("AI_PatternTbl.bin", vec![0xFF; 240]),
-        ("AI_TargetSelectAllyTbl.bin", vec![0; 1_280]),
-        ("AI_TargetSelectEnemyTbl.bin", vec![0; 768]),
-        ("AI_TargetSelectItemTbl.bin", vec![0; 32]),
-        ("arm9", vec![0xAB, 0xCD]),
-    ])
-}
-
-fn converse(requests: &[&str]) -> Result<Vec<String>, String> {
-    let sections = sections();
-    let mut replies = Vec::new();
-    let text = requests.iter().map(|line| format!("{line}\n"));
-    serve(
-        |name| {
-            let section = sections.get(name).map(Vec::as_slice);
-            section.ok_or_else(|| format!("no section {name}"))
-        },
-        Cursor::new(text.collect::<String>()),
-        &mut replies,
-    )?;
-    let replies = String::from_utf8(replies).map_err(|error| error.to_string())?;
-    Ok(replies.lines().map(str::to_owned).collect())
-}
-
-fn duel(mode: u8) -> String {
-    format!(
-        "battle {mode} 7 99 5 77;fighter 0 {FIGHTER} {TIERS};fighter 1 {FIGHTER} {TIERS};item 0 0 1"
-    )
-}
-
-fn field<'r>(reply: &'r str, name: &str) -> Option<&'r str> {
-    let mut words = reply.split(' ').filter_map(|word| word.split_once('='));
-    words
-        .find(|(known, _)| *known == name)
-        .map(|(_, value)| value)
-}
+use crate::arena::{SKILL_COUNT, TURN, converse, duel, field, sections};
 
 #[test]
 fn a_turn_reports_every_fighter_and_both_generators() -> Result<(), String> {

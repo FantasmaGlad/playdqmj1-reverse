@@ -52,6 +52,15 @@ class MachineTest(unittest.TestCase):
         self.assertEqual(self.machine.call(CODE), 1)
         self.assertEqual(self.machine.call(CODE, stop=CODE + 4), 1)
 
+    def test_a_run_ends_at_the_first_write_to_an_address(self):
+        self.machine.write_words(CODE, (0xE3A00005, 0xE5C50000, 0xE3A00006, 0xE5C50000, *RETURN))
+        self.assertEqual(self.machine.run_until_written(CODE, CELL, CELL), 5)
+        silent = CODE + 0x100
+        self.machine.write_words(silent, RETURN_ONE)
+        with self.assertRaisesRegex(ArmFault, "nothing is written at 0x02002000"):
+            self.machine.run_until_written(silent, CELL, CELL, limit=2)
+        self.assertEqual(self.machine.call(silent), 1)
+
     def test_a_watched_address_calls_its_action(self):
         self.machine.write_words(CODE, RETURN_ONE)
         seen = []

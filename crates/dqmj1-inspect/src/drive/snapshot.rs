@@ -1,4 +1,6 @@
-use playdqmj1_core::sim::{BattleLog, BattleState, ChangeSource, Effect, LogEvent, StatKind};
+use playdqmj1_core::sim::{
+    BattleLog, BattleState, BattleWinner, ChangeSource, Effect, LogEvent, MissCause, StatKind,
+};
 
 const MEMBER_SLOTS: [u8; 6] = [0, 1, 2, 4, 5, 6];
 
@@ -48,6 +50,60 @@ fn side_fields(state: &BattleState, side: u8, fields: &mut Vec<String>) {
     fields.push(format!("side{side}.interceptor={interceptor}"));
 }
 
+fn stock(state: &BattleState, side: u8) -> String {
+    let stacks = state.inventory(side).map_or(&[][..], |own| own.as_slice());
+    let shown = stacks
+        .iter()
+        .map(|stack| format!("{}x{}", stack.item_id, stack.count));
+    shown.collect::<Vec<_>>().join(",")
+}
+
+fn winner(log: &BattleLog) -> String {
+    let ended = log.as_slice().iter().find_map(|event| match *event {
+        LogEvent::BattleEnded { winner } => Some(winner),
+        _ => None,
+    });
+    match ended {
+        None => "none".to_owned(),
+        Some(BattleWinner::Side(side)) => side.to_string(),
+        Some(BattleWinner::Draw) => "draw".to_owned(),
+    }
+}
+
+fn criticals(log: &BattleLog) -> String {
+    let mut striker = None;
+    let mut shown = Vec::new();
+    for event in log.as_slice() {
+        match *event {
+            LogEvent::ActionStarted { actor, .. } => striker = Some(actor),
+            LogEvent::Damaged { critical: true, .. } => {
+                shown.push(striker.map_or_else(|| "none".to_owned(), |slot| slot.to_string()));
+            }
+            _ => {}
+        }
+    }
+    shown.join(",")
+}
+
+fn lost(log: &BattleLog) -> String {
+    let shown = log.as_slice().iter().filter_map(|event| match *event {
+        LogEvent::ActionLost { actor, cause } => Some(format!("{actor}:{cause:?}")),
+        _ => None,
+    });
+    shown.collect::<Vec<_>>().join(",")
+}
+
+fn missed(log: &BattleLog) -> String {
+    let shown = log.as_slice().iter().filter_map(|event| match *event {
+        LogEvent::Missed {
+            target,
+            cause: cause @ (MissCause::Evaded | MissCause::Blindness),
+        } => Some(format!("{target}:{cause:?}")),
+        _ => None,
+    });
+    shown.collect::<Vec<_>>().join(",")
+}
+
 fn amounts(log: &BattleLog) -> String {
     let shown = log.as_slice().iter().filter_map(|event| match *event {
         LogEvent::Damaged {
@@ -80,9 +136,18 @@ pub fn turn(state: &BattleState, log: &BattleLog) -> String {
     }
     for side in [0, 1] {
         side_fields(state, side, &mut fields);
+        fields.push(format!("stock{side}={}", stock(state, side)));
     }
     fields.push(generators(state));
-    fields.push(format!("amounts={}", amounts(log)));
+    for (name, told) in [
+        ("amounts", amounts(log)),
+        ("criticals", criticals(log)),
+        ("lost", lost(log)),
+        ("missed", missed(log)),
+        ("winner", winner(log)),
+    ] {
+        fields.push(format!("{name}={told}"));
+    }
     fields.push(format!("events={}", log.as_slice().len()));
     fields.join(" ")
 }

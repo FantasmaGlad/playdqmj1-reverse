@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections import Counter
+from itertools import cycle
 from random import Random
 
 from harness.arm.machine import ArmFault
@@ -19,7 +21,7 @@ STEALING_SKILLS = frozenset((110, 111))
 REFLECTING_SKILLS = frozenset((66, 69, 147, 178, 179, 180))
 SKILL_WEIGHTS = {219: 0.02, 31: 0.3, 41: 0.3, 163: 0.3, 172: 0.3}
 COMMON_SKILLS = frozenset((0, 218, 220))
-ITEM_STOCK = 9
+ITEM_STOCK = (1, 2, 3)
 RELEASED_REVIVAL = 244
 OWN, ALLY, FOE, EITHER = range(4)
 
@@ -75,7 +77,7 @@ def _battle(match: Match, number: int, random: Random) -> Battle:
     )
     seed = random.randint(0, 1_000), random.getrandbits(32)
     stocks = tuple(
-        {id: ITEM_STOCK for id in sorted(random.sample(match.catalog.supported_items, 6))}
+        dict(zip(sorted(random.sample(match.catalog.supported_items, 6)), cycle(ITEM_STOCK)))
         for _ in range(2)
     )
     return Battle(teams, mode, seed, stocks)
@@ -85,7 +87,7 @@ class Commander:
     def __init__(self, match: Match, battle: Battle, random: Random):
         self._match = match
         self._random = random
-        self._stocks = [list(stock) for stock in battle.items]
+        self._stocks = [Counter(stock) for stock in battle.items]
         self._known = {slot: set(own.skills) for slot, own in battle.fighters().items()}
         self._solo = battle.mode == Mode.SOLO
 
@@ -98,9 +100,11 @@ class Commander:
             skill = self._skill(slot)
             orders.append(Order(slot, self._target(slot, skill), skill))
         for side, stock in enumerate(self._stocks):
-            if random.random() < 0.25:
+            if random.random() < 0.25 and +stock:
                 target = random.choice(self._targetable(side))
-                orders.append(Order(ITEM_SLOTS[side], target, random.choice(stock), "item"))
+                item = random.choice(sorted(+stock))
+                stock[item] -= 1
+                orders.append(Order(ITEM_SLOTS[side], target, item, "item"))
         return tuple(orders)
 
     def _skill(self, slot: int) -> int:

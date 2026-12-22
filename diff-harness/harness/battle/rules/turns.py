@@ -166,10 +166,24 @@ def whole_turn(_match: Match) -> Iterator[Case]:
     )
 
 
+def last_fall(_match: Match) -> Iterator[Case]:
+    lone = fighter(Skill.SACRIFICE, tier=0, hp=40),
+    for mode in Mode:
+        for actor, target in ((0, 4), (4, 0)):
+            for skill in (Skill.SACRIFICE, Skill.ATTACK):
+                yield Case(
+                    versus(lone, lone, mode), ((cast(actor, skill, target),),), 12, (),
+                    lambda seen: [f"winner {seen[-1].get('winner', 'unseen')}"],
+                )
+
+
 RULES = (
     Rule("retargeting", retargeting, ("slot 5", "slot 6", "slot 1")),
     Rule("mana_costs", mana_costs, ("paid", "unpaid")),
     Rule("tension", tension, ("4 to 0", "4 to 4", "0 to 0", "lost to an ailment")),
     Rule("end_of_action", end_of_action, ("recovered", "worn off")),
     Rule("whole_turn", whole_turn, ("struck down", "learned")),
+    Rule("last_fall", last_fall, (
+        "winner 0", "winner 1", "winner draw", "winner unseen",
+    )),
 )

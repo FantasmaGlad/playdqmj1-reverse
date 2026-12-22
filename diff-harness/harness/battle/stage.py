@@ -15,30 +15,18 @@ from harness.arm.addresses import (
     Data,
     Memory,
     Player,
-    Pointer,
     Routine,
 )
 from harness.arm.machine import ArmFault, Machine, field
-from harness.battle import snapshot
+from harness.battle import settlement, snapshot
+from harness.battle.bag import Bag, Stock, listed
 from harness.battle.deeds import SLOTS, Deeds
+from harness.battle.image import TABLE_POINTERS, BattleImage
 from harness.battle.model import ITEM_SLOTS, MEMBER_SLOTS, Mode, Order, seeds
 from harness.battle.model import Battle as BattleSetup
 from harness.battle.model import Fighter
 from harness.battle.skills import Catalog
 
-TABLE_POINTERS = {
-    "DamageTbl.bin": (Pointer.DAMAGE, 0),
-    "TokugiDataTbl.bin": (Pointer.TOKUGI, 0),
-    "DamageItemTbl.bin": (Pointer.DAMAGE_ITEMS, 0),
-    "ItemTbl.bin": (Pointer.BATTLE_ITEMS, 8),
-    "AI_ActionTBL.bin": (Pointer.AI_ACTION, 0),
-    "AI_CorrectTbl.bin": (Pointer.AI_CORRECT, 0),
-    "AI_IntelTBL.bin": (Pointer.AI_INTEL, 0),
-    "AI_PatternTbl.bin": (Pointer.AI_PATTERN, 0),
-    "AI_TargetSelectAllyTbl.bin": (Pointer.AI_TARGET_ALLY, 0),
-    "AI_TargetSelectEnemyTbl.bin": (Pointer.AI_TARGET_ENEMY, 0),
-    "AI_TargetSelectItemTbl.bin": (Pointer.AI_TARGET_ITEM, 0),
-}
 OVERLAY_WORK_AREA = 0x53E0
 TURN_STEPS = 4_000
 TURN_LIMIT = 60_000_000
@@ -56,13 +44,7 @@ PLAIN_TACTIC = 3
 DULL = 0
 SCOUTING_ASKED, SCOUTING_BEGUN = 1, 2
 FULL_GAUGE = 10_000
-
-
-@dataclass(frozen=True)
-class BattleImage:
-    arm9: bytes
-    overlay: bytes
-    tables: Mapping[str, bytes]
+END_OF_NAME = 0xFF
 
 
 @dataclass(frozen=True)
@@ -77,6 +59,7 @@ class Moment(NamedTuple):
     work_area: bytes
     solo: bytes
     synced: bytes
+    bag: bytes
 
 
 class EndlessTurn(ArmFault):
@@ -107,6 +90,8 @@ class Stage:
         self.lineup: list[tuple[int, int, int]] = []
         self._mode = Mode.ARENA
         self._wits = [DULL] * SLOTS
+        self._bag = Bag(self.machine)
+        self._foe_stock: Stock = {}
 
     def _on_pick(self) -> None:
         self._picker = self.machine.argument(0)
@@ -182,6 +167,9 @@ class Stage:
         machine.write(Data.BATTLE + Battle.INTERCEPTORS - 1, bytes((EMPTY_SLOT,) * 4))
         for slot in range(SLOTS):
             machine.w8(self._combatant(slot, Combatant.STANDING), EMPTY_SLOT)
+            machine.w8(self._combatant(slot, Combatant.NAME), END_OF_NAME)
+        own_stock, self._foe_stock = battle.items
+        self._bag.fill(own_stock)
         self._wits = [DULL] * SLOTS
         for slot, fighter in battle.fighters().items():
             self._place(slot, fighter)
@@ -189,8 +177,24 @@ class Stage:
         machine.run_span(Routine.OPEN_BATTLE, Routine.OPEN_BATTLE_END, Data.BATTLE)
         self.seed(battle.seed)
 
+    def _stock(self) -> snapshot.Snapshot:
+        foes = {"stock1": listed(self._foe_stock)} if self._mode == Mode.SOLO else {}
+        return {"stock0": self._bag.shown(), **foes}
+
+    def _winner(self) -> snapshot.Snapshot:
+        if not settlement.is_over(self.machine):
+            return {"winner": "none"}
+        both_fell = not (self.standing_members(0) or self.standing_members(1))
+        if both_fell and self._mode in settlement.EACH_FOR_ITSELF:
+            return {}
+        before = self.save()
+        winner = settlement.winner(self.machine)
+        self.restore(before)
+        return {"winner": winner}
+
     def _place(self, slot: int, fighter: Fighter) -> None:
         record = bytearray(COMBATANT_SIZE)
+        record[Combatant.NAME] = END_OF_NAME
         attributes = (fighter.attack, fighter.defense, fighter.agility, fighter.wisdom)
         vitals = (fighter.hp, fighter.hp, fighter.mp, fighter.mp)
         skills = bytes(fighter.skills)
@@ -222,13 +226,14 @@ class Stage:
         read = self.machine.read
         return Moment(
             read(self._work_area, OVERLAY_WORK_AREA), read(Data.SOLO_GENERATOR, 8),
-            read(Data.SYNCED_GENERATOR, 8),
+            read(Data.SYNCED_GENERATOR, 8), self._bag.read(),
         )
 
     def restore(self, moment: Moment) -> None:
         self.machine.write(self._work_area, moment.work_area)
         self.machine.write(Data.SOLO_GENERATOR, moment.solo)
         self.machine.write(Data.SYNCED_GENERATOR, moment.synced)
+        self._bag.write(moment.bag)
 
     def play(self, orders: tuple[Order, ...], dull: bool = False) -> None:
         self._plan_turn(orders, dull)
@@ -315,6 +320,7 @@ class Stage:
             self._choose(order.actor, order.id, target)
             if order.actor == OWN_ITEM_SLOT:
                 self._set_battle(Battle.ITEM, order.id)
+                self._set_battle(Battle.ITEM_PLACE, self._bag.read().find(order.id))
                 self._set_battle(Battle.ITEM_TARGET, target)
 
     def _build_lineup(self, orders: tuple[Order, ...]) -> None:
@@ -342,7 +348,10 @@ class Stage:
         self._set_battle(Battle.TURN_PHASE, 0)
 
     def observe(self) -> snapshot.Snapshot:
-        return snapshot.observe(self.machine) | {"amounts": ",".join(self.deeds.amounts)}
+        return {
+            **snapshot.observe(self.machine), **self.deeds.shown(), **self._stock(),
+            **self._winner(),
+        }
 
     def choose(self, slot: int, tactic: int) -> Verdict:
         with _Mind(self, slot, tactic, 0):

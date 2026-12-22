@@ -43,6 +43,8 @@ class Routine(IntEnum):
     CHOOSE_SKILL = 0x022045D0
     SCORE_SKILL = 0x02204B44
     SCOUT_SETTLED = 0x021BED80
+    ANNOUNCE = 0x02035D04
+    SETTLE_BATTLE = 0x021AB478
 
     MONSTER_BIRTH = 0x0203B168
     MONSTER_REFRESH = 0x0203DA88
@@ -88,6 +90,7 @@ class Data(IntEnum):
     BASE_STATS = 0x0221D3DC
     AI_CONDITIONS = 0x0221A8F0
     PLAYER = 0x02099E04
+    BAG = 0x02099E18
     MONSTERS = 0x0208F850
     SCOUTED = 0x0208EA14
     CHILD = 0x021E2D74
@@ -100,6 +103,7 @@ MONSTER_SIZE = 0x194
 BATTLE_SIZE = 0x190
 RESULT_SIZE = 8
 BASE_STATS_SIZE = 12
+BAG_SIZE = 16
 
 
 class Battle(IntEnum):
@@ -112,8 +116,10 @@ class Battle(IntEnum):
     LINEUP_CURSOR = 0x30
     LINEUP_COUNT = 0x31
     LINEUP = 0x32
+    RESULT = 0x3C
     ITEM = 0x3D
     ITEM_TARGET = 0x3E
+    ITEM_PLACE = 0x3F
     SIDE_FLAGS = 0x41
     SIDE_GUARDS = 0x43
     INTERCEPTORS = 0x46
@@ -137,6 +143,7 @@ class Battle(IntEnum):
 
 
 class Combatant(IntEnum):
+    NAME = 0x00
     FAMILY = 0x23
     RESISTANCES = 0x63
     STANDING = 0x82
@@ -241,6 +248,21 @@ STAGES = {
 HEADWIND = Bits(Battle.SIDE_FLAGS, 5, 1)
 SEALED = Bits(Battle.SIDE_FLAGS, 3, 1)
 INTERCEPTION = Bits(Battle.SIDE_GUARDS, 6, 1)
+
+LOST_ACTIONS = {
+    0x021BD164: "Paralysis", 0x021BD198: "Paralysis",
+    0x021BD270: "Sleep", 0x021BD2A0: "Sleep",
+    0x021BD3B0: "Confusion",
+    0x021BD480: "Pinned", 0x021BD4B0: "Pinned",
+    0x021BD5A4: "Stun", 0x021BD5C4: "Stun",
+    0x021BD8DC: "SpellSeal", 0x021BD920: "SideSeal",
+    0x021BD99C: "BreathSeal", 0x021BDA18: "DanceSeal",
+    0x021BDA94: "NotEnoughMp",
+}
+MISSED_TARGETS = {
+    0x021B4764: "Blindness", 0x021B47E4: "Blindness", 0x021B49D0: "Evaded",
+}
+CRITICAL_HITS = frozenset((0x021B4AB0, 0x021B4BB4))
 
 
 def routine_name(address: int) -> str:

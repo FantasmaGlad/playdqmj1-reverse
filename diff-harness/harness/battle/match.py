@@ -3,14 +3,16 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Mapping
 
+from harness.battle.image import BattleImage
 from harness.battle.model import ATTACK, Battle, Mode, Order, complete, seed_words
 from harness.battle.skills import Catalog
-from harness.battle.stage import BattleImage, NoTarget, Stage, Verdict
+from harness.battle.stage import NoTarget, Stage, Verdict
 from harness.core.driver import Driver
 from harness.report import Difference, compare
 
 LOWEST_WIT, NO_TARGET = "lowest_wit_only", "no_target"
 FALLBACKS = LOWEST_WIT, NO_TARGET
+SOMETIMES_UNSEEN = frozenset(("stock1", "winner"))
 
 
 class Match:
@@ -72,7 +74,7 @@ class Match:
             self.stage.restore(before)
             self.stage.play(orders, dull=True)
             self.seen = self.stage.observe()
-            differences = compare(self.seen, reply)
+            differences = self._compare(reply)
             self.counts[fallback] += not differences
         self.counts["turns"] += 1
         self.counts["actions"] += len(self.stage.deeds.performed)
@@ -84,7 +86,11 @@ class Match:
         except NoTarget:
             return NO_TARGET
         self.seen = self.stage.observe()
-        return LOWEST_WIT if compare(self.seen, reply) else None
+        return LOWEST_WIT if self._compare(reply) else None
+
+    def _compare(self, reply: Mapping[str, str]) -> tuple[Difference, ...]:
+        kept = self.seen.keys() | (reply.keys() - SOMETIMES_UNSEEN)
+        return compare(self.seen, {name: reply[name] for name in reply if name in kept})
 
     def scout(
         self, target: int, rate: int, owned: int, seed: tuple[int, int]

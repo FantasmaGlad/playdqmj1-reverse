@@ -8,7 +8,26 @@ IMPOSED = (
     "A group weapon aims at the first standing foe.",
     "The item of side 1 is ranked as in mode 0x01, the only mode where the game lets it act.",
     "A scouting attempt starts at its first strike, without its announcement, and its gauge is "
-    "full at once, since the game waits for it to fill between two strikes.",
+    "full at once, since the game waits for it to fill between two strikes. The fighters of side "
+    "0 strike in the order the game drew, which the core is given.",
+    "No fighter of side 0 acts twice in a scouting attempt.",
+    "The skills that steal, 110 and 111, are not played by any fighter of a solo battle in the "
+    "benches formulas and battles.",
+    "The skill of the turn before (combatant +0x1A2) is written by the bench after each turn.",
+    "Every fighter has an empty name and the species 0.",
+    "The memory the bench does not load holds zero, as when a console starts: a network battle "
+    "has no limit of turns and no banned skill (0x0208DEE4).",
+)
+NOT_COMPARED = (
+    "The draws that the animations of a solo battle make between two draws of the rules. No "
+    "animation runs, so a console draws other numbers after the first one.",
+    "The failures other than a dodge and a blind miss. The game announces one text for a whole "
+    "action, chosen by its skill (0x021B57F8), where the core gives a cause to each fighter.",
+    "The stock of side 1 outside of the solo mode. A console only takes items from the bag of its "
+    "own player (0x021BC930). Item 0 stands for an empty place, so its count is not read.",
+    "The winner when both sides fall together in the modes 0x40 and 0x41, where each console "
+    "settles the battle for itself (0x021ABBA4, 0x021AC4FC).",
+    "The choice of a foe in solo, which follows a script. Only the score of a skill is compared.",
 )
 COUNTED = (
     "lowest_wit_only counts the turns that conform only when every fighter picks its targets "

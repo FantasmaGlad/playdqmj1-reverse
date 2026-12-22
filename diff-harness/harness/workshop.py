@@ -5,10 +5,10 @@ from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
 
+from harness.battle.image import TABLE_POINTERS as BATTLE_TABLES
+from harness.battle.image import BattleImage
 from harness.battle.match import Match
 from harness.battle.minds import INTEL_TABLE, without_unsupported_conditions
-from harness.battle.stage import TABLE_POINTERS as BATTLE_TABLES
-from harness.battle.stage import BattleImage
 from harness.battle.scenes import SceneBook, parse, playable_tables
 from harness.core.build import CoreBuild
 from harness.core.driver import Driver

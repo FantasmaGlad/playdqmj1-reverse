@@ -9,7 +9,6 @@ from pathlib import Path
 from unittest import mock
 
 from harness import cli
-from harness.battle.rules import RULES
 from harness.benches import BENCHES
 from harness.errors import Unavailable
 from harness.report import Outcome, fault
@@ -99,20 +98,20 @@ class RomTest(unittest.TestCase):
 
 class VerdictTest(unittest.TestCase):
     def settle(self, *divergences):
-        outcome = Outcome(Counter(rules=len(RULES), turns=3), list(divergences))
-        options = cli.parse(["a.nds", "rules"])
-        return quietly(cli._settle, BENCHES["rules"], outcome, 1.0, options)
+        bench = BENCHES["formulas"]
+        outcome = Outcome(Counter(bench.due), list(divergences))
+        return quietly(cli._settle, bench, outcome, 1.0, cli.parse(["a.nds", bench.name]))
 
     def test_a_conforming_bench_shows_its_counts(self):
         verdict, output, _ = self.settle()
         self.assertTrue(verdict.conforms)
-        self.assertTrue(output.startswith(f"rules OK rules={len(RULES)} turns=3 "))
+        self.assertTrue(output.startswith("formulas OK vectors=24000 "))
 
     def test_a_diverging_bench_shows_each_case_and_its_replay(self):
         many = [fault(f"poison:{n}", "turn", ValueError("x")) for n in range(7)]
         verdict, output, _ = self.settle(*many)
         self.assertFalse(verdict.conforms)
-        self.assertIn("rules DIVERGES", output)
+        self.assertIn("formulas DIVERGES", output)
         self.assertEqual(output.count("replay: python3"), cli.SHOWN_DIVERGENCES)
         self.assertIn("2 more cases diverge", output)
 

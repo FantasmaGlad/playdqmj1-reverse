@@ -8,7 +8,10 @@ from harness.battle.model import Order
 from harness.battle.stage import EndlessTurn, NoTarget, Verdict
 from harness.core.driver import DriverFault, parse_fields
 
-SEEN = {"0.hp": "9", "4.hp": "0", "solo": "1:2", "synced": "0:0", "amounts": "-9"}
+SEEN = {
+    "0.hp": "9", "4.hp": "0", "solo": "1:2", "synced": "0:0", "amounts": "-9", "criticals": "0",
+    "lost": "4:Sleep", "missed": "4:Evaded", "stock0": "4x1", "winner": "none",
+}
 TURN = Order(0, 4, 0), Order(4, 4, 218)
 
 
@@ -88,6 +91,12 @@ class TurnTest(unittest.TestCase):
         self.assertEqual({one.name for one in differences}, set(SEEN) - {"0.hp"})
         _, differences = played(reply(extra="1"))
         self.assertEqual([one.name for one in differences], ["extra"])
+
+    def test_only_a_field_the_game_cannot_show_may_be_unseen(self):
+        for name in SEEN:
+            without = {other: value for other, value in SEEN.items() if other != name}
+            _, differences = played(sharp=without, dull=without)
+            self.assertEqual(differences == (), name in match.SOMETIMES_UNSEEN, name)
 
     def test_a_turn_that_conforms_with_the_lowest_wit_is_counted_apart(self):
         own, differences = played(sharp={**SEEN, "4.hp": "5"})

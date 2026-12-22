@@ -2,12 +2,8 @@ use std::fmt::Write as _;
 
 use playdqmj1_core::formats::audio::Sdat;
 use playdqmj1_core::nds::{FpkArchive, NdsError, Rom};
-use playdqmj1_core::save::SaveSlot;
 
-pub mod eval;
-pub mod outcome;
-pub mod trace;
-pub mod verify;
+pub mod drive;
 
 pub const CORE_REV: &str = env!("PLAYDQMJ1_CORE_REV");
 
@@ -119,14 +115,4 @@ pub fn format_sdat(rom: &Rom<'_>) -> Result<String, String> {
     let _ = writeln!(out, "wave_archives={}", sdat.wave_archives().len());
     let _ = writeln!(out, "streams={}", sdat.streams().len());
     Ok(out)
-}
-
-pub fn sample_save_slot_bytes() -> Result<Vec<u8>, String> {
-    let mut slot = SaveSlot::empty();
-    slot.header.play_time_bits = 0x1E | (0x15 << 6) | (0x04 << 12);
-    slot.payload[0..4].copy_from_slice(&0x1122_3344u32.to_le_bytes());
-    slot.payload[4..8].copy_from_slice(&0x5566_7788u32.to_le_bytes());
-    slot.payload[0x100..0x104].copy_from_slice(&0xCAFE_BABEu32.to_le_bytes());
-    slot.refresh_checksum();
-    slot.to_bytes().map_err(|err| format!("save error: {err}"))
 }

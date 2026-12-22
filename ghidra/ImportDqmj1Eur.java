@@ -3,73 +3,127 @@ import ghidra.app.decompiler.DecompileResults;
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.Address;
 import ghidra.program.model.listing.Function;
-import ghidra.program.model.listing.FunctionManager;
 import ghidra.program.model.mem.Memory;
 import ghidra.program.model.mem.MemoryBlock;
 import ghidra.program.model.symbol.SourceType;
+import ghidra.util.exception.CancelledException;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.IOException;
 import java.io.PrintWriter;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
 public class ImportDqmj1Eur extends GhidraScript {
     private static final long OVL_BASE = 0x02184b40L;
+    private static final int DECOMPILE_SECONDS = 30;
+    private static final String USAGE = String.join("\n",
+        "usage, tested with Ghidra 12.2 on the files of dqmj1-extract unpack:",
+        "analyzeHeadless <project_dir> <project_name> -import arm9.bin \\",
+        "  -loader BinaryLoader -loader-baseAddr 0x02000000 -processor ARM:LE:32:v5t \\",
+        "  -scriptPath ghidra -postScript ImportDqmj1Eur.java \\",
+        "  <overlay_bin> <bss_size> <output_txt> [overlay_name]",
+        "bss_size is the size printed by dqmj1-inspect overlays, decimal or 0x hexadecimal",
+        "overlay_name is OVL1 by default, the only overlay with named functions"
+    );
+
+    private record Arguments(File overlay, long bssSize, String output, String name) {}
+
+    private static final class ImportFailure extends Error {
+        ImportFailure(Exception cause) {
+            super("ImportDqmj1Eur failed: " + cause.getMessage(), cause);
+        }
+    }
 
     @Override
     protected void run() throws Exception {
-        String[] args = getScriptArgs();
-        if (args.length < 2) {
-            printerr("usage: ImportDqmj1Eur.java <overlay_bin> <output_txt> [overlay_name]");
-            return;
+        try {
+            Arguments arguments = parseArguments(getScriptArgs());
+            createBlocks(arguments);
+            Map<Long, String> symbols = buildSymbolMap(arguments.name());
+            nameFunctions(symbols);
+            decompile(symbols, arguments.output());
+        } catch (CancelledException cancelled) {
+            throw cancelled;
+        } catch (Exception cause) {
+            throw new ImportFailure(cause);
         }
-        File ovlFile = new File(args[0]);
-        String outPath = args[1];
-        String ovlName = args.length >= 3 ? args[2] : "OVL1";
+    }
 
-        Memory mem = currentProgram.getMemory();
-        Address ovlAddr = toAddr(OVL_BASE);
-        try (FileInputStream fis = new FileInputStream(ovlFile)) {
-            MemoryBlock block = mem.createInitializedBlock(
-                ovlName, ovlAddr, fis, ovlFile.length(), monitor, false
+    private static Arguments parseArguments(String[] args) {
+        if (args.length < 3 || args.length > 4) {
+            throw new IllegalArgumentException(args.length + " arguments\n" + USAGE);
+        }
+        File overlay = new File(args[0]);
+        if (!overlay.isFile() || overlay.length() == 0) {
+            throw new IllegalArgumentException(overlay + " is absent or empty\n" + USAGE);
+        }
+        long bssSize;
+        try {
+            bssSize = Long.decode(args[1]);
+        } catch (NumberFormatException cause) {
+            throw new IllegalArgumentException(args[1] + " is not a size\n" + USAGE, cause);
+        }
+        if (bssSize < 0) {
+            throw new IllegalArgumentException(args[1] + " is not a size\n" + USAGE);
+        }
+        return new Arguments(overlay, bssSize, args[2], args.length == 4 ? args[3] : "OVL1");
+    }
+
+    private void createBlocks(Arguments arguments) throws Exception {
+        Memory memory = currentProgram.getMemory();
+        Address start = toAddr(OVL_BASE);
+        long size = arguments.overlay().length();
+        try (FileInputStream content = new FileInputStream(arguments.overlay())) {
+            MemoryBlock block = memory.createInitializedBlock(
+                arguments.name(), start, content, size, monitor, false
             );
-            block.setRead(true);
-            block.setWrite(true);
-            block.setExecute(true);
+            block.setPermissions(true, true, true);
         }
+        if (arguments.bssSize() > 0) {
+            MemoryBlock bss = memory.createUninitializedBlock(
+                arguments.name() + "_BSS", start.add(size), arguments.bssSize(), false
+            );
+            bss.setPermissions(true, true, false);
+        }
+    }
 
-        Map<Long, String> symbols = buildSymbolMap(ovlName);
-        FunctionManager fm = currentProgram.getFunctionManager();
+    private void nameFunctions(Map<Long, String> symbols) throws Exception {
         for (Map.Entry<Long, String> entry : symbols.entrySet()) {
-            Address addr = toAddr(entry.getKey());
-            disassemble(addr);
-            Function fn = fm.getFunctionAt(addr);
-            if (fn == null) {
-                createFunction(addr, entry.getValue());
-            } else {
-                fn.setName(entry.getValue(), SourceType.USER_DEFINED);
+            Address address = toAddr(entry.getKey());
+            disassemble(address);
+            Function function = getFunctionAt(address);
+            if (function != null) {
+                function.setName(entry.getValue(), SourceType.USER_DEFINED);
+            } else if (createFunction(address, entry.getValue()) == null) {
+                throw new IllegalStateException("no function at " + address);
             }
         }
+    }
 
-        DecompInterface decomp = new DecompInterface();
-        decomp.openProgram(currentProgram);
-        try (PrintWriter pw = new PrintWriter(outPath, "UTF-8")) {
+    private void decompile(Map<Long, String> symbols, String output) throws Exception {
+        DecompInterface decompiler = new DecompInterface();
+        try (PrintWriter writer = new PrintWriter(output, "UTF-8")) {
+            if (!decompiler.openProgram(currentProgram)) {
+                throw new IllegalStateException(decompiler.getLastMessage());
+            }
             for (Map.Entry<Long, String> entry : symbols.entrySet()) {
-                Function fn = fm.getFunctionAt(toAddr(entry.getKey()));
-                pw.printf("=== 0x%08x %s ===%n", entry.getKey(), entry.getValue());
-                if (fn == null) {
-                    pw.println("NO_FUNCTION");
-                    continue;
+                Function function = getFunctionAt(toAddr(entry.getKey()));
+                DecompileResults results =
+                    decompiler.decompileFunction(function, DECOMPILE_SECONDS, monitor);
+                if (!results.decompileCompleted()) {
+                    throw new IllegalStateException(
+                        entry.getValue() + " is not decompiled: " + results.getErrorMessage()
+                    );
                 }
-                DecompileResults res = decomp.decompileFunction(fn, 30, monitor);
-                if (res.decompileCompleted()) {
-                    pw.println(res.getDecompiledFunction().getC());
-                } else {
-                    pw.println("DECOMPILE_FAILED: " + res.getErrorMessage());
-                }
+                writer.printf("=== 0x%08x %s ===%n", entry.getKey(), entry.getValue());
+                writer.println(results.getDecompiledFunction().getC());
+            }
+            if (writer.checkError()) {
+                throw new IOException(output + " cannot be written");
             }
         } finally {
-            decomp.dispose();
+            decompiler.dispose();
         }
     }
 

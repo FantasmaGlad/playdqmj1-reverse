@@ -5,6 +5,7 @@ use dqmj1_inspect::drive::serve;
 
 const SKILL_COUNT: usize = 256;
 const FIGHTER: &str = "20 400 200 200 100 100 200 5 0 0";
+const TURN: &str = "turn 0 4 skill 0 4 4 skill 218";
 const TIERS: &str = "1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1";
 
 fn tokugi() -> Vec<u8> {
@@ -64,7 +65,7 @@ fn field<'r>(reply: &'r str, name: &str) -> Option<&'r str> {
 
 #[test]
 fn a_turn_reports_every_fighter_and_both_generators() -> Result<(), String> {
-    let replies = converse(&[&duel(2), "turn 0 4 skill 0", "events"])?;
+    let replies = converse(&[&duel(2), TURN, "events"])?;
     assert_eq!(replies[0], "ok");
     let turn = replies[1].as_str();
     assert_eq!(field(turn, "0.hp"), Some("400"));
@@ -88,7 +89,7 @@ fn a_turn_reports_every_fighter_and_both_generators() -> Result<(), String> {
 
 #[test]
 fn a_network_battle_draws_from_the_synced_generator() -> Result<(), String> {
-    let replies = converse(&[&duel(0x80), "turn 0 4 skill 0"])?;
+    let replies = converse(&[&duel(0x80), TURN])?;
     assert_eq!(field(&replies[1], "solo"), Some("7:99"));
     assert_ne!(field(&replies[1], "synced"), Some("5:77"));
     Ok(())
@@ -96,16 +97,15 @@ fn a_network_battle_draws_from_the_synced_generator() -> Result<(), String> {
 
 #[test]
 fn a_kept_battle_replays_the_same_turn() -> Result<(), String> {
-    let turn = "turn 0 4 skill 0";
     let replies = converse(&[
         &duel(0),
         "keep",
-        turn,
+        TURN,
         "rewind",
-        turn,
+        TURN,
         "rewind",
         "seed 1 2 3 4",
-        turn,
+        TURN,
     ])?;
     assert_eq!(replies[2], replies[4]);
     assert_ne!(replies[2], replies[7]);

@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/dqmj1-extract",
     "crates/dqmj1-inspect",
+    "crates/dqmj1-map",
 ]
 
 [workspace.package]

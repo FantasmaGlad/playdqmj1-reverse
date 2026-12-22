@@ -1,15 +1,19 @@
 import sys
+import time
 import unittest
 
 from harness.core.driver import BATCH_BYTES, Driver, DriverFault, parse_fields
 
 ECHO = r"""
 import sys
+import time
 sys.stdout.reconfigure(newline="\n")
 for line in sys.stdin:
     word = line.split()[0]
     if word == "stop":
         break
+    if word == "hang":
+        time.sleep(60)
     if word == "tables":
         print("4142")
     elif word == "wrong":
@@ -38,6 +42,29 @@ class DriverTest(unittest.TestCase):
         with self.assertRaisesRegex(DriverFault, "no such thing, on: wrong way"):
             self.driver.ask("wrong way")
         self.assertEqual(self.driver.ask("next"), "NEXT")
+
+    def test_the_replies_after_an_error_answer_their_own_request(self):
+        with self.assertRaisesRegex(DriverFault, "no such thing, on: wrong way"):
+            self.driver.ask_all(["first", "wrong way", "third", "fourth"])
+        self.assertEqual(self.driver.ask("next"), "NEXT")
+
+    def test_a_driver_that_never_answers_is_stopped(self):
+        slow = Driver((sys.executable, "-c", ECHO), seconds=0.5)
+        self.addCleanup(slow.close)
+        with self.assertRaisesRegex(DriverFault, "gave no answer in 0.5 s on: "):
+            slow.ask_all(["first", "hang", "third"])
+        with self.assertRaisesRegex(DriverFault, "stopped|no answer"):
+            slow.ask("next")
+
+    def test_a_driver_that_is_not_asked_anything_is_left_alone(self):
+        resting = Driver((sys.executable, "-c", ECHO), seconds=0.1)
+        self.addCleanup(resting.close)
+        time.sleep(0.5)
+        self.assertIsNone(resting._process.poll())
+
+    def test_a_malformed_reply_is_refused(self):
+        with self.assertRaisesRegex(DriverFault, "malformed reply: panicked at x"):
+            parse_fields("panicked at x")
 
     def test_a_stopped_driver_is_refused(self):
         with self.assertRaisesRegex(DriverFault, "stopped"):

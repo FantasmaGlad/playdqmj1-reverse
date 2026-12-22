@@ -32,10 +32,11 @@ Each [release](https://github.com/FantasmaGlad/playdqmj1-reverse/releases) holds
 | `x86_64` | `playdqmj1-reverse-linux-x86_64.tar.gz` |
 | `aarch64` | `playdqmj1-reverse-linux-aarch64.tar.gz` |
 
-Its notes give the commands that check the signature, the checksum and the provenance. From source, on any system:
+Its notes give the commands that check the signature, the checksum and the provenance with the [release key](https://security.dqmj1.wiki). From source, on any system:
 
 ```sh
-cargo install --locked --git https://github.com/FantasmaGlad/playdqmj1-reverse \
+cargo install --locked --git \
+  https://github.com/FantasmaGlad/playdqmj1-reverse \
   dqmj1-extract dqmj1-inspect
 ```
 
@@ -67,4 +68,4 @@ Read the [contributing guide](docs/CONTRIBUTING.md) and the [code of conduct](do
 
 ## License
 
-MIT: [LICENSE](LICENSE). It does not cover the cover art or the game Dragon Quest Monsters: Joker, whose rights are all reserved to SQUARE ENIX. PlayDQMJ1 is an unofficial fan project, not affiliated with SQUARE ENIX.
+MIT: [LICENSE](LICENSE). It covers neither the cover art nor the game Dragon Quest Monsters: Joker: all rights to both belong to SQUARE ENIX. PlayDQMJ1 is an unofficial fan project, not affiliated with SQUARE ENIX.

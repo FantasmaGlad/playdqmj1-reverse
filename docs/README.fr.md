@@ -32,10 +32,11 @@ Chaque [version](https://github.com/FantasmaGlad/playdqmj1-reverse/releases) con
 | `x86_64` | `playdqmj1-reverse-linux-x86_64.tar.gz` |
 | `aarch64` | `playdqmj1-reverse-linux-aarch64.tar.gz` |
 
-Ses notes donnent les commandes qui contrôlent la signature, la somme et la provenance. Depuis les sources, sur tout système :
+Ses notes donnent les commandes qui contrôlent la signature, la somme et la provenance avec la [clé des versions](https://security.dqmj1.wiki/fr/). Depuis les sources, sur tout système :
 
 ```sh
-cargo install --locked --git https://github.com/FantasmaGlad/playdqmj1-reverse \
+cargo install --locked --git \
+  https://github.com/FantasmaGlad/playdqmj1-reverse \
   dqmj1-extract dqmj1-inspect
 ```
 

@@ -32,10 +32,11 @@
 | `x86_64` | `playdqmj1-reverse-linux-x86_64.tar.gz` |
 | `aarch64` | `playdqmj1-reverse-linux-aarch64.tar.gz` |
 
-署名、チェックサム、来歴を確認するコマンドは、リリースノートにあります。ソースからは、どの OS でもビルドできます。
+[リリース鍵](https://security.dqmj1.wiki/ja/)で署名、チェックサム、来歴を確認するコマンドは、リリースノートにあります。ソースからは、どの OS でもビルドできます。
 
 ```sh
-cargo install --locked --git https://github.com/FantasmaGlad/playdqmj1-reverse \
+cargo install --locked --git \
+  https://github.com/FantasmaGlad/playdqmj1-reverse \
   dqmj1-extract dqmj1-inspect
 ```
 

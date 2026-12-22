@@ -56,6 +56,7 @@ dependencies = [
 name = "dqmj1-inspect"
 version = "0.1.0"
 dependencies = [
+ "dqmj1-extract",
  "playdqmj1-core",
 ]
 

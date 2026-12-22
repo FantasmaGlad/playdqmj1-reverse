@@ -68,8 +68,8 @@ check_version() {
 check_usage() {
   local shown
   binary="$directory/dqmj1-inspect"
-  shown=$("$binary" --help 2>&1) || true
-  [[ "$shown" == *"usage: dqmj1-inspect "* ]] || fail "it does not start and print its usage"
+  shown=$("$binary" --help) || fail "--help failed"
+  [[ "$shown" == "usage: dqmj1-inspect "* ]] || fail "it does not print its usage"
 }
 
 for tool in dqmj1-extract dqmj1-inspect; do

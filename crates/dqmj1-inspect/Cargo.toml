@@ -7,6 +7,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+dqmj1-extract = { version = "0.1.0", path = "../dqmj1-extract" }
 playdqmj1-core.workspace = true
 
 [lints]

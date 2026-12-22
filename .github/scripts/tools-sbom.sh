@@ -28,7 +28,7 @@ jq --slurp --arg root "path+file://$checkout/" --arg revision "$revision" --arg 
   | map(.metadata.component) as $tools
   | .[0]
     + {
-        components: (($tools | map(tool)) + (map(.components[]) | unique_by(."bom-ref"))),
+        components: (($tools | map(tool)) + map(.components[]) | unique_by(."bom-ref")),
         dependencies: ([{ref: $release, dependsOn: ($tools | map(."bom-ref"))}]
           + (map(.dependencies[]) | unique_by(.ref)))
       }

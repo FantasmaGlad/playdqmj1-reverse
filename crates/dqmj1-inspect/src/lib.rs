@@ -1,8 +1,10 @@
 use std::fmt::Write as _;
 
+use dqmj1_extract::tables::region_name;
 use playdqmj1_core::formats::audio::Sdat;
 use playdqmj1_core::nds::{FpkArchive, NdsError, Rom};
 
+pub mod cli;
 pub mod drive;
 
 pub const CORE_REV: &str = env!("PLAYDQMJ1_CORE_REV");
@@ -10,9 +12,9 @@ pub const CORE_REV: &str = env!("PLAYDQMJ1_CORE_REV");
 pub fn format_header(rom: &Rom<'_>) -> String {
     let hdr = rom.header();
     let mut out = String::new();
-    let _ = writeln!(out, "title={}", hdr.title_str());
+    let _ = writeln!(out, "title={}", hdr.title_str().escape_default());
     let _ = writeln!(out, "game_code={}", hdr.game_code_str());
-    let _ = writeln!(out, "region={:?}", rom.profile().region);
+    let _ = writeln!(out, "region={}", region_name(rom.profile().region));
     let _ = writeln!(out, "rom_version={}", hdr.rom_version);
     let _ = writeln!(out, "used_rom_size={}", hdr.used_rom_size);
     let _ = writeln!(
@@ -74,7 +76,7 @@ pub fn format_files(rom: &Rom<'_>, ext_filter: Option<&str>) -> String {
             out,
             "{}\t{}\t{:#x}\t{}",
             entry.file_id,
-            entry.path,
+            entry.path.escape_default(),
             entry.fat.start,
             entry.fat.len()
         );
@@ -93,7 +95,7 @@ pub fn format_fpk(rom: &Rom<'_>, path: &str) -> Result<String, NdsError> {
         let _ = writeln!(
             out,
             "{}\t{:#x}\t{}",
-            entry.name,
+            entry.name.escape_default(),
             entry.offset,
             entry.data.len()
         );

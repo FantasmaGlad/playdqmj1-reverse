@@ -171,7 +171,7 @@ check_binaries() {
   revision=0123456-modified compile "${hardened[@]}"
   check "a modified checkout" "prints revision 0123456-modified" "${run[@]}"
   usage="unrelated" compile "${hardened[@]}"
-  check "another program" "dqmj1-inspect: it does not start and print its usage" "${run[@]}"
+  check "another program" "dqmj1-inspect: it does not print its usage" "${run[@]}"
   compile "${hardened[@]}"
   rm "$work/tools/dqmj1-inspect"
   check "an absent tool" "dqmj1-inspect: absent or not executable" "${run[@]}"

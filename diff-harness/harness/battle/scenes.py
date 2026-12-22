@@ -112,7 +112,7 @@ def play_scene(match: Match, scene: Scene, recorded: list[str] | None, narrate) 
         narrate(f"{place}: {described[-1]}\n  {match.events()}")
         if differences and not outcome.divergences:
             outcome.divergences.append(Divergence(scene.name, place, differences))
-        outcome.counts["actions"] += len(match.stage.performed)
+        outcome.counts["actions"] += len(match.stage.deeds.performed)
     outcome.counts["scenes"] += 1
     outcome.counts["turns"] += len(described)
     outcome.notes[scene.name] = described

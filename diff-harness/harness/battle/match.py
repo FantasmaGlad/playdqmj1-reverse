@@ -73,7 +73,7 @@ class Match:
             differences = compare(self.seen, reply)
             self.counts["lowest_wit_only"] += not differences
         self.counts["turns"] += 1
-        self.counts["actions"] += len(self.stage.performed)
+        self.counts["actions"] += len(self.stage.deeds.performed)
         return differences
 
     def _differences(

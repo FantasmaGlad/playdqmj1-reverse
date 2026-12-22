@@ -183,7 +183,7 @@ def play_battle(match: Match, number: int, narrate=lambda _: None) -> Outcome:
             break
         outcome.counts["orders"] += len(orders)
         outcome.counts["items"] += sum(order.kind == "item" for order in orders)
-        for skill in match.stage.performed if orders else ():
+        for skill in match.stage.deeds.performed if orders else ():
             outcome.counts[f"skill {skill}"] += 1
         if differences:
             outcome.divergences.append(Divergence(str(number), place, differences))

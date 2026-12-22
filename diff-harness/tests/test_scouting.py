@@ -1,19 +1,16 @@
 import unittest
 from collections import Counter
+from types import SimpleNamespace
 
 from harness.battle import scouting
 from harness.battle.rules.cast import Trait
 from harness.report import Difference
 
 
-class FakeStage:
-    def __init__(self, amounts):
-        self.amounts = amounts
-
-
 class FakeMatch:
     def __init__(self, *amounts, differences=()):
-        self.stage, self.counts, self.seen = FakeStage(amounts), Counter(), {}
+        self.stage = SimpleNamespace(deeds=SimpleNamespace(amounts=amounts))
+        self.counts, self.seen = Counter(), {}
         self.differences, self.attempts, self.turns = differences, [], []
 
     def start(self, _battle):

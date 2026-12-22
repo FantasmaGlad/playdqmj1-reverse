@@ -108,7 +108,7 @@ def _play_attempt(
     if attempt.wounded and (differences := match.play(attack(0, PREY), defend(PREY))):
         return differences
     differences = match.scout(PREY, attempt.rate, attempt.owned, attempt.seed)
-    blows = [abs(int(amount)) for amount in match.stage.amounts]
+    blows = [abs(int(amount)) for amount in match.stage.deeds.amounts]
     match.counts["shown"] += situation.shows(blows)
     narrate(f"{attempt.battle.request()}\nblows {blows}: {match.seen}")
     return differences

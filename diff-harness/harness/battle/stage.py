@@ -10,7 +10,6 @@ from harness.arm.addresses import (
     BASE_STATS_SIZE,
     COMBATANT_SIZE,
     EFFECTS,
-    RESULT_SIZE,
     Battle,
     Combatant,
     Data,
@@ -21,6 +20,7 @@ from harness.arm.addresses import (
 )
 from harness.arm.machine import ArmFault, Machine, field
 from harness.battle import snapshot
+from harness.battle.deeds import SLOTS, Deeds
 from harness.battle.model import ITEM_SLOTS, MEMBER_SLOTS, Mode, Order, seeds
 from harness.battle.model import Battle as BattleSetup
 from harness.battle.model import Fighter
@@ -42,7 +42,6 @@ TABLE_POINTERS = {
 OVERLAY_WORK_AREA = 0x53E0
 TURN_STEPS = 4_000
 TURN_LIMIT = 60_000_000
-SLOTS = 8
 ACTING = 4
 CHOOSING = 3
 MANUAL_TACTIC = 4
@@ -55,10 +54,6 @@ FOE_ITEM_MODE = 0x01
 OWN_ITEM_SLOT, FOE_ITEM_SLOT = ITEM_SLOTS
 PLAIN_TACTIC = 3
 DULL = 0
-MANA_SKILLS = frozenset((37, 38, 63, 158, 159))
-MANA_ITEMS = frozenset((6, 7, 8))
-DAMAGE_KIND, REVIVAL_KIND, HEALING_KINDS = 1, 4, frozenset((2, 4, 5))
-TURNED_FLAG = 2
 SCOUTING_ASKED, SCOUTING_BEGUN = 1, 2
 FULL_GAUGE = 10_000
 
@@ -96,18 +91,15 @@ class Stage:
         self._work_area = Memory.OVERLAY + len(image.overlay)
         self._tables: dict[str, int] = {}
         self._load_tables(image.tables)
-        self._catalog = catalog
         silence.silence(self.machine, silence.BATTLE)
         self.machine.write_words(
             programs.REPEAT_ADDRESS,
             programs.repeat_while(Routine.TURN_STEP, Data.BATTLE + Battle.ACTIVITY, ACTING),
         )
-        self.amounts: list[str] = []
-        self.performed: list[int] = []
+        self.deeds = Deeds(self.machine, catalog)
         self.lineup: list[tuple[int, int, int]] = []
         self._mode = Mode.ARENA
         self._wits = [DULL] * SLOTS
-        self._watch_actions()
 
     def _load_tables(self, tables: Mapping[str, bytes]) -> None:
         address = int(Memory.TABLES)
@@ -119,47 +111,7 @@ class Stage:
     def use(self, tables: Mapping[str, bytes], catalog: Catalog) -> None:
         for name, table in tables.items():
             self.machine.write(self._tables[name], table)
-        self._catalog = catalog
-
-    def _watch_actions(self) -> None:
-        self.machine.on_execute(Routine.ACTION_FORMULA, self._on_formula)
-        self.machine.on_execute(Routine.APPLY_SKILL, lambda: self._on_apply(False, False))
-        self.machine.on_execute(Routine.APPLY_ITEM, lambda: self._on_apply(True, False))
-        self.machine.on_execute(Routine.APPLY_REFLECTION, lambda: self._on_apply(False, True))
-
-    def _on_formula(self) -> None:
-        self.performed.append(self._battle(Battle.SKILL))
-
-    def _on_apply(self, is_item: bool, reflected: bool) -> None:
-        actor, target, action = self.machine.read(Data.BATTLE + Battle.ACTOR, 3)
-        if action in (MANA_ITEMS if is_item else MANA_SKILLS):
-            return
-        focus = actor if reflected else target
-        if focus >= SLOTS:
-            raise ArmFault(f"skill {action} of slot {actor} is applied to slot {focus}")
-        results = self.machine.read(Data.RESULTS, RESULT_SIZE * SLOTS)
-        for slot in self._reached(actor, focus, action, is_item):
-            flags, kind, amount = struct.unpack_from("<IBxh", results, slot * RESULT_SIZE)
-            kind &= 0x3F
-            if amount == 0 or bool(flags & TURNED_FLAG) != reflected:
-                continue
-            if kind == REVIVAL_KIND and reflected and self.is_up(target):
-                continue
-            if kind == DAMAGE_KIND:
-                self.amounts.append(f"-{amount}")
-            elif kind in HEALING_KINDS:
-                self.amounts.append(f"+{amount}")
-
-    def _reached(self, actor: int, focus: int, action: int, is_item: bool) -> tuple[int, ...]:
-        whole_side = self._catalog.item(action).whole_side if is_item else (
-            self._catalog.skill(action).whole_side or self._swings_group_weapon(actor, action)
-        )
-        first = focus & 4
-        return tuple(range(first, first + 3)) if whole_side else (focus,)
-
-    def _swings_group_weapon(self, slot: int, skill: int) -> bool:
-        weapon = self.machine.r16(self._combatant(slot, Combatant.WEAPON))
-        return skill == 0 and self._catalog.is_group_weapon(weapon)
+        self.deeds.catalog = catalog
 
     def _battle(self, name: int) -> int:
         return self.machine.r8(Data.BATTLE + name)
@@ -297,8 +249,7 @@ class Stage:
 
     def _plan_turn(self, orders: tuple[Order, ...], dull: bool) -> None:
         self._check_complete(orders)
-        self.amounts.clear()
-        self.performed.clear()
+        self.deeds.clear()
         for slot, wit in enumerate(self._wits):
             self.machine.w8(self._combatant(slot, Combatant.WIT), DULL if dull else wit)
         self._give(orders)
@@ -322,9 +273,9 @@ class Stage:
             slot = order.actor
             if self.is_prepared(slot):
                 self._choose(slot, UNDECIDED, UNDECIDED)
-            elif self._swings_group_weapon(slot, order.id):
+            elif self.deeds.swings_group_weapon(slot, order.id):
                 self._choose(slot, order.id, self.standing_members(1 - (slot >> 2))[0])
-            elif self._catalog.skill(order.id).spread:
+            elif self.deeds.catalog.skill(order.id).spread:
                 self._choose(slot, order.id, UNDECIDED)
             else:
                 self._choose(slot, order.id, order.target)
@@ -344,7 +295,7 @@ class Stage:
             if order.kind != "item":
                 continue
             standing = self.standing_members(order.actor >> 2)
-            reaches_many = self._catalog.item(order.id).reaches_many
+            reaches_many = self.deeds.catalog.item(order.id).reaches_many
             target = standing[0] if reaches_many and standing else order.target
             self._choose(order.actor, order.id, target)
             if order.actor == OWN_ITEM_SLOT:
@@ -376,7 +327,7 @@ class Stage:
         self._set_battle(Battle.TURN_PHASE, 0)
 
     def observe(self) -> snapshot.Snapshot:
-        return snapshot.observe(self.machine) | {"amounts": ",".join(self.amounts)}
+        return snapshot.observe(self.machine) | {"amounts": ",".join(self.deeds.amounts)}
 
     def choose(self, slot: int, tactic: int) -> Verdict:
         with _Mind(self, slot, tactic, 0):

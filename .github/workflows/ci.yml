@@ -12,8 +12,8 @@ on:
 permissions: {}
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   fmt:
@@ -23,11 +23,10 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: cargo fmt --all --check
-      - run: python3 -W error -m compileall -q diff-harness
 
   clippy:
     name: clippy
@@ -36,10 +35,12 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
   test:
@@ -53,10 +54,12 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test --workspace --locked
       - run: cargo build --workspace --release --locked
 
@@ -67,7 +70,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Audit locked dependencies
@@ -82,6 +85,69 @@ jobs:
           tar -xzf "$tmp/deny.tgz" -C "$tmp" "$package/cargo-deny"
           "$tmp/$package/cargo-deny" --all-features --locked check
 
+  python:
+    name: python
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the locked packages
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/venv"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/venv/bin/pip" install --require-hashes -r diff-harness/requirements.txt
+      - run: python3 -W error -m compileall -q diff-harness
+      - run: python3 -m unittest discover -s diff-harness/tests -t diff-harness
+
+  release-scripts:
+    name: release-scripts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: shellcheck .github/scripts/*.sh
+      - run: .github/scripts/release-tag-test.sh
+      - run: .github/scripts/publication-test.sh
+
+  archive:
+    name: archive (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the bill of materials tool
+        run: .github/scripts/install-cyclonedx.sh "$HOME/.cargo/bin"
+      - name: Build in two directories and compare
+        run: .github/scripts/build-twice.sh "$ARCH-unknown-linux-gnu" "$RUNNER_TEMP/dist"
+      - name: Run the archived tools
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          .github/scripts/run-archive.sh "$RUNNER_TEMP/dist/playdqmj1-reverse-linux-$ARCH.tar.gz" "$version" "$(git rev-parse HEAD)"
+
   workflow-lint:
     name: workflow-lint
     runs-on: ubuntu-24.04
@@ -89,7 +155,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Check workflow syntax and security
@@ -124,15 +190,15 @@ jobs:
       matrix:
         language: [actions, rust, python, java-kotlin]
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: ${{ matrix.language }}
           build-mode: none
           queries: security-extended
-      - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: /language:${{ matrix.language }}
           output: ${{ runner.temp }}/sarif
@@ -152,7 +218,7 @@ jobs:
     name: ci result
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    needs: [fmt, clippy, test, deny, workflow-lint, codeql]
+    needs: [fmt, clippy, test, deny, python, release-scripts, archive, workflow-lint, codeql]
     if: always()
     steps:
       - name: Require every job to succeed
@@ -161,6 +227,6 @@ jobs:
         run: |
           set -euo pipefail
           jq -e '
-            keys == ["clippy", "codeql", "deny", "fmt", "test", "workflow-lint"] and
+            keys == ["archive", "clippy", "codeql", "deny", "fmt", "python", "release-scripts", "test", "workflow-lint"] and
             all(.[]; .result == "success")
           ' <<< "$RESULTS"

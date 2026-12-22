@@ -1,0 +1,136 @@
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from unittest import mock
+
+from harness import cli
+from harness.battle.rules.script import Rule, perform
+from harness.benches import BENCHES, Bench, Shard
+from harness.gaps import Gap, tally
+from harness.report import Difference, Divergence, Outcome
+from harness.verdict import Verdict
+from tests.test_cli import quietly
+from tests.test_rules import FakeMatch
+
+CASES = 6
+GAP = Gap("The core is late.", {"case hp": 2})
+
+
+def shards(name="fake"):
+    return (Shard(name, "", range(start, start + 2)) for start in range(0, CASES, 2))
+
+
+def locate(case):
+    number = int(case.partition(":")[2])
+    yield Shard("fake", "", range(number, number + 1), case)
+
+
+def player(broken=(), raising=()):
+    def play(_shop, shard, _narrate):
+        outcome = Outcome()
+        for number in shard.numbers:
+            if number in raising:
+                raise RuntimeError(f"case {number} broke the bench")
+            outcome.counts["cases"] += 1
+            if number in broken:
+                wrong = Difference("hp", "9", "8")
+                outcome.divergences.append(Divergence(f"case:{number}", "turn", (wrong,)))
+        return outcome
+    return play
+
+
+def fake_bench(cut=shards, gap=None, name="fake", **habits):
+    return Bench(
+        name, "A bench without a ROM.", cut, locate, player(**habits),
+        lambda counts: f"cases={counts['cases']}", {"cases": CASES}, gap,
+    )
+
+
+def run(*benches, case=()):
+    names = [bench.name for bench in benches]
+    with (
+        mock.patch.dict(cli.BENCHES, {bench.name: bench for bench in benches}),
+        mock.patch.object(cli, "ProcessPoolExecutor", ThreadPoolExecutor),
+        mock.patch.object(cli, "identify"), mock.patch.object(cli, "prepare"),
+        mock.patch.object(cli.Materials, "gather"),
+    ):
+        return quietly(cli.main, ["a.nds", *names, "--jobs", "1", *case])
+
+
+class NegativeControlTest(unittest.TestCase):
+    def test_a_conforming_bench_exits_with_zero(self):
+        code, output, _ = run(fake_bench())
+        self.assertEqual(code, cli.CONFORMS)
+        self.assertIn("fake OK cases=6 ", output)
+        self.assertIn("\nconforms in ", output)
+
+    def test_one_divergence_in_any_shard_exits_with_one(self):
+        for number in range(CASES):
+            code, output, _ = run(fake_bench(broken=(number,)))
+            self.assertEqual(code, cli.DIVERGES)
+            self.assertIn("fake DIVERGES", output)
+            self.assertIn(f"case case:{number}, turn: hp: expected 9, got 8", output)
+            self.assertIn("\ndiverges in ", output)
+
+    def test_a_later_conforming_bench_does_not_hide_a_divergence(self):
+        last = fake_bench(lambda: shards("last"), name="last")
+        code, output, _ = run(fake_bench(broken=(1,)), last)
+        self.assertEqual(code, cli.DIVERGES)
+        self.assertIn("last OK", output)
+
+    def test_an_exception_in_a_shard_is_never_a_success(self):
+        with self.assertRaisesRegex(RuntimeError, "case 3 broke the bench"):
+            run(fake_bench(raising=(3,)))
+
+    def test_a_shard_that_is_not_played_exits_with_one(self):
+        for cut in (lambda: iter(()), lambda: list(shards())[1:]):
+            code, output, _ = run(fake_bench(cut))
+            self.assertEqual(code, cli.DIVERGES)
+            self.assertIn("fake INCOMPLETE", output)
+            self.assertRegex(output, "cases: 6 due, [04] played")
+
+    def test_a_replayed_case_gives_its_own_verdict(self):
+        bench = fake_bench(broken=(3,), gap=GAP)
+        self.assertEqual(run(bench, case=("--case", "case:2"))[0], cli.CONFORMS)
+        self.assertEqual(run(bench, case=("--case", "case:3"))[0], cli.DIVERGES)
+
+    def test_a_rule_that_plays_no_turn_is_a_divergence(self):
+        outcome = perform(FakeMatch(), Rule("blow", lambda _: iter(()), ()))
+        self.assertEqual([one.place for one in outcome.divergences], ["rule"])
+
+
+class KnownGapTest(unittest.TestCase):
+    def test_an_unchanged_gap_conforms_and_is_named(self):
+        code, output, _ = run(fake_bench(broken=(1, 4), gap=GAP))
+        self.assertEqual(code, cli.CONFORMS)
+        self.assertIn("fake KNOWN_GAP cases=6 diverging=2 ", output)
+        self.assertIn("known gap: The core is late.", output)
+        self.assertIn("conforms, except for the known gap of fake", output)
+
+    def test_a_gap_that_widens_shrinks_or_closes_exits_with_one(self):
+        for broken in ((1, 2, 4), (1,), ()):
+            code, output, _ = run(fake_bench(broken=broken, gap=GAP))
+            self.assertEqual(code, cli.DIVERGES)
+            self.assertIn(f"case hp: 2 cases known to diverge, {len(broken)} do", output)
+
+    def test_a_gap_in_another_field_or_kind_is_a_change(self):
+        for case, name in (("case:1", "mp"), ("other:1", "hp"), ("case:1", "run")):
+            wrong = (Difference("hp", "1", "2"),), (Difference(name, "1", "2"),)
+            found = [Divergence("case:0", "", wrong[0]), Divergence(case, "", wrong[1])]
+            self.assertEqual(len(list(GAP.changes(found))), 2)
+
+    def test_the_tally_counts_the_cases_of_each_kind_and_field(self):
+        both = Difference("hp", "1", "2"), Difference("mp", "1", "2")
+        found = [Divergence("a:1", "", both), Divergence("a:2", "", both[:1])]
+        self.assertEqual(tally(found), {"a hp": 2, "a mp": 1})
+
+
+class DueTest(unittest.TestCase):
+    def test_every_bench_with_numbered_cases_says_how_many_are_due(self):
+        for name in ("primitives", "formulas", "scouting", "rules", "battles"):
+            self.assertTrue(BENCHES[name].due, name)
+            self.assertTrue(all(count > 0 for count in BENCHES[name].due.values()))
+
+    def test_only_two_verdicts_conform(self):
+        self.assertEqual(
+            [one for one in Verdict if one.conforms], [Verdict.OK, Verdict.KNOWN_GAP]
+        )

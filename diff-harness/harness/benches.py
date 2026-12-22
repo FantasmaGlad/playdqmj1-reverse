@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import dataclass, field
 from typing import NamedTuple
 
 from harness import primitives
@@ -11,6 +11,8 @@ from harness.battle.rules import RULES
 from harness.battle.rules.script import perform
 from harness.battle.vectors import play_vectors
 from harness.errors import Unavailable
+from harness.gaps import SCOUTING as SCOUTING_GAP
+from harness.gaps import Gap
 from harness.report import Outcome, pairs
 from harness.roster import cases
 from harness.workshop import Workshop
@@ -42,6 +44,14 @@ class Bench:
     locate: Callable[[str], Iterator[Shard]]
     play: Callable[[Workshop, Shard, Narrate], Outcome]
     headline: Callable[[Counter[str]], str]
+    due: Mapping[str, int] = field(default_factory=dict)
+    gap: Gap | None = None
+
+    def lost(self, counts: Counter[str]) -> list[str]:
+        return [
+            f"{name}: {due} due, {counts[name]} played"
+            for name, due in self.due.items() if counts[name] != due
+        ]
 
 
 def _plain(*names: str) -> Callable[[Counter[str]], str]:
@@ -139,13 +149,14 @@ PRIMITIVES = Bench(
         Shard("primitives", kind, range(count)) for kind, count in primitives.KINDS.items()
     ),
     _numbered("primitives", primitives.KINDS), _play_primitives, _plain("draws", "save_slots"),
+    {"draws": primitives.DUE_DRAWS, "save_slots": primitives.SLOTS},
 )
 FORMULAS = Bench(
     "formulas",
     "One action by random fighters in every battle mode.",
     lambda: _spread("formulas", SKILL, formulas.SKILL_VECTORS, VECTORS_PER_SHARD),
     _numbered("formulas", {SKILL: formulas.SKILL_VECTORS}), _play_formulas,
-    _plain("vectors", WIT),
+    _plain("vectors", WIT), {"vectors": formulas.SKILL_VECTORS},
 )
 SCOUTING = Bench(
     "scouting",
@@ -158,12 +169,13 @@ SCOUTING = Bench(
         kind: situation.count for kind, situation in scouting.SITUATIONS.items()
     }),
     _play_scouting, _plain("vectors"),
+    {"vectors": sum(situation.count for situation in scouting.SITUATIONS.values())}, SCOUTING_GAP,
 )
 RULE_BOOK = Bench(
     "rules",
     "Directed turns for each battle rule, which must show every outcome the rule allows.",
     lambda: (Shard("rules", name, range(0)) for name in RULES),
-    _locate_rule, _play_rule, _plain("rules", "turns", WIT),
+    _locate_rule, _play_rule, _plain("rules", "turns", WIT), {"rules": len(RULES)},
 )
 SCENES = Bench(
     "scenes",
@@ -175,7 +187,7 @@ BATTLES = Bench(
     "battles",
     "Whole random battles with skills, items and the choices of the artificial players.",
     lambda: _spread("battles", "", campaign.BATTLES, BATTLES_PER_SHARD),
-    _locate_battle, _play_battles, _battles_headline,
+    _locate_battle, _play_battles, _battles_headline, {"battles": campaign.BATTLES},
 )
 ROSTER = Bench(
     "roster",

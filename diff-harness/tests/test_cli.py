@@ -9,10 +9,12 @@ from pathlib import Path
 from unittest import mock
 
 from harness import cli
+from harness.battle.rules import RULES
 from harness.benches import BENCHES
 from harness.errors import Unavailable
 from harness.report import Outcome, fault
 from harness.rom import KNOWN_ROMS, identify
+from harness.verdict import Verdict
 
 RUN = Path(__file__).resolve().parents[1] / "run.py"
 
@@ -97,29 +99,32 @@ class RomTest(unittest.TestCase):
 
 class VerdictTest(unittest.TestCase):
     def settle(self, *divergences):
-        outcome = Outcome(Counter(turns=3), list(divergences))
+        outcome = Outcome(Counter(rules=len(RULES), turns=3), list(divergences))
         options = cli.parse(["a.nds", "rules"])
         return quietly(cli._settle, BENCHES["rules"], outcome, 1.0, options)
 
     def test_a_conforming_bench_shows_its_counts(self):
-        conforms, output, _ = self.settle()
-        self.assertTrue(conforms)
-        self.assertTrue(output.startswith("rules OK rules=0 turns=3 "))
+        verdict, output, _ = self.settle()
+        self.assertTrue(verdict.conforms)
+        self.assertTrue(output.startswith(f"rules OK rules={len(RULES)} turns=3 "))
 
     def test_a_diverging_bench_shows_each_case_and_its_replay(self):
         many = [fault(f"poison:{n}", "turn", ValueError("x")) for n in range(7)]
-        conforms, output, _ = self.settle(*many)
-        self.assertFalse(conforms)
+        verdict, output, _ = self.settle(*many)
+        self.assertFalse(verdict.conforms)
         self.assertIn("rules DIVERGES", output)
         self.assertEqual(output.count("replay: python3"), cli.SHOWN_DIVERGENCES)
         self.assertIn("2 more cases diverge", output)
 
     def test_the_exit_status_follows_the_verdict(self):
-        for conforms, status in ((True, cli.CONFORMS), (False, cli.DIVERGES)):
+        for verdict, status in (
+            (Verdict.OK, cli.CONFORMS), (Verdict.KNOWN_GAP, cli.CONFORMS),
+            (Verdict.INCOMPLETE, cli.DIVERGES), (Verdict.DIVERGES, cli.DIVERGES),
+        ):
             with (
                 mock.patch.object(cli, "identify"), mock.patch.object(cli, "prepare"),
                 mock.patch.object(cli.Materials, "gather"),
-                mock.patch.object(cli, "_run_all", return_value=conforms),
+                mock.patch.object(cli, "_run_all", return_value={"rules": verdict}),
             ):
                 self.assertEqual(quietly(cli.main, ["a.nds"])[0], status)
 

@@ -17,6 +17,7 @@ from harness.core.driver import DriverFault
 from harness.errors import Unavailable
 from harness.report import Divergence, Outcome
 from harness.rom import identify
+from harness.verdict import Verdict, conclusion, conform, judge
 from harness.workshop import Materials, Workshop
 
 CONFORMS, DIVERGES, UNAVAILABLE = 0, 1, 2
@@ -55,8 +56,12 @@ def _help() -> str:
     lines += [f"  {bench.name:<11}{bench.summary}" for bench in BENCHES.values()]
     lines += ["", "limits of the battle benches:", *_limits(), "", "limits of the roster bench:"]
     lines += _silenced(silence.FIELD)
+    gaps = [bench for bench in BENCHES.values() if bench.gap]
+    lines += ["", "known gaps of the core:", *(f"  {one.name}: {one.gap.reason}" for one in gaps)]
     lines += [
-        "", "exit status:", "  0  every bench conforms", "  1  a bench diverges",
+        "", "exit status:",
+        "  0  every bench conforms, KNOWN_GAP being a gap of the core that has not changed",
+        "  1  a bench diverges, a known gap has changed or a case was not played",
         "  2  wrong usage or missing prerequisite",
     ]
     return "\n".join(lines)
@@ -99,12 +104,20 @@ def _show(divergences: Iterable[Divergence], options: argparse.Namespace, bench:
         print(f"  {len(divergences) - SHOWN_DIVERGENCES} more cases diverge")
 
 
-def _settle(bench: Bench, outcome: Outcome, seconds: float, options: argparse.Namespace) -> bool:
+def _settle(
+    bench: Bench, outcome: Outcome, seconds: float, options: argparse.Namespace, whole: bool = True
+) -> Verdict:
     outcome.divergences.sort(key=lambda one: one.case)
-    verdict = "DIVERGES" if outcome.divergences else "OK"
-    print(f"{bench.name} {verdict} {bench.headline(outcome.counts)} cpu={seconds:.1f}s", flush=True)
-    _show(outcome.divergences, options, bench.name)
-    return not outcome.divergences
+    verdict, told = judge(bench, outcome, whole)
+    headline = bench.headline(outcome.counts)
+    if bench.gap:
+        headline += f" diverging={len(outcome.divergences)}"
+    print(f"{bench.name} {verdict.value} {headline} cpu={seconds:.1f}s", flush=True)
+    for line in told:
+        print(f"  {line}")
+    if verdict is not Verdict.KNOWN_GAP:
+        _show(outcome.divergences, options, bench.name)
+    return verdict
 
 
 def _export(directory: Path, bench: str, outcome: Outcome) -> None:
@@ -118,8 +131,8 @@ def _export(directory: Path, bench: str, outcome: Outcome) -> None:
         (directory / "team_cases.txt").write_text("\n".join(lines) + "\n", encoding="ascii")
 
 
-def _run_all(options: argparse.Namespace, materials: Materials) -> bool:
-    conforms = True
+def _run_all(options: argparse.Namespace, materials: Materials) -> dict[str, Verdict]:
+    verdicts = {}
     pool = ProcessPoolExecutor(options.jobs, initializer=_open_workshop, initargs=(materials,))
     with pool:
         waiting: dict[str, list[Future]] = {
@@ -132,18 +145,19 @@ def _run_all(options: argparse.Namespace, materials: Materials) -> bool:
                 part, spent = future.result()
                 outcome.absorb(part)
                 seconds += spent
-            conforms &= _settle(BENCHES[name], outcome, seconds, options)
+            verdicts[name] = _settle(BENCHES[name], outcome, seconds, options)
             if options.export:
                 _export(options.export, name, outcome)
-    return conforms
+    return verdicts
 
 
-def _replay(options: argparse.Namespace, materials: Materials) -> bool:
+def _replay(options: argparse.Namespace, materials: Materials) -> dict[str, Verdict]:
     bench = BENCHES[options.bench[0]]
     shop, outcome, started = Workshop(materials), Outcome(), time.process_time()
     for shard in bench.locate(options.case):
         outcome.absorb(bench.play(shop, shard, print))
-    return _settle(bench, outcome, time.process_time() - started, options)
+    seconds = time.process_time() - started
+    return {bench.name: _settle(bench, outcome, seconds, options, whole=False)}
 
 
 def main(arguments: Sequence[str] | None = None) -> int:
@@ -157,9 +171,9 @@ def main(arguments: Sequence[str] | None = None) -> int:
         materials = Materials.gather(build, rom.path)
         if set(options.bench) & set(BATTLE_BENCHES):
             print("\n".join(_limits()), flush=True)
-        conforms = (_replay if options.case else _run_all)(options, materials)
+        verdicts = (_replay if options.case else _run_all)(options, materials)
     except (Unavailable, DriverFault) as error:
         print(f"error: {error}", file=sys.stderr)
         return UNAVAILABLE
-    print(f"{'conforms' if conforms else 'diverges'} in {time.monotonic() - started:.1f}s")
-    return CONFORMS if conforms else DIVERGES
+    print(f"{conclusion(verdicts)} in {time.monotonic() - started:.1f}s")
+    return CONFORMS if conform(verdicts) else DIVERGES

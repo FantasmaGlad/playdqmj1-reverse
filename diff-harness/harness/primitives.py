@@ -80,7 +80,9 @@ class Primitives:
         )
 
 
-KINDS = {"game": SEEDS, "solo": SEEDS, "synced": SEEDS, "ansi": SEEDS, "save": SLOTS}
+GENERATORS = ("game", "solo", "synced", "ansi")
+KINDS = dict.fromkeys(GENERATORS, SEEDS) | {"save": SLOTS}
+DUE_DRAWS = len(GENERATORS) * SEEDS * DRAWS
 
 
 def play_primitives(own: Primitives, kind: str, numbers: range) -> Outcome:

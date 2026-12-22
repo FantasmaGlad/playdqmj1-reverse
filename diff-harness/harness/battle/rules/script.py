@@ -96,6 +96,9 @@ class Performance:
             self._tables = tables
 
     def _check_witnesses(self, names: tuple[str, ...]) -> None:
+        if not self._played:
+            nothing = Difference("turns", "at least one", "none")
+            self._record(Divergence(self._rule.name, "rule", (nothing,)))
         for name in names:
             if not self._witnessed[name]:
                 never = Difference(name, "at least once", "never")

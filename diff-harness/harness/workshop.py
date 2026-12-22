@@ -27,18 +27,14 @@ class Materials:
     sections: Mapping[str, bytes]
     recorded_battles: str
     scenes: str
-    revision: str
 
     @classmethod
     def gather(cls, build: CoreBuild, rom: Path) -> Materials:
         source = Driver.for_rom(build.driver, rom)
         names = dict.fromkeys((*PROGRAMS, *BATTLE_TABLES, *ROSTER_TABLES))
         sections = {name: source.section(name) for name in names}
-        revision = source.ask("revision")
         source.close()
-        return cls(
-            build.driver, rom, sections, build.recorded_battles, build.scenes, revision
-        )
+        return cls(build.driver, rom, sections, build.recorded_battles, build.scenes)
 
 
 class Workshop:

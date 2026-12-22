@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import subprocess
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -12,6 +12,7 @@ from harness.errors import Unavailable
 REPOSITORY = Path(__file__).resolve().parents[3]
 PACKAGE = "dqmj1-inspect"
 CORE_SOURCE = "https://github.com/FantasmaGlad/playdqmj1-core"
+CORE_CRATES = ("core", "sim", "formats")
 RECORDED_BATTLES = Path("tests", "battle", "observed.txt")
 EXPORT_SOURCE = Path(__file__).with_name("scene_export.rs")
 EXPORT_MANIFEST = """[package]
@@ -29,7 +30,20 @@ playdqmj1-formats = {{ path = {formats} }}
 
 
 @dataclass(frozen=True)
+class CompiledCore:
+    root: Path
+    revision: str
+
+    def crate(self, name: str) -> Path:
+        return self.root / "crates" / name
+
+    def __str__(self) -> str:
+        return f"{self.root} revision {self.revision}"
+
+
+@dataclass(frozen=True)
 class CoreBuild:
+    core: CompiledCore
     driver: Path
     recorded_battles: str
     scenes: str
@@ -56,6 +70,23 @@ def _cargo(*arguments: str, directory: Path = REPOSITORY) -> str:
     return done.stdout
 
 
+def _git(root: Path, *arguments: str) -> str | None:
+    command = ("git", "--no-optional-locks", "-C", str(root), *arguments)
+    try:
+        done = subprocess.run(command, capture_output=True, text=True)
+    except OSError as error:
+        raise Unavailable(f"cannot run git: {error}") from error
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
+def revision_of(root: Path) -> str:
+    top, commit = _git(root, "rev-parse", "--show-toplevel"), _git(root, "rev-parse", "HEAD")
+    if top is None or commit is None or Path(top).resolve() != root:
+        return "unknown, not a git checkout"
+    changes = _git(root, "status", "--porcelain", "--", "crates", "Cargo.toml")
+    return commit if changes == "" else f"{commit}-modified"
+
+
 def _source(core: Path | None) -> tuple[str, ...]:
     if core is None:
         return ("--locked",)
@@ -63,28 +94,38 @@ def _source(core: Path | None) -> tuple[str, ...]:
     return ("--config", f'patch."{CORE_SOURCE}".playdqmj1-core.path={path}')
 
 
-def _driver(source: tuple[str, ...]) -> Path:
-    output = _cargo(
-        "build", "--release", "--quiet", "--package", PACKAGE, "--message-format=json", *source
-    )
+def _artifacts(output: str) -> list[Mapping]:
     messages = (json.loads(line) for line in output.splitlines())
-    programs = [message["executable"] for message in messages if message.get("executable")]
+    return [message for message in messages if message.get("reason") == "compiler-artifact"]
+
+
+def _driver(artifacts: Iterable[Mapping]) -> Path:
+    programs = [message["executable"] for message in artifacts if message.get("executable")]
     if len(programs) != 1:
         raise Unavailable(f"cargo built {len(programs)} programs for {PACKAGE}, expected one")
     return Path(programs[0])
 
 
-def _metadata(source: tuple[str, ...]) -> tuple[Path, dict[str, Path]]:
-    metadata = json.loads(_cargo("metadata", "--format-version=1", *source))
-    packages = {
-        package["name"]: Path(package["manifest_path"]).parent for package in metadata["packages"]
-    }
-    return Path(metadata["target_directory"]), packages
+def compiled_root(artifacts: Iterable[Mapping], wanted: Path | None) -> Path:
+    expected = {f"playdqmj1_{name}" for name in CORE_CRATES}
+    built = [
+        (message["target"]["name"], Path(message["manifest_path"]).resolve().parent)
+        for message in artifacts if message["target"]["name"] in expected
+    ]
+    roots = {folder.parents[1] for _, folder in built}
+    if {name for name, _ in built} != expected or len(roots) != 1:
+        raise Unavailable(f"cargo did not build one whole core, but {sorted(map(str, roots))}")
+    root = roots.pop()
+    if wanted is not None and root != wanted.resolve():
+        raise Unavailable(
+            f"the core of {wanted} was not compiled, cargo took {root} instead: the version "
+            "of that core must satisfy the requirement on playdqmj1-core in Cargo.toml"
+        )
+    return root
 
 
-def _scenes(target: Path, packages: dict[str, Path]) -> str:
-    sim, formats = packages["playdqmj1-sim"].as_posix(), packages["playdqmj1-formats"].as_posix()
-    project = target / "scene-export"
+def _scenes(core: CompiledCore, project: Path) -> str:
+    sim, formats = core.crate("sim").as_posix(), core.crate("formats").as_posix()
     (project / "src").mkdir(parents=True, exist_ok=True)
     manifest = EXPORT_MANIFEST.format(sim=json.dumps(sim), formats=json.dumps(formats))
     source = EXPORT_SOURCE.read_text(encoding="ascii").replace("@SIM@", sim)
@@ -94,23 +135,26 @@ def _scenes(target: Path, packages: dict[str, Path]) -> str:
     return _cargo("run", "--quiet", f"--target-dir={project / 'target'}", directory=project)
 
 
-def _recorded_battles(packages: dict[str, Path]) -> str:
-    path = packages["playdqmj1-sim"] / RECORDED_BATTLES
+def _recorded_battles(core: CompiledCore) -> str:
     try:
-        return path.read_text(encoding="ascii")
+        return (core.crate("sim") / RECORDED_BATTLES).read_text(encoding="ascii")
     except OSError as error:
         raise Unavailable(f"cannot read the recorded battles: {error}") from error
 
 
-def _build(core: Path | None) -> CoreBuild:
-    source = _source(core)
-    driver = _driver(source)
-    target, packages = _metadata(source)
-    return CoreBuild(driver, _recorded_battles(packages), _scenes(target, packages))
+def _build(wanted: Path | None) -> CoreBuild:
+    artifacts = _artifacts(_cargo(
+        "build", "--release", "--quiet", "--package", PACKAGE, "--message-format=json",
+        *_source(wanted),
+    ))
+    root, driver = compiled_root(artifacts, wanted), _driver(artifacts)
+    core = CompiledCore(root, revision_of(root))
+    project = driver.parents[1] / "scene-export"
+    return CoreBuild(core, driver, _recorded_battles(core), _scenes(core, project))
 
 
-def prepare(core: Path | None) -> CoreBuild:
-    if core is None:
+def prepare(wanted: Path | None) -> CoreBuild:
+    if wanted is None:
         return _build(None)
     with _kept_lock_file():
-        return _build(core)
+        return _build(wanted)

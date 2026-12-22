@@ -8,7 +8,6 @@ mod words;
 
 use std::io::{BufRead, Read as _, Write};
 
-use crate::CORE_REV;
 use battle::Arena;
 use catalog::Catalog;
 use words::{Words, decode_hex, encode_hex};
@@ -52,7 +51,6 @@ fn answer(request: &str, catalog: &mut Catalog<'_>, arena: &mut Arena) -> Result
     let (command, rest) = request.split_once(' ').unwrap_or((request, ""));
     let mut words = Words::new(rest);
     match command {
-        "revision" => Ok(CORE_REV.to_owned()),
         "section" => catalog.section(rest).map(encode_hex),
         "table" => {
             let name = words.text("table")?;

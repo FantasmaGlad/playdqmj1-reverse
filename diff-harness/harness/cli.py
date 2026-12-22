@@ -152,8 +152,9 @@ def main(arguments: Sequence[str] | None = None) -> int:
     try:
         rom = identify(options.rom)
         print(f"rom region={rom.region} sha256={rom.sha256}", flush=True)
-        materials = Materials.gather(prepare(options.core), rom.path)
-        print(f"core {options.core or materials.revision}", flush=True)
+        build = prepare(options.core)
+        print(f"core {build.core}", flush=True)
+        materials = Materials.gather(build, rom.path)
         if set(options.bench) & set(BATTLE_BENCHES):
             print("\n".join(_limits()), flush=True)
         conforms = (_replay if options.case else _run_all)(options, materials)

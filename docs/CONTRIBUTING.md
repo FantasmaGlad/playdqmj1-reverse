@@ -12,4 +12,4 @@ cargo deny check
 python3 -m unittest discover -s diff-harness/tests -t diff-harness
 ```
 
-With a ROM of your own, `PLAYDQMJ1_ROM_EUR=game.nds cargo test --workspace --locked -- --include-ignored` runs the remaining tests.
+With a European ROM of your own, `PLAYDQMJ1_ROM_EUR=/roms/game.nds cargo test --workspace --locked -- --include-ignored` runs the remaining tests. The path is absolute.

@@ -172,7 +172,8 @@ SCOUTING = Bench(
         kind: situation.count for kind, situation in scouting.SITUATIONS.items()
     }),
     _play_scouting, _plain("vectors"),
-    {"vectors": sum(situation.count for situation in scouting.SITUATIONS.values())}, SCOUTING_GAP,
+    {"vectors": sum(situation.count for situation in scouting.SITUATIONS.values())},
+    SCOUTING_GAP,
 )
 RULE_BOOK = Bench(
     "rules",
@@ -191,7 +192,8 @@ BATTLES = Bench(
     "battles",
     "Whole random battles with skills, items and the choices of the artificial players.",
     lambda: _spread("battles", "", campaign.BATTLES, BATTLES_PER_SHARD),
-    _locate_battle, _play_battles, _battles_headline, {"battles": campaign.BATTLES, "endless": campaign.KNOWN_LOOPS},
+    _locate_battle, _play_battles, _battles_headline,
+    {"battles": campaign.BATTLES, "endless": campaign.KNOWN_LOOPS},
 )
 ROSTER = Bench(
     "roster",

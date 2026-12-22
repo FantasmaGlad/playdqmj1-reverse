@@ -7,6 +7,7 @@ from harness.battle import campaign, match
 from harness.battle.model import Order
 from harness.battle.stage import EndlessTurn, NoTarget, Verdict
 from harness.core.driver import DriverFault, parse_fields
+from harness.report import Difference, Outcome
 
 SEEN = {
     "0.hp": "9", "4.hp": "0", "solo": "1:2", "synced": "0:0", "amounts": "-9", "criticals": "0",
@@ -161,14 +162,30 @@ class LoopTest(unittest.TestCase):
 
     def test_an_unknown_loop_and_a_fault_of_a_battle_are_divergences(self):
         for fault in (EndlessTurn("no end"), ArmFault("stray read"), DriverFault("stopped")):
-            own = mock.MagicMock(longest_log=0, counts={})
-            own.play.side_effect = fault
-            own.stage.standing_members.return_value = [0]
-            own.stage.lineup = []
-            with (
-                mock.patch.object(campaign, "_battle"), mock.patch.object(campaign, "Commander"),
-            ):
-                campaign.Commander.return_value.question_a_mind.return_value = ()
-                outcome = campaign.play_battle(own, 7)
+            outcome = self.battle(turn=fault)
             self.assertEqual([one.case for one in outcome.divergences], ["7"])
             self.assertIn(str(fault), outcome.divergences[0].text())
+
+    def battle(self, turn=(), mind=()):
+        own = mock.MagicMock(longest_log=0, counts={})
+        own.play.side_effect = [(), turn, *[()] * campaign.TURNS]
+        own.stage.standing_members.return_value = [0]
+        own.stage.lineup = []
+        with mock.patch.object(campaign, "_battle"), mock.patch.object(campaign, "Commander"):
+            campaign.Commander.return_value.question_a_mind.return_value = mind
+            return campaign.play_battle(own, 7)
+
+    def test_a_difference_in_a_later_turn_or_in_a_mind_is_a_divergence(self):
+        wrong = (Difference("4.hp", "1", "2"),)
+        self.assertEqual(self.battle().divergences, [])
+        for answers, place in (({"turn": wrong}, "turn 2"), ({"mind": wrong}, "turn 1 mind")):
+            found = self.battle(**answers).divergences
+            self.assertEqual([(one.place, one.differences) for one in found], [(place, wrong)])
+
+    def test_every_battle_of_a_shard_is_played(self):
+        with (
+            mock.patch.object(campaign, "ConditionMeter"),
+            mock.patch.object(campaign, "play_battle", return_value=Outcome()) as play,
+        ):
+            campaign.play_battles(None, range(3, 8))
+        self.assertEqual([call.args[1] for call in play.call_args_list], [3, 4, 5, 6, 7])

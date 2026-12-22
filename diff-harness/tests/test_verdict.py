@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 
 from harness import cli
+from harness.battle.rules import RULES
 from harness.battle.rules.script import Rule, perform
 from harness.benches import BENCHES, Bench, Shard
 from harness.gaps import Gap, tally
@@ -129,6 +130,15 @@ class DueTest(unittest.TestCase):
         for name in ("primitives", "formulas", "scouting", "rules", "battles", "roster"):
             self.assertTrue(BENCHES[name].due, name)
             self.assertTrue(all(count > 0 for count in BENCHES[name].due.values()))
+
+    def test_the_shards_of_a_bench_hold_each_case_that_is_due(self):
+        units = {"formulas": "vectors", "scouting": "vectors", "battles": "battles"}
+        for name, unit in units.items():
+            shards = list(BENCHES[name].shards())
+            numbered = {(shard.part, number) for shard in shards for number in shard.numbers}
+            self.assertEqual(len(numbered), BENCHES[name].due[unit])
+            self.assertEqual(sum(len(shard.numbers) for shard in shards), len(numbered))
+        self.assertEqual({shard.part for shard in BENCHES["rules"].shards()}, set(RULES))
 
     def test_only_two_verdicts_conform(self):
         self.assertEqual(

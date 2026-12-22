@@ -46,6 +46,9 @@ class Machine:
     def on_execute(self, address: int, action: Callable[[], None]) -> None:
         self._engine.hook_add(UC_HOOK_CODE, lambda *_: action(), begin=address, end=address)
 
+    def argument(self, index: int) -> int:
+        return self._engine.reg_read(ARGUMENTS[index])
+
     def write(self, address: int, data: bytes) -> None:
         self._engine.mem_write(address, bytes(data))
 

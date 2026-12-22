@@ -83,6 +83,10 @@ class EndlessTurn(ArmFault):
     pass
 
 
+class NoTarget(ArmFault):
+    pass
+
+
 class Stage:
     def __init__(self, image: BattleImage, catalog: Catalog):
         self.machine = Machine()
@@ -97,9 +101,20 @@ class Stage:
             programs.repeat_while(Routine.TURN_STEP, Data.BATTLE + Battle.ACTIVITY, ACTING),
         )
         self.deeds = Deeds(self.machine, catalog)
+        self._picker = 0
+        self.machine.on_execute(Routine.PICK_TARGET, self._on_pick)
+        self.machine.on_execute(Routine.PICK_TARGET_END, self._on_picked)
         self.lineup: list[tuple[int, int, int]] = []
         self._mode = Mode.ARENA
         self._wits = [DULL] * SLOTS
+
+    def _on_pick(self) -> None:
+        self._picker = self.machine.argument(0)
+
+    def _on_picked(self) -> None:
+        target = self.machine.r8(self._combatant(self._picker, Combatant.CHOSEN_TARGET))
+        if target >= SLOTS:
+            raise NoTarget(f"slot {self._picker} finds no target and aims at slot {target}")
 
     def _load_tables(self, tables: Mapping[str, bytes]) -> None:
         address = int(Memory.TABLES)

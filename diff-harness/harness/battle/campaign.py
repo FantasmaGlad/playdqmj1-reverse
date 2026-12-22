@@ -11,6 +11,7 @@ from harness.core.driver import DriverFault
 from harness.report import Divergence, Outcome, fault
 
 BATTLES = 1_600
+KNOWN_LOOPS = 3
 TURNS = 12
 KNOWN_TRAITS = (0, 1, 4, 5, 6, 7, 8, 9, 10, 11, *range(13, 23), 24, 25)
 NOTABLE_WEAPONS = (0, 0, 0, 96, 100, 104, 109, 114, 118, 119, 123, 124, 125, 130, 134)

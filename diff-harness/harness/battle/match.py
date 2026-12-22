@@ -3,12 +3,14 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Mapping
 
-from harness.arm.machine import ArmFault
 from harness.battle.model import ATTACK, Battle, Mode, Order, complete, seed_words
 from harness.battle.skills import Catalog
-from harness.battle.stage import BattleImage, Stage, Verdict
+from harness.battle.stage import BattleImage, NoTarget, Stage, Verdict
 from harness.core.driver import Driver
 from harness.report import Difference, compare
+
+LOWEST_WIT, NO_TARGET = "lowest_wit_only", "no_target"
+FALLBACKS = LOWEST_WIT, NO_TARGET
 
 
 class Match:
@@ -65,26 +67,24 @@ class Match:
         before = self.stage.save()
         reply = self.driver.fields(f"turn {' '.join(order.request() for order in orders)}")
         self.longest_log = max(self.longest_log, int(reply.pop("events")))
-        differences = self._differences(orders, reply)
-        if differences is None or differences:
+        differences: tuple[Difference, ...] = ()
+        if fallback := self._fallback(orders, reply):
             self.stage.restore(before)
             self.stage.play(orders, dull=True)
             self.seen = self.stage.observe()
             differences = compare(self.seen, reply)
-            self.counts["lowest_wit_only"] += not differences
+            self.counts[fallback] += not differences
         self.counts["turns"] += 1
         self.counts["actions"] += len(self.stage.deeds.performed)
         return differences
 
-    def _differences(
-        self, orders: tuple[Order, ...], reply: Mapping[str, str]
-    ) -> tuple[Difference, ...] | None:
+    def _fallback(self, orders: tuple[Order, ...], reply: Mapping[str, str]) -> str | None:
         try:
             self.stage.play(orders)
-        except ArmFault:
-            return None
+        except NoTarget:
+            return NO_TARGET
         self.seen = self.stage.observe()
-        return compare(self.seen, reply)
+        return LOWEST_WIT if compare(self.seen, reply) else None
 
     def scout(
         self, target: int, rate: int, owned: int, seed: tuple[int, int]

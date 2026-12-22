@@ -10,7 +10,7 @@ from pathlib import Path
 
 from harness.arm import silence
 from harness.battle import observed
-from harness.battle.limits import IMPOSED
+from harness.battle.limits import COUNTED, IMPOSED
 from harness.benches import BENCHES, Bench, Shard
 from harness.core.build import prepare
 from harness.core.driver import DriverFault
@@ -46,8 +46,7 @@ def _silenced(functions: Iterable[silence.Silenced]) -> list[str]:
 def _limits() -> list[str]:
     return [
         *_silenced(silence.BATTLE), *(f"  imposed: {text}" for text in IMPOSED),
-        "  lowest_wit_only counts the turns that conform only when every fighter picks its "
-        "targets with the lowest wit.",
+        *(f"  {text}" for text in COUNTED),
     ]
 
 

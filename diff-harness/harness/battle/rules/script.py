@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from itertools import chain
 
 from harness.arm.machine import ArmFault
-from harness.battle.match import Match
+from harness.battle.match import FALLBACKS, Match
 from harness.battle.minds import ConditionMeter
 from harness.battle.model import Battle, Order, complete
 from harness.battle.snapshot import Snapshot
@@ -80,7 +80,8 @@ class Performance:
             self._check_witnesses((*self._rule.witnesses, *measured))
         self.outcome.counts["rules"] += 1
         self.outcome.counts["turns"] += self._played
-        self.outcome.counts["lowest_wit_only"] += self._match.counts["lowest_wit_only"]
+        for name in FALLBACKS:
+            self.outcome.counts[name] += self._match.counts[name]
         return self.outcome
 
     def _name(self) -> str:

@@ -34,11 +34,11 @@ class Deeds:
 
     def _on_apply(self, is_item: bool, reflected: bool) -> None:
         actor, target, action = self._machine.read(Data.BATTLE + Battle.ACTOR, 3)
-        if action in (MANA_ITEMS if is_item else MANA_SKILLS):
-            return
         focus = actor if reflected else target
         if focus >= SLOTS:
             raise ArmFault(f"skill {action} of slot {actor} is applied to slot {focus}")
+        if action in (MANA_ITEMS if is_item else MANA_SKILLS):
+            return
         results = self._machine.read(Data.RESULTS, RESULT_SIZE * SLOTS)
         for slot in self._reached(actor, focus, action, is_item):
             flags, kind, amount = struct.unpack_from("<IBxh", results, slot * RESULT_SIZE)

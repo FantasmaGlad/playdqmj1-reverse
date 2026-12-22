@@ -1,0 +1,165 @@
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+from harness.arm.machine import ArmFault
+from harness.battle import campaign, match
+from harness.battle.model import Order
+from harness.battle.stage import EndlessTurn, NoTarget, Verdict
+from harness.core.driver import DriverFault, parse_fields
+
+SEEN = {"0.hp": "9", "4.hp": "0", "solo": "1:2", "synced": "0:0", "amounts": "-9"}
+TURN = Order(0, 4, 0), Order(4, 4, 218)
+
+
+def reply(**changes):
+    fields = {**SEEN, "events": "3", **changes}
+    return " ".join(f"{name}={value}" for name, value in fields.items())
+
+
+class FakeDriver:
+    def __init__(self, replies):
+        self.replies = replies
+
+    def ask(self, request):
+        return self.replies.get(request.split()[0], "ok")
+
+    def fields(self, request):
+        return parse_fields(self.ask(request))
+
+
+class FakeStage:
+    def __init__(self, sharp=None, dull=None, verdict=None):
+        self.results = {False: sharp or SEEN, True: dull or SEEN}
+        self.verdict, self.lineup, self.deeds = verdict, [], SimpleNamespace(performed=[0])
+        self.seen = SEEN
+
+    def save(self):
+        return "moment"
+
+    def restore(self, moment):
+        self.restored = moment
+
+    def play(self, _orders, dull=False):
+        result = self.results[dull]
+        if isinstance(result, Exception):
+            raise result
+        self.seen = result
+
+    def observe(self):
+        return self.seen
+
+    def scout(self):
+        return self.seen
+
+    def standing_members(self, side):
+        return [4 * side]
+
+    def ignore(self, *_):
+        pass
+
+    plan_scouting = seed = ignore
+
+    def choose(self, *_):
+        return self.verdict
+
+    score = choose
+
+
+def played(answer=None, **results):
+    driver = FakeDriver({"turn": answer or reply()})
+    own = match.Match(FakeStage(**results), driver, None, {})
+    return own, own.play(*TURN)
+
+
+class TurnTest(unittest.TestCase):
+    def test_an_equal_turn_conforms_without_a_fallback(self):
+        own, differences = played()
+        self.assertEqual(differences, ())
+        self.assertEqual([own.counts[name] for name in match.FALLBACKS], [0, 0])
+
+    def test_every_altered_field_is_a_divergence(self):
+        for name in SEEN:
+            _, differences = played(reply(**{name: "7"}))
+            self.assertEqual([one.name for one in differences], [name])
+
+    def test_an_absent_or_unexpected_field_is_a_divergence(self):
+        _, differences = played("events=1 0.hp=9")
+        self.assertEqual({one.name for one in differences}, set(SEEN) - {"0.hp"})
+        _, differences = played(reply(extra="1"))
+        self.assertEqual([one.name for one in differences], ["extra"])
+
+    def test_a_turn_that_conforms_with_the_lowest_wit_is_counted_apart(self):
+        own, differences = played(sharp={**SEEN, "4.hp": "5"})
+        self.assertEqual((differences, own.counts[match.LOWEST_WIT]), ((), 1))
+        self.assertEqual(own.counts[match.NO_TARGET], 0)
+
+    def test_a_turn_without_a_target_is_counted_under_its_own_name(self):
+        own, differences = played(sharp=NoTarget("slot 1 aims at slot 255"))
+        self.assertEqual((differences, own.counts[match.NO_TARGET]), ((), 1))
+        self.assertEqual(own.counts[match.LOWEST_WIT], 0)
+
+    def test_a_fallback_that_differs_is_a_divergence_and_not_counted(self):
+        wrong = {**SEEN, "4.hp": "5"}
+        for sharp in (wrong, NoTarget("slot 1 aims at slot 255")):
+            own, differences = played(sharp=sharp, dull=wrong)
+            self.assertEqual([one.name for one in differences], ["4.hp"])
+            self.assertEqual([own.counts[name] for name in match.FALLBACKS], [0, 0])
+
+    def test_no_other_fault_of_the_game_code_is_swallowed(self):
+        for fault in (ArmFault("stray read"), EndlessTurn("no end"), DriverFault("stopped")):
+            with self.assertRaisesRegex(type(fault), str(fault)):
+                played(sharp=fault)
+
+
+class MindTest(unittest.TestCase):
+    def judged(self, **changes):
+        verdict = Verdict(5, 4, 120, {"solo": "1:2", "synced": "0:0"})
+        fields = {"skill": 5, "target": 4, "score": 120, "missing": 0, **verdict.generators}
+        text = " ".join(f"{name}={value}" for name, value in {**fields, **changes}.items())
+        driver = FakeDriver({"choose": text, "score": text})
+        own = match.Match(FakeStage(verdict=verdict), driver, None, {})
+        return own.judge(0, 1), own.judge_skill(0, 1, 0, 5)
+
+    def test_a_choice_and_a_score_are_compared_field_by_field(self):
+        self.assertEqual(self.judged(), ((), ()))
+        for name in ("skill", "target", "score", "missing", "solo", "synced"):
+            for differences in self.judged(**{name: "7"}):
+                self.assertEqual([one.name for one in differences], [name])
+
+
+class ScoutTest(unittest.TestCase):
+    def test_an_attempt_is_compared_field_by_field(self):
+        for name in (None, *SEEN):
+            fields = {**SEEN, name: "7"} if name else SEEN
+            text = " ".join(f"{key}={value}" for key, value in fields.items())
+            own = match.Match(FakeStage(), FakeDriver({"scout": text}), None, {})
+            differences = own.scout(4, 100, 0, (1, 2))
+            self.assertEqual([one.name for one in differences], [name] if name else [])
+
+
+class LoopTest(unittest.TestCase):
+    def loop(self, lineup, standing):
+        stage = SimpleNamespace(lineup=lineup, standing_members=lambda side: standing[side])
+        return campaign._is_known_loop(SimpleNamespace(stage=stage))
+
+    def test_only_the_two_known_loops_are_known(self):
+        both, one = ([0], [4]), ([0], [])
+        self.assertTrue(self.loop([(0, campaign.RELEASED_REVIVAL, 1)], both))
+        self.assertTrue(self.loop([(3, 12, 0), (0, 1, 4)], one))
+        self.assertFalse(self.loop([(3, 12, 0), (0, 1, 4)], both))
+        self.assertFalse(self.loop([(0, 1, 4)], one))
+
+    def test_an_unknown_loop_and_a_fault_of_a_battle_are_divergences(self):
+        for fault in (EndlessTurn("no end"), ArmFault("stray read"), DriverFault("stopped")):
+            own = mock.MagicMock(longest_log=0, counts={})
+            own.play.side_effect = fault
+            own.stage.standing_members.return_value = [0]
+            own.stage.lineup = []
+            with (
+                mock.patch.object(campaign, "_battle"), mock.patch.object(campaign, "Commander"),
+            ):
+                campaign.Commander.return_value.question_a_mind.return_value = ()
+                outcome = campaign.play_battle(own, 7)
+            self.assertEqual([one.case for one in outcome.divergences], ["7"])
+            self.assertIn(str(fault), outcome.divergences[0].text())

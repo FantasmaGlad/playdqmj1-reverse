@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 
 from harness.arm.machine import ArmFault
 from harness.battle import observed
-from harness.battle.match import Match
+from harness.battle.match import FALLBACKS, Match
 from harness.battle.model import RESISTANCE_COUNT, Battle, Fighter, Mode, Order
 from harness.core.driver import DriverFault
 from harness.report import Difference, Divergence, Outcome, fault
@@ -140,7 +140,7 @@ def play_scenes(
     for scene in book.scenes:
         if only in (None, scene.name):
             outcome.absorb(play_scene(match, scene, recorded.get(scene.name), narrate))
-    outcome.counts["lowest_wit_only"] = match.counts["lowest_wit_only"]
+    outcome.counts.update({name: match.counts[name] for name in FALLBACKS})
     if only is None:
         outcome.divergences += unknown_records(book, record)
     return outcome

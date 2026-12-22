@@ -10,3 +10,13 @@ IMPOSED = (
     "A scouting attempt starts at its first strike, without its announcement, and its gauge is "
     "full at once, since the game waits for it to fill between two strikes.",
 )
+COUNTED = (
+    "lowest_wit_only counts the turns that conform only when every fighter picks its targets "
+    "with the lowest wit.",
+    "no_target counts the turns where a fighter of a higher wit finds no foe or ally worth "
+    "aiming at: the game then aims at slot 255 (0x021E25D4), outside of the fighters. They are "
+    "compared with the lowest wit, which always finds a target.",
+    "endless counts the battles left at a turn the game never ends in the bench: a released "
+    "revival (244) whose target is veiled (69), or a side that falls in a turn with an item. "
+    "Whether a console loops too is not settled.",
+)

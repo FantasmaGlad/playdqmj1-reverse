@@ -35,10 +35,13 @@ def _seed(number: int) -> tuple[int, int]:
 
 class Roster:
     def __init__(self, image: RosterImage, driver: Driver):
-        self.driver = driver
+        self._image, self.driver = image, driver
         self.tables = RosterTables.read(driver)
-        self.field = Field(image)
-        self.arena = Arena(image)
+        self.renew()
+
+    def renew(self) -> None:
+        self.field = Field(self._image)
+        self.arena = Arena(self._image)
         self.ranges = Outcome()
 
     def gifts(self, part: int, parts: int) -> Iterator[TeamCase]:
@@ -103,12 +106,12 @@ class Roster:
 
 
 SOURCES = {"bred": 12, "gifts": 8, "scouted": 2, "leftovers": 4}
-DUE = {"accepted": 26_441, "refused": 12_347, "gift_sheets": 818, "ranges": 408}
+DUE = {"accepted": 26_441, "refused": 12_337, "gift_sheets": 818, "ranges": 408}
 
 
 def play_roster(roster: Roster, source: str, part: int, only: str | None, narrate) -> Outcome:
     parts = SOURCES[source]
-    roster.ranges = Outcome()
+    roster.renew()
     cases = list(getattr(roster, source)(part, parts))
     companions = [case.member for case in cases if case.verdict == ACCEPTED][:COMPANIONS]
     chosen = [case for case in cases if only in (None, case.id)]

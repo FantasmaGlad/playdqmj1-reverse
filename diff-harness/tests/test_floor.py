@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from harness.arm.addresses import Data
 from harness.arm.machine import RETURN, ArmFault, Machine
 from harness.core.driver import parse_fields
+from harness.report import Outcome
 from harness.roster import cases
 from harness.roster.court import ACCEPTED, TeamCase
 from harness.roster.floor import Floor
@@ -95,16 +96,31 @@ class RangeDriver:
         return [f"accepted={derived} {derived} {derived}" for _ in requests]
 
 
+class WornRoster(cases.Roster):
+    def __init__(self, driver):
+        self.driver = driver
+        self.renew()
+
+    def renew(self):
+        self.worn, self.ranges = 0, Outcome()
+
+    def bred(self, _part, _parts):
+        self.worn += 1
+        self._check_range("recruit-1", MEMBER, ((1, 1), (9, 9)))
+        yield TeamCase(f"lineage-{self.worn}-0", ACCEPTED, MEMBER.changed(level=self.worn))
+
+
+def play_bred(roster):
+    return cases.play_roster(roster, "bred", 0, None, lambda _: None)
+
+
 class RangeControlTest(unittest.TestCase):
     def play(self, low="1,1", high="9,9"):
-        roster = cases.Roster.__new__(cases.Roster)
-        roster.driver = RangeDriver(low, high)
+        return play_bred(WornRoster(RangeDriver(low, high)))
 
-        def bred(_part, _parts):
-            roster._check_range("recruit-1", MEMBER, ((1, 1), (9, 9)))
-            yield TeamCase("lineage-1-0", ACCEPTED, MEMBER)
-        roster.bred = bred
-        return cases.play_roster(roster, "bred", 0, None, lambda _: None)
+    def test_a_part_does_not_depend_on_the_parts_played_before(self):
+        roster = WornRoster(RangeDriver("1,1", "9,9"))
+        self.assertEqual(play_bred(roster).notes, play_bred(roster).notes)
 
     def test_a_range_that_differs_reaches_the_verdict_of_the_bench(self):
         self.assertEqual(self.play().divergences, [])

@@ -1,11 +1,13 @@
 use std::path::PathBuf;
 
+use dqmj1_extract::tables::{ARM9_BONUS_TABLE, write_tables_path};
 use dqmj1_extract::unpack::{UnpackOptions, unpack_rom_path};
 use dqmj1_extract::verify::verify_rom_path;
 
 use crate::support::{Scratch, TestResult, read_tree};
 
 const EUR_SHA256: &str = "9c6295eb95cdb72618dae45019b3aa02aa926f74368b2f79eaaa0d6e728368a7";
+const SKILL_BONUS_SHA256: &str = "9b73421d2775c39534421aec747657527408ec3611afcfd205c602e5d2a47e6a";
 
 fn eur_rom() -> TestResult<PathBuf> {
     let path = std::env::var_os("PLAYDQMJ1_ROM_EUR");
@@ -41,5 +43,27 @@ fn two_extractions_of_the_eur_rom_are_identical() -> TestResult {
     let differs = |(path, data): (PathBuf, Vec<u8>)| (other.remove(&path)? != data).then_some(path);
     let differing: Vec<_> = tree.into_iter().filter_map(differs).collect();
     assert_eq!((differing, other.len()), (Vec::new(), 0));
+    Ok(())
+}
+
+#[test]
+#[ignore = "reads the EUR ROM named by PLAYDQMJ1_ROM_EUR"]
+fn the_tables_of_the_eur_rom_are_complete_and_identical_twice() -> TestResult {
+    let rom = eur_rom()?;
+    let scratch = Scratch::new("eur-tables")?;
+    let report = write_tables_path(&rom, &scratch.join("a"))?;
+    assert_eq!(report, write_tables_path(&rom, &scratch.join("b"))?);
+    assert_eq!(report.rom_sha256, EUR_SHA256);
+    let bonuses = report
+        .files
+        .iter()
+        .find(|file| file.name == ARM9_BONUS_TABLE);
+    assert_eq!(
+        bonuses.map(|file| (file.size, file.sha256.as_str())),
+        Some((24, SKILL_BONUS_SHA256))
+    );
+    let tree = read_tree(&scratch.join("a"))?;
+    assert_eq!(tree.len(), 10);
+    assert_eq!(tree, read_tree(&scratch.join("b"))?);
     Ok(())
 }

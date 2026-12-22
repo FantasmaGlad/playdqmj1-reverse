@@ -13,10 +13,12 @@ pub const VERSION: &str = concat!(
 
 pub const USAGE: &str = "\
 usage: dqmj1-extract verify <rom.nds>
+       dqmj1-extract tables <rom.nds> <out_dir>
        dqmj1-extract unpack <rom.nds> <out_dir> [--unpack-fpk]
        dqmj1-extract --help | --version
 
 verify  Read every section of the ROM, print its counts and its SHA-256
+tables  Write the battle tables read by playdqmj1-server, and manifest.json
 unpack  Write every file of the ROM, --unpack-fpk adds the content of FPK archives
 
 <out_dir> must be absent or empty. It appears once every file is written.
@@ -28,6 +30,10 @@ pub enum Command {
     Version,
     Verify {
         rom: PathBuf,
+    },
+    Tables {
+        rom: PathBuf,
+        out_dir: PathBuf,
     },
     Unpack {
         rom: PathBuf,
@@ -75,6 +81,10 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, UsageE
         Some("verify") => {
             let [rom] = operands(words, ["<rom.nds>"])?;
             Command::Verify { rom }
+        }
+        Some("tables") => {
+            let [rom, out_dir] = operands(words, ["<rom.nds>", "<out_dir>"])?;
+            Command::Tables { rom, out_dir }
         }
         Some("unpack") => {
             let [rom, out_dir] = operands(words, ["<rom.nds>", "<out_dir>"])?;

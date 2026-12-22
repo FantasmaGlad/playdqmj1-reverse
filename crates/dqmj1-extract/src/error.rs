@@ -2,9 +2,10 @@ use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use playdqmj1_core::nds::NdsError;
+use playdqmj1_core::nds::{NdsError, Region};
 
 use crate::rom::MAX_ROM_BYTES;
+use crate::tables::region_name;
 
 #[derive(Debug)]
 pub enum ExtractError {
@@ -14,6 +15,8 @@ pub enum ExtractError {
     },
     Nds(NdsError),
     RomTooLarge(PathBuf),
+    BonusTableUnknown(Region),
+    TableMissing(&'static str),
     InvalidPath(String),
     Conflict(String),
     OutputUnnamed(PathBuf),
@@ -39,6 +42,12 @@ impl fmt::Display for ExtractError {
             Self::RomTooLarge(path) => {
                 write!(f, "{}: larger than {MAX_ROM_BYTES} bytes", path.display())
             }
+            Self::BonusTableUnknown(region) => write!(
+                f,
+                "the address of the skill bonus table is unknown for the {} ROM",
+                region_name(*region)
+            ),
+            Self::TableMissing(name) => write!(f, "the ROM holds no {name}"),
             Self::InvalidPath(path) => write!(f, "unsafe name in the ROM: {path:?}"),
             Self::Conflict(path) => write!(f, "two different files of the ROM are named {path:?}"),
             Self::OutputUnnamed(path) => {

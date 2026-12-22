@@ -13,12 +13,17 @@ fn run(args: &[&str]) -> TestResult<Output> {
 
 #[test]
 fn wrong_arguments_exit_with_2_and_the_usage() -> TestResult {
-    let cases: [(&[&str], &str); 11] = [
+    let cases: [(&[&str], &str); 13] = [
         (&[], "a command is required"),
         (&["extract"], "unknown command extract"),
         (&["verify"], "<rom.nds> is missing"),
         (&["unpack", "rom.nds"], "<out_dir> is missing"),
         (&["verify", "rom.nds", "out"], "unexpected argument out"),
+        (&["tables", "rom.nds"], "<out_dir> is missing"),
+        (
+            &["tables", "rom.nds", "out", "--unpack-fpk"],
+            "--unpack-fpk does not apply to tables",
+        ),
         (&["unpack", "rom.nds", "a", "b"], "unexpected argument b"),
         (
             &["unpack", "rom.nds", "out", "--unpack-fpkk"],

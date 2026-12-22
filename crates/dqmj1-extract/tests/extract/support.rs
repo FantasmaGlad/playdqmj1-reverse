@@ -8,7 +8,7 @@ use playdqmj1_core::nds::nds_crc16;
 pub type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
 const ARM9_OFFSET: usize = 0x4000;
-const ARM9_RAM: u32 = 0x0200_0000;
+pub const ARM9_RAM: u32 = 0x0200_0000;
 const FPK_NAME_BYTES: usize = 32;
 
 pub struct RomBuilder {

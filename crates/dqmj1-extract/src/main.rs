@@ -5,6 +5,7 @@ use std::process::ExitCode;
 
 use dqmj1_extract::ExtractError;
 use dqmj1_extract::cli::{self, Command};
+use dqmj1_extract::tables::write_tables_path;
 use dqmj1_extract::unpack::unpack_rom_path;
 use dqmj1_extract::verify::verify_rom_path;
 
@@ -15,6 +16,9 @@ fn run(command: &Command) -> Result<String, ExtractError> {
         Command::Help => format!("{}\n", cli::USAGE),
         Command::Version => format!("{}\n", cli::VERSION),
         Command::Verify { rom } => format!("status=OK\n{}", verify_rom_path(rom)?),
+        Command::Tables { rom, out_dir } => {
+            format!("status=OK\n{}", write_tables_path(rom, out_dir)?)
+        }
         Command::Unpack {
             rom,
             out_dir,

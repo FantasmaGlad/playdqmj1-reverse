@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from dataclasses import replace
 from itertools import cycle
 from random import Random
 
@@ -15,9 +16,10 @@ from harness.report import Divergence, Outcome, fault
 
 BATTLES = 1_600
 KNOWN_LOOPS = 3
+ENDLESS = "endless"
 DUE = {
     "battles": BATTLES, "turns": 12_484, "orders": 58_532, "items": 6_161, "actions": 51_322,
-    "choices": 11_097, "scores": 1_359, "endless": KNOWN_LOOPS,
+    "choices": 11_097, "scores": 1_359, ENDLESS: KNOWN_LOOPS,
 }
 TURNS = 12
 KNOWN_TRAITS = (0, 1, 4, 5, 6, 7, 8, 9, 10, 11, *range(13, 23), 24, 25)
@@ -182,10 +184,9 @@ def play_battle(match: Match, number: int, narrate=lambda _: None) -> Outcome:
                 differences = match.play(*orders)
                 narrate(f"  {match.events()}")
         except EndlessTurn as error:
-            if not _is_known_loop(match):
-                outcome.divergences.append(fault(str(number), place, error))
-            else:
-                outcome.counts["endless"] += 1
+            loop = ENDLESS if _is_known_loop(match) else ""
+            outcome.divergences.append(replace(fault(str(number), place, error), fallback=loop))
+            outcome.counts[ENDLESS] += bool(loop)
             break
         except (ArmFault, DriverFault) as error:
             outcome.divergences.append(fault(str(number), place, error))

@@ -1,3 +1,4 @@
+from harness.battle.campaign import ENDLESS
 from harness.battle.match import CHOICE_LOWEST_WIT, CHOICE_NO_TARGET, LOWEST_WIT, NO_TARGET
 from harness.gaps import Flaw, Gap, Known, freeze
 
@@ -25,6 +26,12 @@ DULL_CHOICES = Flaw(
     CHOICE_LOWEST_WIT,
     "The same column when an artificial player aims the skill it chose: at a higher wit the game "
     "aims at another fighter or draws another count of numbers.",
+)
+ENDLESS_TURN = Flaw(
+    ENDLESS,
+    "The game never ends a turn in the bench, so the turn is not compared: a released revival "
+    "(244) whose target is veiled (69), or a side that falls in a turn with an item. Whether a "
+    "console loops too is not settled.",
 )
 LOST_CHOICE = Flaw(CHOICE_NO_TARGET, "The same slot 255 when an artificial player aims its skill.")
 
@@ -72,9 +79,10 @@ RULE_BOOK = Gap((DULL_TARGETS, LAST_FALL), {
 SCENES = Gap((DULL_TARGETS,), {
     "lowest_wit_only": Known(6, "0eeaa41db3fcf627"),
 })
-BATTLES = Gap((DULL_TARGETS, LOST_TARGET, DULL_CHOICES, LOST_CHOICE), {
+BATTLES = Gap((DULL_TARGETS, LOST_TARGET, DULL_CHOICES, LOST_CHOICE, ENDLESS_TURN), {
     "choice_lowest_wit_only": Known(5849, "2d7ce02ac5eda455"),
     "choice_no_target": Known(3, "8e34c1c59c0ba55d"),
+    "endless": Known(3, "51bc2788b15e47bb"),
     "lowest_wit_only": Known(1709, "326a3d2617e67019"),
     "no_target": Known(29, "0c850688bfd04c33"),
 })

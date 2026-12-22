@@ -241,7 +241,8 @@ class LoopTest(unittest.TestCase):
     def test_an_unknown_loop_and_a_fault_of_a_battle_are_divergences(self):
         for fault in (EndlessTurn("no end"), ArmFault("stray read"), DriverFault("stopped")):
             outcome = self.battle(turn=fault)
-            self.assertEqual([one.case for one in outcome.divergences], ["7"])
+            found = [(one.case, one.fallback) for one in outcome.divergences]
+            self.assertEqual(found, [("7", "")])
             self.assertIn(str(fault), outcome.divergences[0].text())
 
     def battle(self, turn=(), mind=(), departed=()):
@@ -264,6 +265,13 @@ class LoopTest(unittest.TestCase):
     def test_a_turn_that_departs_from_the_game_is_kept_with_the_battle(self):
         departed = Divergence("7", "turn 1", (), match.LOWEST_WIT)
         self.assertEqual(set(self.battle(departed=(departed,)).divergences), {departed})
+
+    def test_a_known_loop_is_frozen_with_its_battle_and_its_turn(self):
+        with mock.patch.object(campaign, "_is_known_loop", return_value=True):
+            outcome = self.battle(turn=EndlessTurn("no end"))
+        (loop,) = outcome.divergences
+        self.assertEqual((loop.case, loop.place, loop.fallback), ("7", "turn 2", campaign.ENDLESS))
+        self.assertEqual(outcome.counts[campaign.ENDLESS], 1)
 
     def test_a_choice_that_departs_is_kept_when_its_turn_never_ends(self):
         departed = Divergence("7", "turn 1 mind", (), match.CHOICE_LOWEST_WIT)

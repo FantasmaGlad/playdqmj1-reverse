@@ -46,7 +46,6 @@ COUNTED = (
     "compared with the lowest wit, which always finds a target, and are part of the known gap.",
     "choice_lowest_wit_only and choice_no_target count, in the same way, the choices of an "
     "artificial player whose target conforms only with the lowest wit.",
-    "endless counts the battles left at a turn the game never ends in the bench: a released "
-    "revival (244) whose target is veiled (69), or a side that falls in a turn with an item. "
-    "Whether a console loops too is not settled.",
+    "endless counts the battles left at a turn the game never ends in the bench. They are part of "
+    "the known gap.",
 )

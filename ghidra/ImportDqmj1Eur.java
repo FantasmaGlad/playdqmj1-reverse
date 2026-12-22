@@ -134,7 +134,7 @@ public class ImportDqmj1Eur extends GhidraScript {
         map.put(0x02035830L, "battle_prng_next");
         map.put(0x0203e634L, "game_prng_seed");
         map.put(0x0203e650L, "game_prng_next");
-        map.put(0x0205aa60L, "exp_curve_lookup");
+        map.put(0x0205aa4cL, "exp_total_at_level");
         map.put(0x0205aa9cL, "ability_curve_lookup");
         map.put(0x0205aab8L, "skill_point_lookup");
         map.put(0x0205b6a0L, "save_init");
@@ -145,13 +145,14 @@ public class ImportDqmj1Eur extends GhidraScript {
             map.put(0x0218699cL, "battle_load_damage_tables");
             map.put(0x02187328L, "battle_physical_base_damage");
             map.put(0x021874b8L, "battle_spell_base_damage");
-            map.put(0x02189090L, "battle_dispatch_formula");
+            map.put(0x02188b9cL, "battle_dispatch_action_formula");
+            map.put(0x02189090L, "battle_dispatch_item_formula");
             map.put(0x021890e4L, "battle_normal_attack");
             map.put(0x02189218L, "battle_critical_damage");
             map.put(0x0219638cL, "battle_apply_hp_delta");
             map.put(0x021a6bc0L, "battle_resistance_tier0");
-            map.put(0x021a79c0L, "battle_resistance_dispatch");
-            map.put(0x021a7c8cL, "battle_post_damage_modifiers");
+            map.put(0x021a79c0L, "battle_status_succeeds");
+            map.put(0x021a7c8cL, "battle_resistance_rate");
             map.put(0x02204474L, "battle_load_ai_tables");
         }
         return map;

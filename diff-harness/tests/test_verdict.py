@@ -1,19 +1,29 @@
 import unittest
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from unittest import mock
 
 from harness import cli
 from harness.battle.rules import RULES
 from harness.battle.rules.script import Rule, perform
 from harness.benches import BENCHES, Bench, Shard
-from harness.gaps import Gap, tally
+from harness.gaps import Flaw, Gap, freeze, tally
 from harness.report import Difference, Divergence, Outcome
-from harness.verdict import Verdict
+from harness.verdict import SHOWN_CHANGES, Verdict, judge
 from tests.test_cli import quietly
 from tests.test_rules import FakeMatch
 
 CASES = 6
-GAP = Gap("The core is late.", {"case hp": 2})
+FALLBACK = "easier"
+FLAW = Flaw("late", "The core is late.")
+
+
+def wrong(number, name="hp", actual="8", kind="case"):
+    return Divergence(f"{kind}:{number}", "turn", (Difference(name, "9", actual),))
+
+
+GAP = Gap((FLAW,), tally((wrong(1), wrong(4))))
 
 
 def shards(name="fake"):
@@ -25,7 +35,7 @@ def locate(case):
     yield Shard("fake", "", range(number, number + 1), case)
 
 
-def player(broken=(), raising=()):
+def player(broken=(), raising=(), actual="8", departing=()):
     def play(_shop, shard, _narrate):
         outcome = Outcome()
         for number in shard.numbers:
@@ -33,8 +43,9 @@ def player(broken=(), raising=()):
                 raise RuntimeError(f"case {number} broke the bench")
             outcome.counts["cases"] += 1
             if number in broken:
-                wrong = Difference("hp", "9", "8")
-                outcome.divergences.append(Divergence(f"case:{number}", "turn", (wrong,)))
+                outcome.divergences.append(wrong(number, actual=actual))
+            if number in departing:
+                outcome.divergences.append(replace(wrong(number), fallback=FALLBACK))
         return outcome
     return play
 
@@ -104,8 +115,8 @@ class KnownGapTest(unittest.TestCase):
         code, output, _ = run(fake_bench(broken=(1, 4), gap=GAP))
         self.assertEqual(code, cli.CONFORMS)
         self.assertIn("fake KNOWN_GAP cases=6 diverging=2 ", output)
-        self.assertIn("known gap: The core is late.", output)
-        self.assertIn("conforms, except for the known gap of fake", output)
+        self.assertIn("known gap late: The core is late.", output)
+        self.assertIn("conforms, except for the known gaps of fake (late)", output)
 
     def test_a_gap_that_widens_shrinks_or_closes_exits_with_one(self):
         for broken in ((1, 2, 4), (1,), ()):
@@ -113,23 +124,52 @@ class KnownGapTest(unittest.TestCase):
             self.assertEqual(code, cli.DIVERGES)
             self.assertIn(f"case hp: 2 cases known to diverge, {len(broken)} do", output)
 
+    def test_the_same_cases_with_another_value_exit_with_one(self):
+        code, output, _ = run(fake_bench(broken=(1, 4), actual="7", gap=GAP))
+        self.assertEqual(code, cli.DIVERGES)
+        self.assertIn("case hp: 2 cases known to diverge, with other values", output)
+        self.assertIn("case case:1, turn: hp: expected 9, got 7", output)
+
+    def test_another_case_of_the_same_field_exits_with_one(self):
+        code, output, _ = run(fake_bench(broken=(1, 3), gap=GAP))
+        self.assertEqual(code, cli.DIVERGES)
+        self.assertIn("with other values", output)
+
+    def test_a_turn_replayed_more_easily_is_frozen_like_a_divergence(self):
+        for gap, code in ((None, cli.DIVERGES), (Gap((FLAW,), {}), cli.DIVERGES)):
+            self.assertEqual(run(fake_bench(departing=(2,), gap=gap))[0], code)
+        known = tally((replace(wrong(2), fallback=FALLBACK),))
+        self.assertEqual(set(known), {f"case {FALLBACK}"})
+        code, output, _ = run(fake_bench(departing=(2,), gap=Gap((FLAW,), known)))
+        self.assertEqual(code, cli.CONFORMS)
+        self.assertIn(f"fake KNOWN_GAP cases=6 diverging=1 {FALLBACK}=1 ", output)
+        self.assertEqual(run(fake_bench(gap=Gap((FLAW,), known)))[0], cli.DIVERGES)
+
     def test_a_changed_gap_shows_the_cases_of_the_change_only(self):
-        known, new = (Difference("hp", "1", "2"),), (Difference("mp", "1", "2"),)
-        found = [Divergence(f"case:{number}", "", known) for number in range(2)]
+        found = [wrong(1), wrong(4)]
         self.assertEqual(GAP.suspects(found), [])
-        found.append(Divergence("case:2", "", new))
+        found.append(wrong(2, name="mp"))
         self.assertEqual([one.case for one in GAP.suspects(found)], ["case:2"])
 
     def test_a_gap_in_another_field_or_kind_is_a_change(self):
-        for case, name in (("case:1", "mp"), ("other:1", "hp"), ("case:1", "run")):
-            wrong = (Difference("hp", "1", "2"),), (Difference(name, "1", "2"),)
-            found = [Divergence("case:0", "", wrong[0]), Divergence(case, "", wrong[1])]
-            self.assertEqual(len(list(GAP.changes(found))), 2)
+        for other in (wrong(4, name="mp"), wrong(4, kind="other"), wrong(4, name="run")):
+            self.assertEqual(len(list(GAP.changes([wrong(1), other]))), 2)
+
+    def test_a_change_of_every_field_is_told_shortly(self):
+        broken = [wrong(number, name=f"field {number}") for number in range(40)]
+        _, told = judge(fake_bench(gap=GAP), Outcome(Counter(cases=CASES), broken), True)
+        self.assertEqual(len(told), 1 + SHOWN_CHANGES + 1)
+        self.assertEqual(told[-1], f"{41 - SHOWN_CHANGES} more changes of the gap")
+
+    def test_the_freeze_does_not_depend_on_the_order_of_the_cases(self):
+        self.assertEqual(freeze("a", "b"), freeze("b", "a"))
+        self.assertNotEqual(freeze("a", "b"), freeze("a", "c"))
 
     def test_the_tally_counts_the_cases_of_each_kind_and_field(self):
         both = Difference("hp", "1", "2"), Difference("mp", "1", "2")
         found = [Divergence("a:1", "", both), Divergence("a:2", "", both[:1])]
-        self.assertEqual(tally(found), {"a hp": 2, "a mp": 1})
+        counted = {name: known.cases for name, known in tally(found).items()}
+        self.assertEqual(counted, {"a hp": 2, "a mp": 1})
 
 
 class DueTest(unittest.TestCase):

@@ -39,10 +39,11 @@ NOT_COMPARED = (
 )
 COUNTED = (
     "lowest_wit_only counts the turns that conform only when every fighter picks its targets "
-    "with the lowest wit.",
+    "with the lowest wit. Each is a divergence of the known gap, frozen with the values of the "
+    "game at its own wit and those of the core.",
     "no_target counts the turns where a fighter of a higher wit finds no foe or ally worth "
     "aiming at: the game then aims at slot 255 (0x021E25D4), outside of the fighters. They are "
-    "compared with the lowest wit, which always finds a target.",
+    "compared with the lowest wit, which always finds a target, and are part of the known gap.",
     "endless counts the battles left at a turn the game never ends in the bench: a released "
     "revival (244) whose target is veiled (69), or a side that falls in a turn with an item. "
     "Whether a console loops too is not settled.",

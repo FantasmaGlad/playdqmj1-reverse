@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 
 from harness.arm.machine import ArmFault
 from harness.battle import observed
-from harness.battle.match import FALLBACKS, Match
+from harness.battle.match import Match
 from harness.battle.model import RESISTANCE_COUNT, Battle, Fighter, Mode, Order
 from harness.core.driver import DriverFault
 from harness.report import Difference, Divergence, Outcome, fault
@@ -100,6 +100,7 @@ def _draws(match: Match) -> int:
 def play_scene(match: Match, scene: Scene, recorded: list[str] | None, narrate) -> Outcome:
     outcome = Outcome()
     described: list[str] = []
+    diverged = False
     match.start(scene.battle())
     for number, orders in enumerate(scene.turns, 1):
         place, before = f"turn {number}", _draws(match)
@@ -108,10 +109,12 @@ def play_scene(match: Match, scene: Scene, recorded: list[str] | None, narrate) 
         except (ArmFault, DriverFault) as error:
             outcome.divergences.append(fault(scene.name, place, error))
             return outcome
+        outcome.divergences += match.departed(scene.name, place)
         described.append(observed.describe(match.seen, _draws(match) - before))
         narrate(f"{place}: {described[-1]}\n  {match.events()}")
-        if differences and not outcome.divergences:
+        if differences and not diverged:
             outcome.divergences.append(Divergence(scene.name, place, differences))
+            diverged = True
         outcome.counts["actions"] += len(match.stage.deeds.performed)
     outcome.counts["scenes"] += 1
     outcome.counts["turns"] += len(described)
@@ -140,7 +143,6 @@ def play_scenes(
     for scene in book.scenes:
         if only in (None, scene.name):
             outcome.absorb(play_scene(match, scene, recorded.get(scene.name), narrate))
-    outcome.counts.update({name: match.counts[name] for name in FALLBACKS})
     if only is None:
         outcome.divergences += unknown_records(book, record)
     return outcome

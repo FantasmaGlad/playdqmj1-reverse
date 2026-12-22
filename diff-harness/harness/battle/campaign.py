@@ -186,6 +186,7 @@ def play_battle(match: Match, number: int, narrate=lambda _: None) -> Outcome:
         except (ArmFault, DriverFault) as error:
             outcome.divergences.append(fault(str(number), place, error))
             break
+        outcome.divergences += match.departed(str(number), place)
         outcome.counts["orders"] += len(orders)
         outcome.counts["items"] += sum(order.kind == "item" for order in orders)
         for skill in match.stage.deeds.performed if orders else ():

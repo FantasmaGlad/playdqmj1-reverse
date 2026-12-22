@@ -98,20 +98,20 @@ class RomTest(unittest.TestCase):
 
 class VerdictTest(unittest.TestCase):
     def settle(self, *divergences):
-        bench = BENCHES["formulas"]
+        bench = BENCHES["primitives"]
         outcome = Outcome(Counter(bench.due), list(divergences))
         return quietly(cli._settle, bench, outcome, 1.0, cli.parse(["a.nds", bench.name]))
 
     def test_a_conforming_bench_shows_its_counts(self):
         verdict, output, _ = self.settle()
         self.assertTrue(verdict.conforms)
-        self.assertTrue(output.startswith("formulas OK vectors=24000 "))
+        self.assertTrue(output.startswith("primitives OK draws=16384 save_slots=24 "))
 
     def test_a_diverging_bench_shows_each_case_and_its_replay(self):
         many = [fault(f"poison:{n}", "turn", ValueError("x")) for n in range(7)]
         verdict, output, _ = self.settle(*many)
         self.assertFalse(verdict.conforms)
-        self.assertIn("formulas DIVERGES", output)
+        self.assertIn("primitives DIVERGES", output)
         self.assertEqual(output.count("replay: python3"), cli.SHOWN_DIVERGENCES)
         self.assertIn("2 more cases diverge", output)
 

@@ -5,7 +5,7 @@ from harness.battle.model import Order
 from harness.battle.rules import RULES
 from harness.battle.rules.cast import fighter, versus
 from harness.battle.rules.script import Case, Rule, Until, perform
-from harness.report import Difference
+from harness.report import Difference, Divergence
 
 SEEN = {"0.hp": "9"}
 
@@ -22,8 +22,9 @@ class FakeStage:
 
 
 class FakeMatch:
-    def __init__(self, broken=()):
+    def __init__(self, broken=(), departing=()):
         self.stage, self.seen, self.counts = FakeStage(), SEEN, Counter()
+        self.departing = departing
         self.broken, self.played = broken, []
 
     def ignore(self, *_):
@@ -33,6 +34,10 @@ class FakeMatch:
 
     def events(self):
         return "events"
+
+    def departed(self, case, place):
+        gone = len(self.played) in self.departing
+        return [Divergence(case, place, (), "lowest_wit_only")] if gone else []
 
     def play(self, *orders):
         self.played.append(orders)
@@ -61,6 +66,11 @@ class RuleTest(unittest.TestCase):
         again = perform(FakeMatch(broken=(3,)), rule("hit"), 3, told.append)
         self.assertEqual([one.case for one in again.divergences], ["blow:3"])
         self.assertEqual(len(told), 1)
+
+    def test_a_turn_that_departs_from_the_game_names_its_replay(self):
+        outcome = perform(FakeMatch(departing=(1, 3)), rule("hit"))
+        self.assertEqual([one.case for one in outcome.divergences], ["blow:1", "blow:3"])
+        self.assertEqual({one.fallback for one in outcome.divergences}, {"lowest_wit_only"})
 
     def test_a_rule_that_never_shows_an_outcome_diverges(self):
         outcome = perform(FakeMatch(), rule("hit", "missed"))

@@ -4,6 +4,7 @@ import argparse
 import os
 import sys
 import time
+from collections import Counter
 from collections.abc import Iterable, Sequence
 from concurrent.futures import Future, ProcessPoolExecutor, as_completed
 from pathlib import Path
@@ -15,7 +16,7 @@ from harness.benches import BENCHES, Bench, Shard
 from harness.core.build import prepare
 from harness.core.driver import DriverFault
 from harness.errors import Unavailable
-from harness.report import Divergence, Outcome
+from harness.report import Divergence, Outcome, pairs
 from harness.rom import identify
 from harness.roster.limits import RULED
 from harness.verdict import Verdict, conclusion, conform, judge
@@ -57,7 +58,10 @@ def _help() -> str:
     lines += ["", "limits of the battle benches:", *_limits(), "", "limits of the roster bench:"]
     lines += [*_silenced(silence.FIELD), *(f"  ruled: {text}" for text in RULED)]
     gaps = [bench for bench in BENCHES.values() if bench.gap]
-    lines += ["", "known gaps of the core:", *(f"  {one.name}: {one.gap.reason}" for one in gaps)]
+    lines += ["", "known gaps of the core, whose cases and values are frozen:"]
+    lines += [
+        f"  {bench.name}, {flaw.name}: {flaw.reason}" for bench in gaps for flaw in bench.gap.flaws
+    ]
     lines += [
         "", "exit status:",
         "  0  every bench conforms, KNOWN_GAP being a gap of the core that has not changed",
@@ -111,7 +115,9 @@ def _settle(
     verdict, told = judge(bench, outcome, whole)
     headline = bench.headline(outcome.counts)
     if bench.gap:
-        headline += f" diverging={len(outcome.divergences)}"
+        fallbacks = Counter(one.fallback for one in outcome.divergences if one.fallback)
+        found = ("diverging", len(outcome.divergences)), *sorted(fallbacks.items())
+        headline += f" {pairs(found)}"
     print(f"{bench.name} {verdict.value} {headline} cpu={seconds:.1f}s", flush=True)
     for line in told:
         print(f"  {line}")

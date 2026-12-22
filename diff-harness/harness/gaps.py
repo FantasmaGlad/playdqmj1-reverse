@@ -1,57 +1,69 @@
 from __future__ import annotations
 
-from collections import Counter
+import hashlib
 from collections.abc import Iterable, Iterator, Mapping
 from typing import NamedTuple
 
 from harness.report import Divergence
 
+DIGEST_SIZE = 8
+
+
+class Flaw(NamedTuple):
+    name: str
+    reason: str
+
+
+class Known(NamedTuple):
+    cases: int
+    digest: str
+
+
+NONE = Known(0, "")
+
 
 class Gap(NamedTuple):
-    reason: str
-    cases: Mapping[str, int]
+    flaws: tuple[Flaw, ...]
+    known: Mapping[str, Known]
 
-    def _changed(self, found: Counter[str]) -> set[str]:
-        names = self.cases.keys() | found.keys()
-        return {name for name in names if found[name] != self.cases.get(name, 0)}
+    def _changed(self, found: Mapping[str, Known]) -> set[str]:
+        names = self.known.keys() | found.keys()
+        return {name for name in names if found.get(name) != self.known.get(name)}
 
     def changes(self, divergences: Iterable[Divergence]) -> Iterator[str]:
         found = tally(divergences)
         for name in sorted(self._changed(found)):
-            known = self.cases.get(name, 0)
-            yield f"{name}: {known} cases known to diverge, {found[name]} do"
+            yield _change(name, self.known.get(name, NONE), found.get(name, NONE))
 
     def suspects(self, divergences: list[Divergence]) -> list[Divergence]:
         changed = self._changed(tally(divergences))
-        return [one for one in divergences if changed & set(_names(one))]
+        return [one for one in divergences if any(name in changed for name, _ in _entries(one))]
 
 
-def _names(one: Divergence) -> Iterator[str]:
-    kind = one.case.partition(":")[0]
-    return (f"{kind} {difference.name}" for difference in one.differences)
+def _change(name: str, known: Known, found: Known) -> str:
+    if known.cases == found.cases:
+        return f"{name}: {known.cases} cases known to diverge, with other values {found.digest}"
+    return f"{name}: {known.cases} cases known to diverge, {found.cases} do {found.digest}".rstrip()
 
 
-def tally(divergences: Iterable[Divergence]) -> Counter[str]:
-    return Counter(name for one in divergences for name in _names(one))
+def _entries(one: Divergence) -> Iterator[tuple[str, str]]:
+    kind, colon, _ = one.case.partition(":")
+    prefix, place = f"{kind} " if colon else "", f"{one.case} {one.place}"
+    if one.fallback:
+        yield f"{prefix}{one.fallback}", f"{place}: {'; '.join(map(str, one.differences))}"
+        return
+    for difference in one.differences:
+        yield f"{prefix}{difference.name}", f"{place}: {difference}"
 
 
-SCOUTING = Gap(
-    "The core does not play the whole strike of a scouting attempt (0x021A81AC): the game draws "
-    "more often and counts the weapon.",
-    {
-        "armed chance": 261, "armed solo": 285, "armed succeeded": 8,
-        "critical chance": 109, "critical solo": 118, "critical succeeded": 2,
-        "dodged chance": 110, "dodged solo": 89, "dodged succeeded": 1,
-        "group_weapon solo": 120, "group_weapon succeeded": 2,
-        "metal_body chance": 120, "metal_body solo": 118, "metal_body succeeded": 1,
-        "ordinary chance": 108, "ordinary solo": 118, "ordinary succeeded": 2,
-        "party chance": 117, "party solo": 120, "party succeeded": 12,
-        "random chance": 420, "random solo": 926, "random succeeded": 52, "random synced": 1287,
-        "wounded chance": 108, "wounded solo": 118, "wounded succeeded": 2,
-    },
-)
-LAST_FALL = Gap(
-    "When both sides fall together in solo, the game gives the defeat to the player (0x021AC5DC) "
-    "and the core a draw.",
-    {"last_fall winner": 2},
-)
+def freeze(*lines: str) -> Known:
+    text = "\n".join(sorted(lines)).encode("utf-8")
+    return Known(len(lines), hashlib.blake2b(text, digest_size=DIGEST_SIZE).hexdigest())
+
+
+def tally(divergences: Iterable[Divergence]) -> dict[str, Known]:
+    lines: dict[str, list[str]] = {}
+    for one in divergences:
+        for name, line in _entries(one):
+            lines.setdefault(name, []).append(line)
+    return {name: freeze(*found) for name, found in lines.items()}

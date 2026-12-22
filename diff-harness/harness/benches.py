@@ -5,15 +5,13 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
-from harness import primitives
+from harness import known, primitives
 from harness.battle import campaign, formulas, scenes, scouting
-from harness.battle.match import FALLBACKS
 from harness.battle.rules import RULES
 from harness.battle.rules.script import perform
 from harness.battle.vectors import play_vectors
 from harness.errors import Unavailable
-from harness.gaps import LAST_FALL, Gap
-from harness.gaps import SCOUTING as SCOUTING_GAP
+from harness.gaps import Gap
 from harness.report import Outcome, pairs
 from harness.roster import cases
 from harness.workshop import Workshop
@@ -137,7 +135,6 @@ def _battles_headline(counts: Counter[str]) -> str:
     logs = [int(name.split()[1]) for name in counts if name.startswith("log ")]
     names = (
         "battles", "turns", "orders", "items", "actions", "choices", "scores", "endless",
-        *FALLBACKS,
     )
     return pairs((
         *((name, counts[name]) for name in names), ("skills", len(skills)),
@@ -159,7 +156,7 @@ FORMULAS = Bench(
     "One action by random fighters in every battle mode.",
     lambda: _spread("formulas", SKILL, formulas.SKILL_VECTORS, VECTORS_PER_SHARD),
     _numbered("formulas", {SKILL: formulas.SKILL_VECTORS}), _play_formulas,
-    _plain("vectors", *FALLBACKS), {"vectors": formulas.SKILL_VECTORS},
+    _plain("vectors"), {"vectors": formulas.SKILL_VECTORS}, known.FORMULAS,
 )
 SCOUTING = Bench(
     "scouting",
@@ -171,20 +168,21 @@ SCOUTING = Bench(
     _numbered("scouting", scouting.KINDS),
     _play_scouting, _plain("vectors"),
     {"vectors": sum(scouting.KINDS.values())},
-    SCOUTING_GAP,
+    known.SCOUTING,
 )
 RULE_BOOK = Bench(
     "rules",
     "Directed turns for each battle rule, which must show every outcome the rule allows.",
     lambda: (Shard("rules", name, range(0)) for name in RULES),
-    _locate_rule, _play_rule, _plain("rules", "turns", *FALLBACKS), {"rules": len(RULES)},
-    LAST_FALL,
+    _locate_rule, _play_rule, _plain("rules", "turns"), {"rules": len(RULES)},
+    known.RULE_BOOK,
 )
 SCENES = Bench(
     "scenes",
     "The scenes of the core on its synthetic tables, and the record the core tests replay.",
     lambda: iter((Shard("scenes", "", range(0)),)),
-    _locate_scene, _play_scenes, _plain("scenes", "turns", "actions", *FALLBACKS),
+    _locate_scene, _play_scenes, _plain("scenes", "turns", "actions"),
+    gap=known.SCENES,
 )
 BATTLES = Bench(
     "battles",
@@ -192,6 +190,7 @@ BATTLES = Bench(
     lambda: _spread("battles", "", campaign.BATTLES, BATTLES_PER_SHARD),
     _locate_battle, _play_battles, _battles_headline,
     {"battles": campaign.BATTLES, "endless": campaign.KNOWN_LOOPS},
+    known.BATTLES,
 )
 ROSTER = Bench(
     "roster",

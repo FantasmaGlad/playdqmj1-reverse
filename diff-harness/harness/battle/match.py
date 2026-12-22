@@ -2,17 +2,22 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Mapping
+from typing import NamedTuple
 
 from harness.battle.image import BattleImage
 from harness.battle.model import ATTACK, Battle, Mode, Order, complete, seed_words
 from harness.battle.skills import Catalog
 from harness.battle.stage import NoTarget, Stage, Verdict
 from harness.core.driver import Driver
-from harness.report import Difference, compare
+from harness.report import Difference, Divergence, compare
 
 LOWEST_WIT, NO_TARGET = "lowest_wit_only", "no_target"
-FALLBACKS = LOWEST_WIT, NO_TARGET
 SOMETIMES_UNSEEN = frozenset(("stock1", "winner"))
+
+
+class Departure(NamedTuple):
+    fallback: str
+    differences: tuple[Difference, ...]
 
 
 class Match:
@@ -25,6 +30,7 @@ class Match:
         self.catalog = catalog
         self.counts: Counter[str] = Counter()
         self.longest_log = 0
+        self._departures: list[Departure] = []
         self._kept = stage.save()
         self.seen: Mapping[str, str] = {}
         self._mode = Mode.ARENA
@@ -48,7 +54,7 @@ class Match:
         self.stage.use(whole, self.catalog)
 
     def start(self, battle: Battle) -> None:
-        self._mode = battle.mode
+        self._mode, self._departures = battle.mode, []
         self.stage.start(battle)
         self.driver.ask(battle.request())
         self.seen = self.stage.observe()
@@ -70,23 +76,29 @@ class Match:
         reply = self.driver.fields(f"turn {' '.join(order.request() for order in orders)}")
         self.longest_log = max(self.longest_log, int(reply.pop("events")))
         differences: tuple[Difference, ...] = ()
-        if fallback := self._fallback(orders, reply):
+        if departure := self._departure(orders, reply):
             self.stage.restore(before)
             self.stage.play(orders, dull=True)
             self.seen = self.stage.observe()
             differences = self._compare(reply)
-            self.counts[fallback] += not differences
+            if not differences:
+                self._departures.append(departure)
         self.counts["turns"] += 1
         self.counts["actions"] += len(self.stage.deeds.performed)
         return differences
 
-    def _fallback(self, orders: tuple[Order, ...], reply: Mapping[str, str]) -> str | None:
+    def _departure(self, orders: tuple[Order, ...], reply: Mapping[str, str]) -> Departure | None:
         try:
             self.stage.play(orders)
-        except NoTarget:
-            return NO_TARGET
+        except NoTarget as error:
+            return Departure(NO_TARGET, (Difference("target", str(error), "a fighter"),))
         self.seen = self.stage.observe()
-        return LOWEST_WIT if self._compare(reply) else None
+        differences = self._compare(reply)
+        return Departure(LOWEST_WIT, differences) if differences else None
+
+    def departed(self, case: str, place: str) -> list[Divergence]:
+        departures, self._departures = self._departures, []
+        return [Divergence(case, place, one.differences, one.fallback) for one in departures]
 
     def _compare(self, reply: Mapping[str, str]) -> tuple[Difference, ...]:
         kept = self.seen.keys() | (reply.keys() - SOMETIMES_UNSEEN)

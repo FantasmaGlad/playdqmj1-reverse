@@ -5,7 +5,7 @@ from harness.battle import scenes
 from harness.battle.model import Battle, Mode, Order, complete
 from harness.battle.scenes import parse, playable_tables, unknown_records
 from harness.core.driver import DriverFault
-from harness.report import Difference
+from harness.report import Difference, Divergence
 
 TIERS = " ".join(["1"] * 28)
 TEXT = f"""table DamageTbl.bin 0700000003000000fa00000000000000
@@ -50,8 +50,9 @@ class SceneTest(unittest.TestCase):
 
 
 class RecordTest(unittest.TestCase):
-    def played(self, recorded, differences=()):
+    def played(self, recorded, differences=(), departed=()):
         match = mock.MagicMock(seen={"solo": "1:0", "synced": "0:0"})
+        match.departed.return_value = list(departed)
         match.play.return_value = differences
         with mock.patch.object(scenes.observed, "describe", return_value="line"):
             scene = parse(TEXT).scenes[0]
@@ -64,6 +65,12 @@ class RecordTest(unittest.TestCase):
     def test_a_turn_that_differs_is_a_divergence(self):
         wrong = (Difference("4.hp", "1", "2"),)
         self.assertEqual(self.played(["line"], wrong), [("duel", "turn 1")])
+
+    def test_a_turn_that_departs_from_the_game_hides_no_divergence(self):
+        departed = Divergence("duel", "turn 1", (), "lowest_wit_only")
+        wrong = Difference("4.hp", "1", "2")
+        self.assertEqual(self.played(["line"], (), (departed,)), [("duel", "turn 1")])
+        self.assertEqual(self.played(["line"], (wrong,), (departed,)), [("duel", "turn 1")] * 2)
 
     def test_a_stale_longer_or_absent_record_is_a_divergence(self):
         for recorded in (["old"], ["line", "line"], None):

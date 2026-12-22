@@ -5,17 +5,21 @@ from unittest import mock
 
 from harness.battle import scouting
 from harness.battle.rules.cast import Trait
-from harness.report import Difference
+from harness.report import Difference, Divergence
 
 
 class FakeMatch:
-    def __init__(self, *amounts, differences=()):
+    def __init__(self, *amounts, differences=(), departs=False):
+        self.departs = departs
         self.stage = SimpleNamespace(deeds=SimpleNamespace(amounts=amounts))
         self.counts, self.seen = Counter(), {}
         self.differences, self.attempts, self.turns = differences, [], []
 
     def start(self, _battle):
         pass
+
+    def departed(self, case, place):
+        return [Divergence(case, place, (), "lowest_wit_only")] if self.departs else []
 
     def play(self, *orders):
         self.turns.append(orders)
@@ -44,6 +48,11 @@ class ScoutingTest(unittest.TestCase):
         outcome = scouting.play_situation(match, "critical", range(8, 9))
         self.assertEqual([one.case for one in outcome.divergences], ["critical:8"])
 
+    def test_a_vector_that_departs_from_the_game_is_kept(self):
+        outcome = scouting.play_situation(FakeMatch("-70", departs=True), "ordinary", range(3))
+        cases = [one.case for one in outcome.divergences]
+        self.assertEqual(cases, ["ordinary:0", "ordinary:1", "ordinary:2"])
+
     def test_a_wounded_prey_is_struck_before_the_attempt(self):
         match = FakeMatch("-70")
         scouting.play_situation(match, "wounded", range(1))
@@ -53,6 +62,7 @@ class ScoutingTest(unittest.TestCase):
         for kind, name in (("share", "share"), ("roll", "succeeded")):
             for answer, divergences in (("7", 0), ("8", 1)):
                 match = mock.MagicMock(counts=Counter())
+                match.departed.return_value = []
                 match.driver.fields.return_value = {name: answer}
                 with mock.patch.object(scouting, "odds") as game:
                     game.share.return_value, game.roll.return_value = 7, {name: "7"}

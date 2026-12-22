@@ -23,12 +23,14 @@ class Divergence:
     case: str
     place: str
     differences: tuple[Difference, ...]
+    fallback: str = ""
 
     def text(self) -> str:
         shown = "; ".join(map(str, self.differences[:SHOWN_DIFFERENCES]))
         hidden = len(self.differences) - SHOWN_DIFFERENCES
         more = f"; {hidden} more" if hidden > 0 else ""
-        return f"{self.place}: {shown}{more}"
+        name = f" {self.fallback}" if self.fallback else ""
+        return f"{self.place}{name}: {shown}{more}"
 
 
 @dataclass

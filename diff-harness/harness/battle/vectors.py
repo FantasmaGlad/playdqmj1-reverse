@@ -50,6 +50,7 @@ def play_vectors(
             outcome.divergences.append(fault(case, "vector", error))
             continue
         outcome.counts["vectors"] += 1
+        outcome.divergences += match.departed(case, "vector")
         if differences:
             outcome.divergences.append(Divergence(case, "vector", differences))
     outcome.counts.update(match.counts)

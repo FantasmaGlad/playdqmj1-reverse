@@ -7,7 +7,7 @@ from harness.battle import campaign, match
 from harness.battle.model import Order
 from harness.battle.stage import EndlessTurn, NoTarget, Verdict
 from harness.core.driver import DriverFault, parse_fields
-from harness.report import Difference, Outcome
+from harness.report import Difference, Divergence, Outcome
 
 SEEN = {
     "0.hp": "9", "4.hp": "0", "solo": "1:2", "synced": "0:0", "amounts": "-9", "criticals": "0",
@@ -79,8 +79,7 @@ def played(answer=None, **results):
 class TurnTest(unittest.TestCase):
     def test_an_equal_turn_conforms_without_a_fallback(self):
         own, differences = played()
-        self.assertEqual(differences, ())
-        self.assertEqual([own.counts[name] for name in match.FALLBACKS], [0, 0])
+        self.assertEqual((differences, own.departed("7", "turn 1")), ((), []))
 
     def test_every_altered_field_is_a_divergence(self):
         for name in SEEN:
@@ -99,22 +98,26 @@ class TurnTest(unittest.TestCase):
             _, differences = played(sharp=without, dull=without)
             self.assertEqual(differences == (), name in match.SOMETIMES_UNSEEN, name)
 
-    def test_a_turn_that_conforms_with_the_lowest_wit_is_counted_apart(self):
+    def test_a_turn_that_conforms_with_the_lowest_wit_departs_with_both_values(self):
         own, differences = played(sharp={**SEEN, "4.hp": "5"})
-        self.assertEqual((differences, own.counts[match.LOWEST_WIT]), ((), 1))
-        self.assertEqual(own.counts[match.NO_TARGET], 0)
+        self.assertEqual(differences, ())
+        departed = Divergence("7", "turn 1", (Difference("4.hp", "5", "0"),), match.LOWEST_WIT)
+        self.assertEqual(own.departed("7", "turn 1"), [departed])
+        self.assertEqual(own.departed("7", "turn 2"), [])
 
-    def test_a_turn_without_a_target_is_counted_under_its_own_name(self):
+    def test_a_turn_without_a_target_departs_under_its_own_name(self):
         own, differences = played(sharp=NoTarget("slot 1 aims at slot 255"))
-        self.assertEqual((differences, own.counts[match.NO_TARGET]), ((), 1))
-        self.assertEqual(own.counts[match.LOWEST_WIT], 0)
+        self.assertEqual(differences, ())
+        (departed,) = own.departed("7", "turn 1")
+        self.assertEqual(departed.fallback, match.NO_TARGET)
+        self.assertIn("slot 1 aims at slot 255", departed.text())
 
-    def test_a_fallback_that_differs_is_a_divergence_and_not_counted(self):
+    def test_a_fallback_that_differs_is_a_plain_divergence(self):
         wrong = {**SEEN, "4.hp": "5"}
         for sharp in (wrong, NoTarget("slot 1 aims at slot 255")):
             own, differences = played(sharp=sharp, dull=wrong)
             self.assertEqual([one.name for one in differences], ["4.hp"])
-            self.assertEqual([own.counts[name] for name in match.FALLBACKS], [0, 0])
+            self.assertEqual(own.departed("7", "turn 1"), [])
 
     def test_no_other_fault_of_the_game_code_is_swallowed(self):
         for fault in (ArmFault("stray read"), EndlessTurn("no end"), DriverFault("stopped")):
@@ -166,8 +169,9 @@ class LoopTest(unittest.TestCase):
             self.assertEqual([one.case for one in outcome.divergences], ["7"])
             self.assertIn(str(fault), outcome.divergences[0].text())
 
-    def battle(self, turn=(), mind=()):
+    def battle(self, turn=(), mind=(), departed=()):
         own = mock.MagicMock(longest_log=0, counts={})
+        own.departed.side_effect = lambda *_: list(departed)
         own.play.side_effect = [(), turn, *[()] * campaign.TURNS]
         own.stage.standing_members.return_value = [0]
         own.stage.lineup = []
@@ -181,6 +185,10 @@ class LoopTest(unittest.TestCase):
         for answers, place in (({"turn": wrong}, "turn 2"), ({"mind": wrong}, "turn 1 mind")):
             found = self.battle(**answers).divergences
             self.assertEqual([(one.place, one.differences) for one in found], [(place, wrong)])
+
+    def test_a_turn_that_departs_from_the_game_is_kept_with_the_battle(self):
+        departed = Divergence("7", "turn 1", (), match.LOWEST_WIT)
+        self.assertEqual(set(self.battle(departed=(departed,)).divergences), {departed})
 
     def test_every_battle_of_a_shard_is_played(self):
         with (

@@ -23,6 +23,8 @@ from harness.battle.snapshot import Snapshot
 SKILL_SIZE = 40
 PRIMARY_CATEGORY, SECONDARY_CATEGORY = 0x17, 0x18
 CATEGORIES = range(13)
+CHANCE_CATEGORIES = frozenset((1, 2, 3, 4, 9, 10, 11, 12))
+CHANCE_SEEDS = 450
 TIER_TRIPLES = ((0, 1, 2), (3, 4, 5), (6, 7, 0))
 SHIFTS = ((), (Skill.FORTIFY,), (Skill.WEAKEN,), (Skill.WEAKEN_MORE,))
 
@@ -43,9 +45,10 @@ def status_success(match: Match) -> Iterator[Case]:
                 foes = tuple(fighter(Skill.FORTIFY, tier=tier) for tier in triple)
                 caster = 4 if shift == (Skill.FORTIFY,) else 0
                 setup = tuple(once(cast(caster, skill, 4)) for skill in shift)
+                fine = category in CHANCE_CATEGORIES and not shift and 6 not in triple
                 yield Case(
-                    versus((own,), foes), ((cast(0, Skill.BLIND, 4),),), 12, setup,
-                    _landed_or_not("Blindness"), tables,
+                    versus((own,), foes), ((cast(0, Skill.BLIND, 4),),),
+                    CHANCE_SEEDS if fine else 12, setup, _landed_or_not("Blindness"), tables,
                 )
 
 

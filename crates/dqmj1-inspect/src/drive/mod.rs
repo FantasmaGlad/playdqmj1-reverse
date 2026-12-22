@@ -54,8 +54,9 @@ fn answer(request: &str, catalog: &mut Catalog<'_>, arena: &mut Arena) -> Result
         "section" => catalog.section(rest).map(encode_hex),
         "table" => {
             let name = words.text("table")?;
-            catalog.replace(name, decode_hex(words.text("bytes")?)?)?;
-            words.end().map(|()| "ok".to_owned())
+            let bytes = decode_hex(words.text("bytes")?)?;
+            words.end()?;
+            catalog.replace(name, bytes).map(|()| "ok".to_owned())
         }
         "actions" => battle::supported_actions(catalog),
         "conditions" => Ok(battle::supported_conditions()),

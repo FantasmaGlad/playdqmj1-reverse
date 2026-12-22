@@ -99,6 +99,52 @@ fn a_refused_table_leaves_the_former_one() -> Result<(), String> {
 }
 
 #[test]
+fn a_refused_request_changes_nothing() -> Result<(), String> {
+    let rows = format!("{}fa", "00".repeat(8)) + &"00".repeat(SKILL_COUNT * 8 - 9);
+    let table = format!("table DamageTbl.bin {rows}");
+    let battle = duel(2).replace("fighter 1 20", "fighter 1 200");
+    for refused in [
+        &format!("{table} more"),
+        &battle,
+        &format!("{} more", duel(2)),
+        "battle 2 1 2 3 4;fighter 0 1",
+        "seed 1 2 3",
+        "seed 1 2 3 4 5",
+        "turn 0 4 skill 0 4 4 skill 218 x",
+        "turn 0 9 skill 0 4 4 skill 218",
+        "turn 0 4 skill 0",
+        "turn 1 4 skill 0 4 4 skill 218",
+        "scout 9 100 0 0",
+        "scout 4 100 0 4",
+        "score 0 9 0 0",
+        "score 0 0 0 0 0",
+        "choose 0 9 0",
+    ] {
+        let start = [&duel(2), "keep", TURN, "events"];
+        let end = ["events", "skills", TURN, "rewind", TURN];
+        let plain = converse(&[&start[..], &end].concat())?;
+        let mut tried = converse(&[&start[..], &[refused], &end].concat())?;
+        let reply = tried.remove(start.len());
+        let name = &refused[..refused.len().min(40)];
+        assert!(reply.starts_with("error: "), "{name}: {reply}");
+        assert!(tried == plain, "{name} changed a later reply");
+    }
+    Ok(())
+}
+
+#[test]
+fn each_battle_generator_draws_from_its_own_state() -> Result<(), String> {
+    let replies = converse(&[
+        "draws solo 5 9 4",
+        "draws synced 5 9 4",
+        "draws synced 0 0 4",
+    ])?;
+    assert_eq!(replies[0], replies[1]);
+    assert_ne!(replies[1], replies[2]);
+    Ok(())
+}
+
+#[test]
 fn a_request_without_an_end_stops_the_driver() {
     let sections = sections();
     let endless = "0".repeat((1 << 20) + 1);

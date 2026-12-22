@@ -64,6 +64,13 @@ fn help_and_version_are_answered_without_a_rom() -> TestResult {
 }
 
 #[test]
+fn the_version_names_the_locked_revision_of_the_core() {
+    let lock = include_str!("../../../Cargo.lock");
+    assert_eq!(CORE_REV.len(), 40);
+    assert!(lock.contains(&format!("playdqmj1-core?rev={CORE_REV}#{CORE_REV}\"")));
+}
+
+#[test]
 fn a_file_larger_than_any_cartridge_is_refused_before_it_is_read() -> TestResult {
     let directory = std::env::temp_dir().join(format!("dqmj1-inspect-{}", std::process::id()));
     fs::create_dir(&directory)?;

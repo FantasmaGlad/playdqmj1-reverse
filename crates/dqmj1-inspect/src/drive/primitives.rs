@@ -13,8 +13,12 @@ pub fn draws(mut words: Words<'_>) -> Result<String, String> {
     if count > MAX_DRAWS {
         return Err(format!("{count} draws, at most {MAX_DRAWS}"));
     }
-    let seed = PrngState::new(counter, value);
-    let mut battle = BattlePrng::new(seed, seed);
+    let (seed, idle) = (PrngState::new(counter, value), PrngState::default());
+    let mut battle = if kind == "synced" {
+        BattlePrng::new(idle, seed)
+    } else {
+        BattlePrng::new(seed, idle)
+    };
     let mut ansi = AnsiLcg::new(value);
     let mut game = seed;
     let mut drawn = Vec::with_capacity(count);

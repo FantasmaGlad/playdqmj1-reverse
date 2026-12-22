@@ -1,0 +1,45 @@
+name: Tool problem
+description: A tool fails, or writes a wrong file.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: This page is public. Never attach a ROM, a save file or any other game data. Write in English.
+  - type: dropdown
+    id: tool
+    attributes:
+      label: Tool
+      options:
+        - dqmj1-extract
+        - dqmj1-inspect
+        - Ghidra scripts
+        - diff-harness
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version and system
+      description: Output of `--version`, then the name, version and architecture of the system.
+    validations:
+      required: true
+  - type: input
+    id: rom
+    attributes:
+      label: Fingerprint of your ROM
+      description: Output of `sha256sum game.nds`. Never the file.
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Command and output
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true

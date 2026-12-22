@@ -1,10 +1,13 @@
 import unittest
+from collections import Counter
+from random import Random
 from types import SimpleNamespace
 from unittest import mock
 
 from harness.arm.machine import ArmFault
 from harness.battle import campaign, match
-from harness.battle.model import Order
+from harness.battle.model import Mode, Order
+from harness.battle.rules.cast import fighter, versus
 from harness.battle.stage import EndlessTurn, NoTarget, Verdict
 from harness.core.driver import DriverFault, parse_fields
 from harness.report import Difference, Divergence, Outcome
@@ -23,9 +26,10 @@ def reply(**changes):
 
 class FakeDriver:
     def __init__(self, replies):
-        self.replies = replies
+        self.replies, self.asked = replies, []
 
     def ask(self, request):
+        self.asked.append(request)
         return self.replies.get(request.split()[0], "ok")
 
     def fields(self, request):
@@ -55,10 +59,11 @@ class FakeStage:
         return self.seen
 
     def scout(self):
+        self.lineup = [(4, 0, 0), (2, 0, 4), (0, 0, 4), (6, 0, 0), (1, 0, 4)]
         return self.seen
 
     def standing_members(self, side):
-        return [4 * side]
+        return [4 * side + member for member in range(3)]
 
     def ignore(self, *_):
         pass
@@ -147,8 +152,7 @@ class MindTest(unittest.TestCase):
 
 class ChoiceTest(unittest.TestCase):
     def judged(self, sharp, dull):
-        fields = {"skill": 5, "target": 4, "score": 120, "missing": 0, "solo": "1:2", "synced": "0:0"}
-        driver = FakeDriver({"choose": " ".join(f"{name}={own}" for name, own in fields.items())})
+        driver = FakeDriver({"choose": "skill=5 target=4 score=120 missing=0 solo=1:2 synced=0:0"})
         own = match.Match(FakeStage(verdict=sharp, dull_verdict=dull), driver, None, {})
         return own.judge(0, 1), own.departed("7", "turn 1 mind"), own.stage.restored
 
@@ -185,6 +189,41 @@ class ScoutTest(unittest.TestCase):
             own = match.Match(FakeStage(), FakeDriver({"scout": text}), None, {})
             differences = own.scout(4, 100, 0, (1, 2))
             self.assertEqual([one.name for one in differences], [name] if name else [])
+
+
+    def test_the_core_is_given_the_scouts_in_the_order_the_game_drew(self):
+        driver = FakeDriver({"scout": " ".join(f"{key}={value}" for key, value in SEEN.items())})
+        match.Match(FakeStage(), driver, None, {}).scout(4, 100, 3, (1, 2))
+        self.assertEqual(driver.asked[-1], "scout 4 100 3 2 0 1")
+
+
+class QuestionTest(unittest.TestCase):
+    def asked(self, mode, prepared=False):
+        own = mock.MagicMock()
+        own.catalog.active_skills = [9]
+        own.stage.is_prepared.return_value = prepared
+        own.stage.standing_members.side_effect = lambda side: [4 * side]
+        battle, counts = versus((fighter(),), (fighter(),), mode), Counter()
+        for number in range(40):
+            campaign.Commander(own, battle, Random(number)).question_a_mind(counts)
+        self.assertEqual(counts["choices"], own.judge.call_count)
+        self.assertEqual(counts["scores"], own.judge_skill.call_count)
+        return own.judge.call_args_list, own.judge_skill.call_args_list
+
+    def test_each_turn_questions_one_mind(self):
+        choices, scores = self.asked(Mode.ARENA)
+        self.assertEqual((len(choices), len(scores)), (40, 0))
+        minds = {(slot, tactic) for slot in (0, 4) for tactic in range(4)}
+        self.assertEqual({call.args for call in choices}, minds)
+
+    def test_the_foes_of_a_solo_battle_are_asked_for_a_score(self):
+        choices, scores = self.asked(Mode.SOLO)
+        self.assertEqual(len(choices) + len(scores), 40)
+        self.assertEqual({call.args[0] for call in choices}, {0})
+        self.assertEqual({(call.args[0], call.args[3]) for call in scores}, {(4, 9)})
+
+    def test_a_fighter_whose_action_is_prepared_is_not_questioned(self):
+        self.assertEqual(self.asked(Mode.ARENA, prepared=True), ([], []))
 
 
 class LoopTest(unittest.TestCase):

@@ -35,7 +35,8 @@ class FakeCargo:
         if "--config" in arguments and not self.ignores_the_patch:
             patch = arguments[arguments.index("--config") + 1]
             root = Path(json.loads(patch.split("path=")[1])).parents[1]
-        return "\n".join(map(json.dumps, [*artifacts(root, self.link(arguments, root)), {"reason": "build-finished"}]))
+        messages = *artifacts(root, self.link(arguments, root)), {"reason": "build-finished"}
+        return "\n".join(map(json.dumps, messages))
 
 
     @staticmethod

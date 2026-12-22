@@ -38,6 +38,12 @@ class SnapshotTest(unittest.TestCase):
         slots = {name.split(".")[0] for name in self.before if name[0].isdigit()}
         self.assertEqual(slots, {"0", "1", "4"})
 
+    def test_every_field_of_a_fighter_is_shown(self):
+        shown = {name.split(".")[1] for name in self.before if name.startswith("4.")}
+        stats = "alive hp mp attack defense agility wisdom tension learned".split()
+        self.assertEqual(shown, {*stats, *EFFECTS, *STAGES})
+        self.assertEqual((len(EFFECTS), len(STAGES)), (27, 4))
+
     def test_every_stat_is_seen_apart(self):
         for name, offset in snapshot.STATS.items():
             self.machine.w16(record(1, offset), 321)

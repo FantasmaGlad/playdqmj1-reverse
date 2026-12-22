@@ -104,7 +104,10 @@ class Roster:
 
 
 SOURCES = {"bred": 12, "gifts": 8, "scouted": 2, "leftovers": 4}
-DUE = {"accepted": 26_441, "refused": 12_337, "gift_sheets": 818, "ranges": 408, "species": 352, "groups": 194}
+DUE = {
+    "accepted": 26_441, "refused": 12_337, "gift_sheets": 818, "ranges": 408, "species": 352,
+    "groups": 194,
+}
 TABLES = "tables"
 
 

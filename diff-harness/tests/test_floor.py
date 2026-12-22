@@ -1,7 +1,7 @@
 import unittest
 from types import SimpleNamespace
 
-from harness.arm.addresses import Data
+from harness.arm.addresses import Data, Monster
 from harness.arm.machine import RETURN, ArmFault, Machine
 from harness.core.driver import parse_fields
 from harness.roster import cases
@@ -83,6 +83,18 @@ class RateTest(unittest.TestCase):
             pass
 
 
+class RecordTest(unittest.TestCase):
+    def test_a_member_is_read_whole_in_the_memory_of_the_game(self):
+        records = _Records(Machine(), RATE_DRAW)
+        record = records.clear()
+        known = bytes(range(30, 0, -1))
+        records.machine.write(record + Monster.SKILLS, known)
+        records.machine.write(record + Monster.RESISTANCES, bytes(range(1, 33)))
+        member = records.member(record)
+        self.assertEqual(member.skills, tuple(range(1, 31)))
+        self.assertEqual(member.resistances, tuple(range(1, 29)))
+
+
 class RangeDriver:
     def __init__(self, low, high):
         self.reply = f"low={low} high={high}"
@@ -120,6 +132,18 @@ class RangeControlTest(unittest.TestCase):
     def test_a_part_does_not_depend_on_the_parts_played_before(self):
         roster = WornRoster(RangeDriver("1,1", "9,9"))
         self.assertEqual(play_bred(roster).notes, play_bred(roster).notes)
+
+    def test_the_range_of_each_forged_member_is_compared(self):
+        for low, wrong in (("1,1", 0), ("0,1", 1)):
+            roster = WornRoster(RangeDriver(low, "9,9"))
+            forger = SimpleNamespace(
+                range_of=lambda _: ((1, 1), (9, 9)),
+                forgeries=lambda member, bounds: iter((("level", member),)),
+            )
+            for member in (MEMBER, MEMBER.changed(synthesis=2)):
+                self.assertEqual(len(list(roster._forged(forger, member))), 1)
+            self.assertEqual(set(roster.ranges), {"range-recruit-1", "range-bred-1"})
+            self.assertEqual({len(found) for found in roster.ranges.values()}, {wrong})
 
     def test_the_tables_are_counted_and_judged_with_the_bench(self):
         wrong = REPLIES | {"species": REPLIES["species"].replace("900", "950")}

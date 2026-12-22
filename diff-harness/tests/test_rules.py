@@ -24,7 +24,7 @@ class FakeStage:
 class FakeMatch:
     def __init__(self, broken=(), departing=()):
         self.stage, self.seen, self.counts = FakeStage(), SEEN, Counter()
-        self.departing = departing
+        self.departing, self.asked = departing, []
         self.broken, self.played = broken, []
 
     def ignore(self, *_):
@@ -34,6 +34,10 @@ class FakeMatch:
 
     def events(self):
         return "events"
+
+    def judge_skill(self, *question):
+        self.asked.append(question)
+        return (Difference("score", "1", "2"),) if question[-1] in self.broken else ()
 
     def departed(self, case, place):
         gone = len(self.played) in self.departing
@@ -75,6 +79,15 @@ class RuleTest(unittest.TestCase):
     def test_only_a_turn_that_is_reached_counts_as_compared(self):
         for only, turns in ((0, 0), (1, 1), (4, 1), (5, 0), (999_999, 0)):
             self.assertEqual(perform(FakeMatch(), rule("hit"), only).counts["turns"], turns, only)
+
+    def test_every_question_of_a_case_is_asked(self):
+        questions = tuple((0, 1, 0, id) for id in (4, 9, 200))
+        battle = versus((fighter(),), (fighter(),))
+        asked = FakeMatch(broken=(9,))
+        case = Case(battle, questions=questions)
+        outcome = perform(asked, Rule("minds", lambda _: iter((case,)), ()))
+        self.assertEqual((asked.asked, outcome.counts["turns"]), (list(questions), 3))
+        self.assertEqual([one.case for one in outcome.divergences], ["minds:2"])
 
     def test_a_rule_that_never_shows_an_outcome_diverges(self):
         outcome = perform(FakeMatch(), rule("hit", "missed"))

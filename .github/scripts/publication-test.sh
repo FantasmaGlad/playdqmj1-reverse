@@ -32,6 +32,7 @@ echo "$*" >> "$WORK/calls"
 case "$1 $2" in
   "attestation verify")
     [ "$6" = --repo ] && [ "$8" = --cert-identity ] && [ "${10}" = --source-ref ] && [ "${12}" = --source-digest ]
+    [ "${14}" = --deny-self-hosted-runners ]
     [ "$(cat "$5")" = "$7 $9 ${11} ${13} $(sha256sum "$3" | cut -d ' ' -f 1)" ]
     ;;
   "release create") ;;
@@ -126,6 +127,17 @@ check_draft() {
   verified=$(cd "$work/dist" && find . -type f ! -name SHA256SUMS -printf '%P\n' | sort | xargs sha256sum --)
   echo "$verified" > "$work/dist/SHA256SUMS"
   check "a file altered with its checksum" "is not the one that the verification wrote" "${run[@]}"
+  echo "unreadable line" >> "$work/dist/SHA256SUMS"
+  run[4]=$(sha256sum < "$work/dist/SHA256SUMS" | cut -d ' ' -f 1)
+  check "a checksum list with an unreadable line" "the files changed after verification" "${run[@]}"
+}
+
+check_ceiling() {
+  local root="$scripts/../.." ceiling page
+  ceiling=$(sed -n 's/^GLIBC_CEILING=//p' "$scripts/check-tools.sh")
+  for page in README.md docs/README.fr.md docs/README.ja.md .github/release/notes.md; do
+    check "$page announces the glibc ceiling" accepted grep -qF "glibc $ceiling " "$root/$page"
+  done
 }
 
 runs() {
@@ -265,6 +277,7 @@ create_gh
 write_tool
 check_verification
 check_notes
+check_ceiling
 check_draft
 check_ci
 check_binaries

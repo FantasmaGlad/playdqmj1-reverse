@@ -8,10 +8,10 @@ from harness.report import Divergence, Outcome
 from harness.roster.court import (
     ACCEPTED,
     TeamCase,
-    announced_low,
     range_differences,
     try_cases,
 )
+from harness.roster.floor import Floor
 from harness.roster.forgery import Forger, Range
 from harness.roster.lineage import Breeder
 from harness.roster.monsters import (
@@ -78,7 +78,8 @@ class Roster:
     def bred(self, part: int, parts: int) -> Iterator[TeamCase]:
         random = Random()
         breeder = Breeder(self.tables, self.field, self.arena, random)
-        forger = Forger(self.tables, self.field, self.arena, breeder, random)
+        floor = Floor(self.tables, self.field, self.arena)
+        forger = Forger(self.tables, self.field, floor, breeder, random)
         for species in self.tables.playable()[part::parts]:
             random.seed(f"species {species.id}")
             latest: dict[bool, Member] = {}
@@ -90,8 +91,7 @@ class Roster:
 
     def _forged(self, forger: Forger, member: Member) -> Iterator[TeamCase]:
         name = f"{'bred' if member.synthesis else 'recruit'}-{member.species}"
-        lowest = None if member.synthesis else announced_low(self.driver, member)
-        bounds = forger.range_of(member, lowest)
+        bounds = forger.range_of(member)
         self._check_range(name, member, bounds)
         for number, (verdict, forged) in enumerate(forger.forgeries(member, bounds)):
             yield TeamCase(f"forged-{name}-{number}", verdict, forged)
@@ -103,6 +103,7 @@ class Roster:
 
 
 SOURCES = {"bred": 12, "gifts": 8, "scouted": 2, "leftovers": 4}
+DUE = {"accepted": 26_441, "refused": 12_347, "gift_sheets": 818, "ranges": 408}
 
 
 def play_roster(roster: Roster, source: str, part: int, only: str | None, narrate) -> Outcome:

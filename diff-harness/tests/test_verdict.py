@@ -126,7 +126,7 @@ class KnownGapTest(unittest.TestCase):
 
 class DueTest(unittest.TestCase):
     def test_every_bench_with_numbered_cases_says_how_many_are_due(self):
-        for name in ("primitives", "formulas", "scouting", "rules", "battles"):
+        for name in ("primitives", "formulas", "scouting", "rules", "battles", "roster"):
             self.assertTrue(BENCHES[name].due, name)
             self.assertTrue(all(count > 0 for count in BENCHES[name].due.values()))
 

@@ -4,9 +4,10 @@ from collections.abc import Iterator
 from dataclasses import replace
 from random import Random
 
+from harness.roster.floor import Floor, least
 from harness.roster.lineage import Breeder
-from harness.roster.monsters import NEWBORN, Arena, Field, Groups, Individual, Member
-from harness.roster.tables import CHANGING_FAMILY, TRAIT_COUNT, RosterTables
+from harness.roster.monsters import Field, Groups, Individual, Member
+from harness.roster.tables import TRAIT_COUNT, RosterTables
 
 UNKNOWN_SPECIES, UNKNOWN_GROUPS, UNKNOWN_ITEM = 352, (193, 255), 174
 MOST_SYNTHESIS = 99
@@ -22,18 +23,15 @@ def level_limit(synthesis: int) -> int:
 
 class Forger:
     def __init__(
-        self, tables: RosterTables, field: Field, arena: Arena, breeder: Breeder, random: Random
+        self, tables: RosterTables, field: Field, floor: Floor, breeder: Breeder, random: Random
     ):
-        self._tables, self._field, self._arena = tables, field, arena
+        self._tables, self._field, self._floor = tables, field, floor
         self._breeder, self._random = breeder, random
 
-    def range_of(self, member: Member, lowest: tuple[int, ...] | None) -> Range:
-        species = self._tables.species[member.species]
-        if lowest is None:
-            changes = species.family == CHANGING_FAMILY
-            base = NEWBORN if changes else self._arena.lowest_base(species, member.level)
-            lowest = self._stats(member, tuple(map(min, base, species.ceilings)))
-        return lowest, self._stats(member, species.ceilings)
+    def range_of(self, member: Member) -> Range:
+        ceilings = self._tables.species[member.species].ceilings
+        lowest = least((self._floor.base(member), ceilings))
+        return self._stats(member, lowest), self._stats(member, ceilings)
 
     def _stats(self, member: Member, base: tuple[int, ...]) -> tuple[int, ...]:
         species = self._tables.species[member.species]

@@ -1,0 +1,114 @@
+import unittest
+from types import SimpleNamespace
+
+from harness.arm.addresses import Data
+from harness.arm.machine import RETURN, ArmFault, Machine
+from harness.core.driver import parse_fields
+from harness.roster import cases
+from harness.roster.court import ACCEPTED, TeamCase
+from harness.roster.floor import Floor
+from harness.roster.monsters import NEWBORN, RATE_ROLLS, _Records
+from harness.roster.tables import Enemy, RosterTables
+from tests.test_roster import MEMBER, REPLIES
+
+RATE_DRAW = 0x02001000
+
+
+class FakeField:
+    given = {1: (50,) * 6, 4: (40, 90, 90, 90, 90, 90)}
+
+    def given_base(self, sheet, _species):
+        return self.given[sheet]
+
+    def gift_base(self, sheet, _species, roll):
+        return (60 - roll,) * 6 if sheet == 1 else (99,) * 6
+
+
+class FakeArena:
+    def can_be_scouted(self, sheet):
+        return sheet == 4
+
+    def recruit(self, _sheet, _species, roll):
+        return SimpleNamespace(base=(95, 95, 95, 95, 95, 35 + roll))
+
+    def slowly_raised(self, own, level):
+        return SimpleNamespace(base=tuple(stat + level - own.level for stat in own.base))
+
+    def lowest_base(self, _species, level):
+        return (level,) * 6
+
+
+class FloorTest(unittest.TestCase):
+    def setUp(self):
+        self.tables = RosterTables(REPLIES.__getitem__)
+        self.tables.species[1] = self.tables.species[1]._replace(ceilings=(100,) * 6)
+        self.tables.enemies.append(Enemy(4, 1, 21, (0, 0, 0)))
+        self.floor = Floor(self.tables, FakeField(), FakeArena())
+
+    def base(self, **changes):
+        return self.floor.base(MEMBER.changed(**changes))
+
+    def test_a_recruit_starts_from_the_lowest_of_every_way_to_get_it(self):
+        self.assertEqual(self.base(level=5), (60 - RATE_ROLLS + 1,) * 6)
+        self.assertEqual(self.base(level=21), (40, 57, 57, 57, 57, 35))
+        self.assertEqual(self.base(level=70), (89, 100, 100, 100, 100, 84))
+
+    def test_a_level_below_every_origin_is_a_fault(self):
+        with self.assertRaisesRegex(ArmFault, "no origin at level 4"):
+            self.base(level=4)
+
+    def test_a_bred_and_a_changing_monster_start_from_the_newborn(self):
+        self.assertEqual(self.base(level=7, synthesis=1), (7,) * 6)
+        self.assertEqual(self.base(species=2, level=30), NEWBORN)
+
+
+class RateTest(unittest.TestCase):
+    def setUp(self):
+        machine = Machine()
+        machine.write_words(RATE_DRAW, RETURN)
+        self.records = _Records(machine, RATE_DRAW)
+        self.records._rolls = {roll: (roll, 77) for roll in range(RATE_ROLLS)}
+
+    def test_the_rate_is_imposed_at_the_draw_of_the_rate_only(self):
+        with self.records.rated(3):
+            self.records.seed((9, 9))
+            self.records.machine.call(RATE_DRAW)
+            self.assertEqual(self.records.machine.r32(Data.SOLO_GENERATOR), 3)
+            self.records.seed((9, 9))
+            self.records.machine.call(RATE_DRAW)
+            self.assertEqual(self.records.machine.r32(Data.SOLO_GENERATOR), 9)
+
+    def test_a_rate_that_is_never_drawn_is_a_fault(self):
+        with self.assertRaisesRegex(ArmFault, "the rate 3 was never drawn"), self.records.rated(3):
+            pass
+
+
+class RangeDriver:
+    def __init__(self, low, high):
+        self.reply = f"low={low} high={high}"
+
+    def fields(self, _request):
+        return parse_fields(self.reply)
+
+    def ask_all(self, requests):
+        derived = f"{','.join('1' * 28)}/4,6"
+        return [f"accepted={derived} {derived} {derived}" for _ in requests]
+
+
+class RangeControlTest(unittest.TestCase):
+    def play(self, low="1,1", high="9,9"):
+        roster = cases.Roster.__new__(cases.Roster)
+        roster.driver = RangeDriver(low, high)
+
+        def bred(_part, _parts):
+            roster._check_range("recruit-1", MEMBER, ((1, 1), (9, 9)))
+            yield TeamCase("lineage-1-0", ACCEPTED, MEMBER)
+        roster.bred = bred
+        return cases.play_roster(roster, "bred", 0, None, lambda _: None)
+
+    def test_a_range_that_differs_reaches_the_verdict_of_the_bench(self):
+        self.assertEqual(self.play().divergences, [])
+        for bounds in ({"low": "0,1"}, {"high": "9,8"}):
+            outcome = self.play(**bounds)
+            self.assertEqual([one.case for one in outcome.divergences], ["range-recruit-1"])
+            self.assertEqual(outcome.counts["ranges"], 1)

@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import struct
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 
 from harness.arm import silence
@@ -17,7 +18,7 @@ from harness.arm.addresses import (
     Pointer,
     Routine,
 )
-from harness.arm.machine import Machine
+from harness.arm.machine import ArmFault, Machine
 from harness.roster.tables import TRAIT_COUNT, Species
 
 TABLE_POINTERS = {
@@ -111,8 +112,10 @@ def _machine(image: RosterImage, overlay: bytes) -> Machine:
 
 
 class _Records:
-    def __init__(self, machine: Machine):
+    def __init__(self, machine: Machine, rate_draw: int):
         self.machine = machine
+        self._rate: tuple[int, int] | None = None
+        machine.on_execute(rate_draw, self._on_rate_draw)
         self._rolls: dict[int, tuple[int, int]] = {}
         self._next_value = 0
         self._newborns: dict[int, bytes] = {}
@@ -124,6 +127,21 @@ class _Records:
             self.seed(seed)
             self._rolls.setdefault(self.machine.call(Routine.BATTLE_DRAW) % RATE_ROLLS, seed)
         return self._rolls[roll]
+
+    def _on_rate_draw(self) -> None:
+        if self._rate is not None:
+            self.seed(self._rate)
+            self._rate = None
+
+    @contextmanager
+    def rated(self, roll: int) -> Iterator[tuple[int, int]]:
+        self._rate = seed = self.rolling(roll)
+        try:
+            yield seed
+        finally:
+            unused, self._rate = self._rate is not None, None
+        if unused:
+            raise ArmFault(f"the rate {roll} was never drawn")
 
     @staticmethod
     def address(index: int = 0) -> int:
@@ -206,7 +224,7 @@ def _half(raw: bytes, offset: int) -> int:
 
 class Field(_Records):
     def __init__(self, image: RosterImage):
-        super().__init__(_machine(image, image.field_overlay))
+        super().__init__(_machine(image, image.field_overlay), Routine.MONSTER_GIFT_RATE)
         silence.silence(self.machine, silence.FIELD)
 
     def built(self, own: Individual) -> Member:
@@ -221,7 +239,16 @@ class Field(_Records):
         return self.member(record)
 
     def rolled_gift(self, sheet: int, roll: int) -> Member:
-        return self.gift(sheet, self.rolling(roll))
+        with self.rated(roll) as seed:
+            return self.gift(sheet, seed)
+
+    def gift_base(self, sheet: int, species: Species, roll: int) -> tuple[int, ...]:
+        self.rolled_gift(sheet, roll)
+        return self.individual(self.address(), species).base
+
+    def given_base(self, sheet: int, species: Species) -> tuple[int, ...]:
+        self.story_gift(sheet)
+        return self.individual(self.address(), species).base
 
     def story_gift(self, number: int) -> Member:
         record = self.clear()
@@ -271,7 +298,7 @@ class Field(_Records):
 
 class Arena(_Records):
     def __init__(self, image: RosterImage):
-        super().__init__(_machine(image, image.battle_overlay))
+        super().__init__(_machine(image, image.battle_overlay), Routine.SCOUTED_MONSTER_RATE)
         self.machine.w32(Pointer.BATTLE_ENEMIES, self.machine.r32(Pointer.ENEMIES))
 
     def _load(self, sheet: int) -> int:
@@ -296,7 +323,8 @@ class Arena(_Records):
         return self.member(Data.SCOUTED)
 
     def recruit(self, sheet: int, species: Species, roll: int) -> Individual:
-        self._scout(sheet, self.rolling(roll))
+        with self.rated(roll) as seed:
+            self._scout(sheet, seed)
         return self.individual(Data.SCOUTED, species)
 
     def raised(self, own: Individual, level: int, window: tuple[int, int, int]) -> Individual:
@@ -318,5 +346,7 @@ class Arena(_Records):
         )
 
     def lowest_base(self, species: Species, level: int) -> tuple[int, ...]:
-        newborn = Individual(species, NEWBORN, FIRST_LEVEL)
-        return self.raised(newborn, level, (0, NEVER, NEVER)).base
+        return self.slowly_raised(Individual(species, NEWBORN, FIRST_LEVEL), level).base
+
+    def slowly_raised(self, own: Individual, level: int) -> Individual:
+        return self.raised(own, level, (0, NEVER, NEVER))

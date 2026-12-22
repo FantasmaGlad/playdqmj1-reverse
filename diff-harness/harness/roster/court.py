@@ -71,10 +71,6 @@ def range_differences(
     return compare({"low": _listed(low), "high": _listed(high)}, reply)
 
 
-def announced_low(driver: Driver, member: Member) -> tuple[int, ...]:
-    return tuple(map(int, driver.fields(_range_request(member))["low"].split(",")))
-
-
 def _range_request(member: Member) -> str:
     groups = " ".join(f"{group} {points}" for group, points in member.groups)
     return f"range {member.species} {member.level} {member.synthesis} {groups} {member.weapon}"

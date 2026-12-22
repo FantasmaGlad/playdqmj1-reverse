@@ -201,7 +201,7 @@ ROSTER = Bench(
         for source, parts in cases.SOURCES.items() for part in range(parts)
     ),
     _locate_member, _play_roster,
-    _plain("accepted", "refused", "gift_sheets", "ranges"),
+    _plain(*cases.DUE), cases.DUE,
 )
 BENCHES = {
     bench.name: bench for bench in (

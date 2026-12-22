@@ -17,6 +17,7 @@ from harness.core.driver import DriverFault
 from harness.errors import Unavailable
 from harness.report import Divergence, Outcome
 from harness.rom import identify
+from harness.roster.limits import RULED
 from harness.verdict import Verdict, conclusion, conform, judge
 from harness.workshop import Materials, Workshop
 
@@ -54,7 +55,7 @@ def _help() -> str:
     lines = ["benches:"]
     lines += [f"  {bench.name:<11}{bench.summary}" for bench in BENCHES.values()]
     lines += ["", "limits of the battle benches:", *_limits(), "", "limits of the roster bench:"]
-    lines += _silenced(silence.FIELD)
+    lines += [*_silenced(silence.FIELD), *(f"  ruled: {text}" for text in RULED)]
     gaps = [bench for bench in BENCHES.values() if bench.gap]
     lines += ["", "known gaps of the core:", *(f"  {one.name}: {one.gap.reason}" for one in gaps)]
     lines += [

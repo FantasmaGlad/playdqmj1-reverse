@@ -40,9 +40,18 @@ class Materials:
 class Workshop:
     def __init__(self, materials: Materials):
         self.materials = materials
+        self._drivers: list[Driver] = []
+
+    def __enter__(self) -> Workshop:
+        return self
+
+    def __exit__(self, *_exception) -> None:
+        for driver in self._drivers:
+            driver.close()
 
     def _driver(self) -> Driver:
-        return Driver.for_rom(self.materials.driver, self.materials.rom)
+        self._drivers.append(Driver.for_rom(self.materials.driver, self.materials.rom))
+        return self._drivers[-1]
 
     def _tables(self, names: Mapping[str, object]) -> dict[str, bytes]:
         return {name: self.materials.sections[name] for name in names}

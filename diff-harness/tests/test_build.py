@@ -1,3 +1,4 @@
+import contextlib
 import json
 import subprocess
 import tempfile
@@ -18,9 +19,9 @@ def artifact(name, folder, **more):
     }
 
 
-def artifacts(root):
+def artifacts(root, driver="/built/release/dqmj1-inspect"):
     crates = [artifact(f"playdqmj1_{name}", root / "crates" / name) for name in build.CORE_CRATES]
-    program = artifact(build.PACKAGE, build.REPOSITORY, executable="/built/release/dqmj1-inspect")
+    program = artifact(build.PACKAGE, build.REPOSITORY, executable=str(driver))
     return [*crates, artifact("sha2", Path("/registry/sha2")), program]
 
 
@@ -28,12 +29,22 @@ class FakeCargo:
     def __init__(self, pinned, ignores_the_patch=False):
         self.pinned, self.ignores_the_patch = pinned, ignores_the_patch
 
-    def __call__(self, *arguments, directory=None):
+    def __call__(self, *arguments, directory):
         root = self.pinned
+        (directory / build.LOCK_FILE).write_text("rewritten by cargo", encoding="ascii")
         if "--config" in arguments and not self.ignores_the_patch:
             patch = arguments[arguments.index("--config") + 1]
             root = Path(json.loads(patch.split("path=")[1])).parents[1]
-        return "\n".join(map(json.dumps, [*artifacts(root), {"reason": "build-finished"}]))
+        return "\n".join(map(json.dumps, [*artifacts(root, self.link(arguments, root)), {"reason": "build-finished"}]))
+
+
+    @staticmethod
+    def link(arguments, root):
+        (target,) = (one.partition("=")[2] for one in arguments if one.startswith("--target-dir="))
+        driver = Path(target, "release", build.PACKAGE)
+        driver.parent.mkdir(parents=True, exist_ok=True)
+        driver.write_text(root.name, encoding="ascii")
+        return driver
 
 
 class CoreTest(unittest.TestCase):
@@ -50,12 +61,30 @@ class CoreTest(unittest.TestCase):
         record.write_text(name, encoding="ascii")
         return root
 
-    def prepare(self, wanted, **habits):
+    @contextlib.contextmanager
+    def prepared(self, wanted, **habits):
         with (
             mock.patch.object(build, "_cargo", FakeCargo(self.pinned, **habits)),
             mock.patch.object(build, "_scenes", return_value="scenes"),
+            build.prepare(wanted) as built,
         ):
-            return build.prepare(wanted)
+            yield built
+
+    def prepare(self, wanted, **habits):
+        with self.prepared(wanted, **habits) as built:
+            return built
+
+    def test_a_second_run_does_not_replace_the_driver_of_the_first(self):
+        with self.prepared(self.other) as first, self.prepared(None) as second:
+            drivers = [built.driver.read_text(encoding="ascii") for built in (first, second)]
+        self.assertEqual(drivers, ["other", "pinned"])
+        self.assertFalse(first.driver.exists() or second.driver.exists())
+
+    def test_cargo_never_writes_in_the_repository(self):
+        lock = build.REPOSITORY / build.LOCK_FILE
+        before = lock.read_bytes()
+        with self.prepared(self.other):
+            self.assertEqual(lock.read_bytes(), before)
 
     def test_the_core_that_was_compiled_is_the_one_named(self):
         self.assertEqual(self.prepare(None).core.root, self.pinned)

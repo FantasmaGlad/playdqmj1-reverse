@@ -1,15 +1,20 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from harness.errors import Unavailable
 
 REPOSITORY = Path(__file__).resolve().parents[3]
+LOCK_FILE = "Cargo.lock"
+BUILD_FILES = ("Cargo.toml", LOCK_FILE, "rust-toolchain.toml")
+SOURCES = "crates"
 PACKAGE = "dqmj1-inspect"
 CORE_SOURCE = "https://github.com/FantasmaGlad/playdqmj1-core"
 CORE_CRATES = ("core", "sim", "formats")
@@ -49,17 +54,15 @@ class CoreBuild:
     scenes: str
 
 
-@contextmanager
-def _kept_lock_file() -> Iterator[None]:
-    lock = REPOSITORY / "Cargo.lock"
-    content = lock.read_bytes()
-    try:
-        yield
-    finally:
-        lock.write_bytes(content)
+def _copied_workspace(folder: Path) -> Path:
+    workspace = folder / "workspace"
+    shutil.copytree(REPOSITORY / SOURCES, workspace / SOURCES)
+    for name in BUILD_FILES:
+        shutil.copyfile(REPOSITORY / name, workspace / name)
+    return workspace
 
 
-def _cargo(*arguments: str, directory: Path = REPOSITORY) -> str:
+def _cargo(*arguments: str, directory: Path) -> str:
     command = ("cargo", *arguments)
     try:
         done = subprocess.run(command, cwd=directory, capture_output=True, text=True)
@@ -124,15 +127,16 @@ def compiled_root(artifacts: Iterable[Mapping], wanted: Path | None) -> Path:
     return root
 
 
-def _scenes(core: CompiledCore, project: Path) -> str:
+def _scenes(core: CompiledCore, folder: Path) -> str:
+    project = folder / "scene-export"
     sim, formats = core.crate("sim").as_posix(), core.crate("formats").as_posix()
-    (project / "src").mkdir(parents=True, exist_ok=True)
+    (project / "src").mkdir(parents=True)
     manifest = EXPORT_MANIFEST.format(sim=json.dumps(sim), formats=json.dumps(formats))
     source = EXPORT_SOURCE.read_text(encoding="ascii").replace("@SIM@", sim)
     (project / "Cargo.toml").write_text(manifest, encoding="utf-8")
     (project / "src" / "main.rs").write_text(source, encoding="utf-8")
-    (project / "Cargo.lock").write_bytes((REPOSITORY / "Cargo.lock").read_bytes())
-    return _cargo("run", "--quiet", f"--target-dir={project / 'target'}", directory=project)
+    shutil.copyfile(REPOSITORY / LOCK_FILE, project / LOCK_FILE)
+    return _cargo("run", "--quiet", f"--target-dir={folder / 'target'}", directory=project)
 
 
 def _recorded_battles(core: CompiledCore) -> str:
@@ -142,19 +146,17 @@ def _recorded_battles(core: CompiledCore) -> str:
         raise Unavailable(f"cannot read the recorded battles: {error}") from error
 
 
-def _build(wanted: Path | None) -> CoreBuild:
+def _build(wanted: Path | None, folder: Path) -> CoreBuild:
     artifacts = _artifacts(_cargo(
         "build", "--release", "--quiet", "--package", PACKAGE, "--message-format=json",
-        *_source(wanted),
+        f"--target-dir={folder / 'target'}", *_source(wanted), directory=_copied_workspace(folder),
     ))
     root, driver = compiled_root(artifacts, wanted), _driver(artifacts)
     core = CompiledCore(root, revision_of(root))
-    project = driver.parents[1] / "scene-export"
-    return CoreBuild(core, driver, _recorded_battles(core), _scenes(core, project))
+    return CoreBuild(core, driver, _recorded_battles(core), _scenes(core, folder))
 
 
-def prepare(wanted: Path | None) -> CoreBuild:
-    if wanted is None:
-        return _build(None)
-    with _kept_lock_file():
-        return _build(wanted)
+@contextmanager
+def prepare(wanted: Path | None) -> Iterator[CoreBuild]:
+    with TemporaryDirectory(prefix="dqmj1-harness-") as folder:
+        yield _build(wanted, Path(folder).resolve())

@@ -161,13 +161,20 @@ def _run_all(options: argparse.Namespace, materials: Materials) -> dict[str, Ver
 
 def _replay(options: argparse.Namespace, materials: Materials) -> dict[str, Verdict]:
     bench = BENCHES[options.bench[0]]
-    shop, outcome, started = Workshop(materials), Outcome(), time.process_time()
-    for shard in bench.locate(options.case):
-        outcome.absorb(bench.play(shop, shard, print))
+    outcome, started = Outcome(), time.process_time()
+    with Workshop(materials) as shop:
+        for shard in bench.locate(options.case):
+            outcome.absorb(bench.play(shop, shard, print))
     if not outcome.divergences and not bench.compares(outcome.counts):
         raise Unavailable(f"{bench.name} compares nothing in case {options.case}")
     seconds = time.process_time() - started
     return {bench.name: _settle(bench, outcome, seconds, options, whole=False)}
+
+
+def _judge_benches(options: argparse.Namespace, materials: Materials) -> dict[str, Verdict]:
+    if set(options.bench) & set(BATTLE_BENCHES):
+        print("\n".join(_limits()), flush=True)
+    return (_replay if options.case else _run_all)(options, materials)
 
 
 def main(arguments: Sequence[str] | None = None) -> int:
@@ -176,12 +183,9 @@ def main(arguments: Sequence[str] | None = None) -> int:
     try:
         rom = identify(options.rom)
         print(f"rom region={rom.region} sha256={rom.sha256}", flush=True)
-        build = prepare(options.core)
-        print(f"core {build.core}", flush=True)
-        materials = Materials.gather(build, rom.path)
-        if set(options.bench) & set(BATTLE_BENCHES):
-            print("\n".join(_limits()), flush=True)
-        verdicts = (_replay if options.case else _run_all)(options, materials)
+        with prepare(options.core) as build:
+            print(f"core {build.core}", flush=True)
+            verdicts = _judge_benches(options, Materials.gather(build, rom.path))
     except (Unavailable, DriverFault) as error:
         print(f"error: {error}", file=sys.stderr)
         return UNAVAILABLE

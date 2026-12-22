@@ -144,6 +144,9 @@ class Stage:
     def wit(self, slot: int) -> int:
         return self._wits[slot]
 
+    def wit_of(self, wisdom: int) -> int:
+        return self.machine.call(Routine.WIT_OF_WISDOM, wisdom)
+
     def learned_skill(self, slot: int) -> int:
         return self.machine.r8(self._combatant(slot, Combatant.LEARNED_SKILL))
 
@@ -173,7 +176,7 @@ class Stage:
         self._wits = [DULL] * SLOTS
         for slot, fighter in battle.fighters().items():
             self._place(slot, fighter)
-            self._wits[slot] = machine.call(Routine.WIT_OF_WISDOM, fighter.wisdom)
+            self._wits[slot] = self.wit_of(fighter.wisdom)
         machine.run_span(Routine.OPEN_BATTLE, Routine.OPEN_BATTLE_END, Data.BATTLE)
         self.seed(battle.seed)
 

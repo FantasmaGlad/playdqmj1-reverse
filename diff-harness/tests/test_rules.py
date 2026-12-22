@@ -73,4 +73,4 @@ class RuleTest(unittest.TestCase):
         self.assertIn("seeds never reach", outcome.divergences[0].text())
 
     def test_every_rule_has_its_own_name(self):
-        self.assertEqual(len(RULES), 41)
+        self.assertEqual(len(RULES), 42)

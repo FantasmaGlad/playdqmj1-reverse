@@ -1,3 +1,5 @@
+from harness.battle.minds import CONDITIONS, REQUIRED_CONDITIONS
+
 IMPOSED = (
     "The orders are given by the bench, as a player would, so no fighter follows a tactic. One "
     "that does chooses again when it acts (0x021B379C) and may act twice (0x021B23A0).",
@@ -10,6 +12,9 @@ IMPOSED = (
     "A scouting attempt starts at its first strike, without its announcement, and its gauge is "
     "full at once, since the game waits for it to fill between two strikes. The fighters of side "
     "0 strike in the order the game drew, which the core is given.",
+    "The conditions of the artificial players that the core does not know weigh nothing on either "
+    f"side: all but {len(REQUIRED_CONDITIONS)} of the {CONDITIONS}, or fewer with a newer core. "
+    f"Losing one of the {len(REQUIRED_CONDITIONS)} is a divergence.",
     "No fighter of side 0 acts twice in a scouting attempt.",
     "The skills that steal, 110 and 111, are not played by any fighter of a solo battle in the "
     "benches formulas and battles.",
@@ -27,6 +32,8 @@ NOT_COMPARED = (
     "own player (0x021BC930). Item 0 stands for an empty place, so its count is not read.",
     "The winner when both sides fall together in the modes 0x40 and 0x41, where each console "
     "settles the battle for itself (0x021ABBA4, 0x021AC4FC).",
+    "The two highest bounds of the wit. The levels 2, 3 and 4 allow the same conditions among "
+    "those the core knows, so no score tells them apart.",
     "The choice of a foe in solo, which follows a script. Only the score of a skill is compared.",
 )
 COUNTED = (

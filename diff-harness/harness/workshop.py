@@ -8,7 +8,7 @@ from pathlib import Path
 from harness.battle.image import TABLE_POINTERS as BATTLE_TABLES
 from harness.battle.image import BattleImage
 from harness.battle.match import Match
-from harness.battle.minds import INTEL_TABLE, without_unsupported_conditions
+from harness.battle.minds import INTEL_TABLE, without_other_conditions
 from harness.battle.scenes import SceneBook, parse, playable_tables
 from harness.core.build import CoreBuild
 from harness.core.driver import Driver
@@ -60,9 +60,7 @@ class Workshop:
     @cached_property
     def answerable_match(self) -> Match:
         return self._match(lambda driver, tables: {
-            INTEL_TABLE: without_unsupported_conditions(
-                tables[INTEL_TABLE], driver.ask("conditions")
-            )
+            INTEL_TABLE: without_other_conditions(tables[INTEL_TABLE], driver.ask("conditions"))
         })
 
     @cached_property

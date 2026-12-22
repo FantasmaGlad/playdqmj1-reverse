@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "module": "arm9-dtcm",
+  "image": {"region": "eur", "sha256": "88d27a85737f94295645e7a0f88930bb21fce4e891cb1caf9a606a698f376154", "address": "0x027e0000", "size": 96, "zeroed": 32},
+  "functions": [],
+  "data": [
+    {"address": "0x027e0000", "size": 96}
+  ],
+  "unattributed": []
+}

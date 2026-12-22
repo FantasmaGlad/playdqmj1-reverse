@@ -1,1 +1,11 @@
+mod assembly;
+mod builder;
+mod check;
+mod cli;
 mod decode;
+mod facts;
+mod json;
+mod real_rom;
+mod split;
+mod support;
+mod survey;

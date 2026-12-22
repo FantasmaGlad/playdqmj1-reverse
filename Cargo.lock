@@ -63,6 +63,10 @@ dependencies = [
 [[package]]
 name = "dqmj1-map"
 version = "0.1.0"
+dependencies = [
+ "dqmj1-extract",
+ "playdqmj1-core",
+]
 
 [[package]]
 name = "hybrid-array"

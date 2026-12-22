@@ -1,1 +1,13 @@
+pub mod check;
+pub mod cli;
 pub mod decode;
+pub mod error;
+pub mod facts;
+pub mod files;
+pub mod image;
+pub mod json;
+pub mod report;
+pub mod survey;
+pub mod trace;
+
+pub use error::MapError;

@@ -1,0 +1,66 @@
+use std::fmt::Write;
+
+use crate::MapError;
+use crate::decode::Mode;
+use crate::facts::{Facts, Span};
+use crate::survey::{Evidence, Survey};
+
+pub fn counts(survey: &Survey<'_>, facts: &[Facts]) -> String {
+    let territories = survey.territories.iter();
+    let lines = territories.zip(facts).map(|(territory, facts)| {
+        let total = |spans: &[Span]| spans.iter().map(|span| u64::from(span.size)).sum::<u64>();
+        let functions = facts.functions.iter();
+        let code: u64 = functions
+            .map(|function| u64::from(function.span.size))
+            .sum();
+        let mut words = vec![
+            facts.module.to_string(),
+            format!("functions={}", facts.functions.len()),
+            format!("code={code}"),
+            format!("data={}", total(&facts.data)),
+            format!("unattributed={}", total(&facts.unattributed)),
+        ];
+        words.extend(Evidence::ALL.map(|evidence| {
+            let functions = territory.functions.values();
+            let count = functions.filter(|function| function.evidence == evidence);
+            format!("{}={}", evidence.name(), count.count())
+        }));
+        if !facts.module.is_in_contract() {
+            words.push("absent from the schema, not written".to_owned());
+        }
+        words.join(" ") + "\n"
+    });
+    lines.collect()
+}
+
+pub fn instructions(survey: &Survey<'_>, module: &str) -> Result<String, MapError> {
+    let mut territories = survey.territories.iter();
+    let territory = territories
+        .find(|territory| territory.image.module.name() == module)
+        .ok_or_else(|| MapError::Refused(vec![format!("{module} is not a module")]))?;
+    let image = &territory.image;
+    let mut out = String::new();
+    for mode in [Mode::Arm, Mode::Thumb] {
+        let step = mode.alignment();
+        for address in (image.address..image.end()).step_by(step as usize) {
+            let found = image.instruction(mode, address);
+            let owner = territory.function_over(address);
+            let runs = owner
+                .is_some_and(|function| function.body.mode == mode && function.body.runs(address));
+            let line = writeln!(
+                out,
+                "{} {} {address:#010x} {} {} {:04x} {:04x} {:?} | {:?}",
+                if runs { "code" } else { "other" },
+                mode.name(),
+                found.size,
+                u8::from(found.conditional),
+                found.reads,
+                found.writes,
+                found.flow,
+                found.effect
+            );
+            line.map_err(|_| MapError::Refused(vec!["the text is too large".to_owned()]))?;
+        }
+    }
+    Ok(out)
+}

@@ -1,0 +1,106 @@
+use std::ffi::{OsStr, OsString};
+use std::fmt;
+use std::path::PathBuf;
+
+pub const VERSION: &str = concat!("dqmj1-map ", env!("CARGO_PKG_VERSION"));
+
+pub const USAGE: &str = "\
+usage: dqmj1-map facts <rom.nds> <map_dir>
+       dqmj1-map check <map_dir> [--rom <rom.nds>]
+       dqmj1-map images <rom.nds> <out_dir>
+       dqmj1-map decode <rom.nds> <module>
+       dqmj1-map --help | --version
+
+facts    Find the functions of the European ROM and write <map_dir>/<module>/facts.json
+check    Refuse a map that breaks its schema or its rules, --rom also compares it with the ROM
+images   Write every module as it is in memory, and layout.txt
+decode   Print the instructions of a module, one per line
+
+Exit status: 0 on success, 1 on failure, 2 on wrong arguments.";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Command {
+    Help,
+    Version,
+    Facts { rom: PathBuf, map: PathBuf },
+    Check { map: PathBuf, rom: Option<PathBuf> },
+    Images { rom: PathBuf, out: PathBuf },
+    Decode { rom: PathBuf, module: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsageError(String);
+
+impl fmt::Display for UsageError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}\n{USAGE}", self.0)
+    }
+}
+
+impl std::error::Error for UsageError {}
+
+#[derive(Debug, Default)]
+struct Options {
+    rom: Option<PathBuf>,
+}
+
+pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, UsageError> {
+    let mut words = Vec::new();
+    let mut options = Options::default();
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        let slot = match arg.to_str() {
+            Some("--help" | "-h") => return Ok(Command::Help),
+            Some("--version" | "-V") => return Ok(Command::Version),
+            Some("--rom") if options.rom.is_none() => &mut options.rom,
+            _ if arg.as_encoded_bytes().starts_with(b"-") => {
+                return Err(UsageError(format!("unexpected option {}", arg.display())));
+            }
+            _ => {
+                words.push(arg);
+                continue;
+            }
+        };
+        let path = args.next().ok_or_else(|| missing("<rom.nds>"))?;
+        *slot = Some(PathBuf::from(path));
+    }
+    let (name, words) = words.split_first().ok_or_else(|| missing("a command"))?;
+    let refused = |reason: &str| UsageError(format!("{reason} {}", name.display()));
+    if options.rom.is_some() && name != "check" {
+        return Err(refused("--rom does not apply to"));
+    }
+    if !["facts", "check", "images", "decode"]
+        .map(Some)
+        .contains(&name.to_str())
+    {
+        return Err(refused("unknown command"));
+    }
+    command(name, words, options).ok_or_else(|| refused("wrong number of arguments for"))
+}
+
+fn command(name: &OsStr, words: &[OsString], options: Options) -> Option<Command> {
+    let Options { rom } = options;
+    Some(match (name.to_str()?, words) {
+        ("facts", [rom, map]) => Command::Facts {
+            rom: rom.into(),
+            map: map.into(),
+        },
+        ("check", [map]) => Command::Check {
+            map: map.into(),
+            rom,
+        },
+        ("images", [rom, out]) => Command::Images {
+            rom: rom.into(),
+            out: out.into(),
+        },
+        ("decode", [rom, module]) => Command::Decode {
+            rom: rom.into(),
+            module: module.to_str()?.to_owned(),
+        },
+        _ => return None,
+    })
+}
+
+fn missing(name: &str) -> UsageError {
+    UsageError(format!("{name} is missing"))
+}

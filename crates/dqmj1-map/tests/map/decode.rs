@@ -92,6 +92,8 @@ fn arm_effects_on_addresses() {
         (0xE1C0_20D8, load(0, Some(8), 8)),
         (0xE890_0006, load(0, Some(0), 4)),
         (0xE910_0006, load(0, Some(-8), 4)),
+        (0xE990_0006, load(0, Some(4), 4)),
+        (0xE810_0006, load(0, Some(-4), 4)),
         (
             0xE28F_1010,
             Effect::Constant {
@@ -214,6 +216,15 @@ fn thumb_transfers_of_control() {
             "{first:#06x} {second:#06x}"
         );
     }
+}
+
+#[test]
+fn a_thumb_call_of_arm_code_aims_at_a_word() {
+    let bytes = [0x00, 0xF0, 0x02, 0xE8];
+    let found = decode(Mode::Thumb, &bytes, HERE + 2);
+    let target = HERE + 8;
+    let mode = Mode::Arm;
+    assert_eq!(found.flow, Flow::Call { target, mode });
 }
 
 #[test]

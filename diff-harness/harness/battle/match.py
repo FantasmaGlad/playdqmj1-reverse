@@ -4,7 +4,7 @@ from collections import Counter
 from collections.abc import Mapping
 
 from harness.arm.machine import ArmFault
-from harness.battle.model import Battle, Mode, Order, seed_words
+from harness.battle.model import ATTACK, Battle, Mode, Order, complete, seed_words
 from harness.battle.skills import Catalog
 from harness.battle.stage import BattleImage, Stage, Verdict
 from harness.core.driver import Driver
@@ -85,6 +85,17 @@ class Match:
             return None
         self.seen = self.stage.observe()
         return compare(self.seen, reply)
+
+    def scout(
+        self, target: int, rate: int, owned: int, seed: tuple[int, int]
+    ) -> tuple[Difference, ...]:
+        party, foes = map(self.stage.standing_members, (1 - (target >> 2), target >> 2))
+        orders = complete((Order(slot, target, ATTACK) for slot in party), (*party, *foes))
+        self.stage.plan_scouting(orders, target, rate, owned)
+        self.seed(seed)
+        self.seen = self.stage.scout()
+        called = " ".join(str(slot) for slot, *_ in self.stage.lineup if slot in party)
+        return compare(self.seen, self.driver.fields(f"scout {target} {rate} {owned} {called}"))
 
     def judge(self, slot: int, tactic: int) -> tuple[Difference, ...]:
         reply = self.driver.fields(f"choose {slot} {tactic} 0")

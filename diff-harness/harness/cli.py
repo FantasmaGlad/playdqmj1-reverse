@@ -22,7 +22,7 @@ from harness.workshop import Materials, Workshop
 CONFORMS, DIVERGES, UNAVAILABLE = 0, 1, 2
 SHOWN_DIVERGENCES = 5
 PROGRAM = "python3 diff-harness/run.py"
-BATTLE_BENCHES = ("formulas", "rules", "scenes", "battles")
+BATTLE_BENCHES = ("formulas", "scouting", "rules", "scenes", "battles")
 ROSTER_ORDER = ("bred", "gifts", "scouted", "leftovers")
 
 _workshop: list[Workshop] = []
@@ -120,7 +120,8 @@ def _export(directory: Path, bench: str, outcome: Outcome) -> None:
 
 def _run_all(options: argparse.Namespace, materials: Materials) -> bool:
     conforms = True
-    with ProcessPoolExecutor(options.jobs, initializer=_open_workshop, initargs=(materials,)) as pool:
+    pool = ProcessPoolExecutor(options.jobs, initializer=_open_workshop, initargs=(materials,))
+    with pool:
         waiting: dict[str, list[Future]] = {
             name: [pool.submit(_play, shard) for shard in BENCHES[name].shards()]
             for name in options.bench

@@ -35,7 +35,8 @@ def refused(*arguments):
 class ArgumentTest(unittest.TestCase):
     def test_wrong_usage_exits_with_two(self):
         for arguments in (
-            (), ("rom", "dance"), ("rom", "--case", "3"), ("rom", "rules", "battles", "--case", "3"),
+            (), ("rom", "dance"), ("rom", "--case", "3"),
+            ("rom", "rules", "battles", "--case", "3"),
             ("rom", "--jobs", "0"), ("rom", "--unknown"),
         ):
             self.assertEqual(refused(*arguments), cli.UNAVAILABLE, arguments)
@@ -45,7 +46,8 @@ class ArgumentTest(unittest.TestCase):
         self.assertEqual(cli.parse(["rom", "rules", "rules"]).bench, ["rules"])
 
     def test_the_help_names_each_silenced_function_and_exit_status(self):
-        with self.assertRaises(SystemExit) as stop, contextlib.redirect_stdout(io.StringIO()) as out:
+        out = io.StringIO()
+        with self.assertRaises(SystemExit) as stop, contextlib.redirect_stdout(out):
             cli.parse(["--help"])
         self.assertEqual(stop.exception.code, 0)
         shown = out.getvalue()
@@ -63,7 +65,7 @@ class ArgumentTest(unittest.TestCase):
     def test_an_unknown_case_is_refused(self):
         for bench, case in (
             ("battles", "x"), ("rules", "dance:1"), ("formulas", "skill:99999999"),
-            ("primitives", "dice:1"), ("roster", "nobody-1"),
+            ("primitives", "dice:1"), ("scouting", "critical:9999"), ("roster", "nobody-1"),
         ):
             with self.assertRaises(Unavailable):
                 list(BENCHES[bench].locate(case))
@@ -129,7 +131,7 @@ class VerdictTest(unittest.TestCase):
             code, _, errors = quietly(cli.main, ["a.nds"])
         self.assertEqual((code, errors), (cli.UNAVAILABLE, "error: no cargo\n"))
 
-    def test_a_missing_emulator_exits_with_two(self):
+    def test_a_missing_dependency_exits_with_two(self):
         kept = {name: None for name in ("unicorn", "unicorn.arm_const")}
         gone = [name for name in sys.modules if name.split(".")[0] == "harness"]
         with mock.patch.dict(sys.modules, kept):

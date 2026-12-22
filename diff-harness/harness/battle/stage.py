@@ -8,7 +8,6 @@ from typing import NamedTuple
 from harness.arm import programs, silence
 from harness.arm.addresses import (
     BASE_STATS_SIZE,
-    BATTLE_SIZE,
     COMBATANT_SIZE,
     EFFECTS,
     RESULT_SIZE,
@@ -16,6 +15,7 @@ from harness.arm.addresses import (
     Combatant,
     Data,
     Memory,
+    Player,
     Pointer,
     Routine,
 )
@@ -59,6 +59,8 @@ MANA_SKILLS = frozenset((37, 38, 63, 158, 159))
 MANA_ITEMS = frozenset((6, 7, 8))
 DAMAGE_KIND, REVIVAL_KIND, HEALING_KINDS = 1, 4, frozenset((2, 4, 5))
 TURNED_FLAG = 2
+SCOUTING_ASKED, SCOUTING_BEGUN = 1, 2
+FULL_GAUGE = 10_000
 
 
 @dataclass(frozen=True)
@@ -262,6 +264,38 @@ class Stage:
         self.machine.write(Data.SYNCED_GENERATOR, moment.synced)
 
     def play(self, orders: tuple[Order, ...], dull: bool = False) -> None:
+        self._plan_turn(orders, dull)
+        self._open_turn()
+        if self.machine.call(programs.REPEAT_ADDRESS, TURN_STEPS, limit=TURN_LIMIT) == 0:
+            state = self.machine.r16(Data.BATTLE + Battle.MACHINE_STATE)
+            raise EndlessTurn(f"the turn never ends: machine state {state}, lineup {self.lineup}")
+        for order in orders:
+            if order.kind == "skill":
+                record = self._combatant(order.actor)
+                chosen = self.machine.r8(record + Combatant.CHOSEN_SKILL)
+                self.machine.w8(record + Combatant.LAST_SKILL, chosen)
+
+    def plan_scouting(self, orders: tuple[Order, ...], target: int, rate: int, owned: int) -> None:
+        self.machine.w8(self._combatant(target, Combatant.SCOUT_RATE), rate)
+        self.machine.w8(Data.PLAYER + Player.MONSTER_COUNT, owned)
+        self._set_battle(Battle.SCOUT_STATE, SCOUTING_ASKED)
+        self._set_battle(Battle.SCOUT_TARGET, target)
+        self.machine.w16(Data.BATTLE + Battle.SCOUT_GAUGE, FULL_GAUGE)
+        self._plan_turn(orders, False)
+        self._set_battle(Battle.SCOUT_STATE, SCOUTING_BEGUN)
+
+    def scout(self) -> dict[str, str]:
+        self._open_turn()
+        self.machine.call(
+            programs.REPEAT_ADDRESS, TURN_STEPS, limit=TURN_LIMIT, stop=Routine.SCOUT_SETTLED
+        )
+        return {
+            "chance": str(self.machine.r16(Data.BATTLE + Battle.SCOUT_CHANCE)),
+            "succeeded": str(self.machine.r32(Data.BATTLE + Battle.SCOUT_SUCCESS)),
+            **snapshot.generators(self.machine),
+        }
+
+    def _plan_turn(self, orders: tuple[Order, ...], dull: bool) -> None:
         self._check_complete(orders)
         self.amounts.clear()
         self.performed.clear()
@@ -274,12 +308,6 @@ class Stage:
         self._plan(PLAN_SORT)
         self._plan(PLAN_END)
         self.lineup = self._lineup()
-        self._run_turn()
-        for order in orders:
-            if order.kind == "skill":
-                record = self._combatant(order.actor)
-                chosen = self.machine.r8(record + Combatant.CHOSEN_SKILL)
-                self.machine.w8(record + Combatant.LAST_SKILL, chosen)
 
     def _check_complete(self, orders: tuple[Order, ...]) -> None:
         given = {order.actor for order in orders}
@@ -339,16 +367,13 @@ class Stage:
         records = ((slot, self._combatant(slot, Combatant.CHOSEN_SKILL)) for slot in order)
         return [(slot, *self.machine.read(record, 2)) for slot, record in records]
 
-    def _run_turn(self) -> None:
+    def _open_turn(self) -> None:
         self._set_battle(Battle.LINEUP_CURSOR, 0)
         for slot in ITEM_SLOTS:
             self.machine.w8(self._combatant(slot, Combatant.READINESS), READY)
         states = Battle.PLAN_STATE - Battle.MACHINE_STATES
         self.machine.write(Data.BATTLE + Battle.MACHINE_STATES, bytes(states))
         self._set_battle(Battle.TURN_PHASE, 0)
-        if self.machine.call(programs.REPEAT_ADDRESS, TURN_STEPS, limit=TURN_LIMIT) == 0:
-            state = self.machine.r16(Data.BATTLE + Battle.MACHINE_STATE)
-            raise EndlessTurn(f"the turn never ends: machine state {state}, lineup {self.lineup}")
 
     def observe(self) -> snapshot.Snapshot:
         return snapshot.observe(self.machine) | {"amounts": ",".join(self.amounts)}

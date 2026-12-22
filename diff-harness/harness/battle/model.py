@@ -1,14 +1,14 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from enum import IntEnum
 
 RESISTANCE_COUNT = 28
 MEMBER_SLOTS = (0, 1, 2, 4, 5, 6)
 ITEM_SLOTS = (3, 7)
 IDLE_SEED = (0, 0)
-PSYCHE_UP = 220
+ATTACK, PSYCHE_UP = 0, 220
 
 
 class Mode(IntEnum):
@@ -78,9 +78,6 @@ class Battle:
             for side, team in enumerate(self.teams)
             for member, fighter in enumerate(team)
         }
-
-    def reseeded(self, seed: tuple[int, int]) -> Battle:
-        return replace(self, seed=seed)
 
 
 def complete(orders: Iterable[Order], standing: Iterable[int]) -> tuple[Order, ...]:

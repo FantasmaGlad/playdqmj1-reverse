@@ -45,6 +45,13 @@ class MachineTest(unittest.TestCase):
             self.machine.run_span(CODE, CODE + 12, CELL)
             self.assertEqual(self.machine.r32(CELL), expected)
 
+    def test_a_call_that_passes_its_stop_leaves_the_next_calls_intact(self):
+        self.machine.write_words(CODE, RETURN_ONE)
+        with self.assertRaises(ArmFault):
+            self.machine.call(CODE, stop=CODE + 0x100)
+        self.assertEqual(self.machine.call(CODE), 1)
+        self.assertEqual(self.machine.call(CODE, stop=CODE + 4), 1)
+
     def test_a_watched_address_calls_its_action(self):
         self.machine.write_words(CODE, RETURN_ONE)
         seen = []

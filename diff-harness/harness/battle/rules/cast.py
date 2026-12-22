@@ -19,12 +19,7 @@ class Skill(IntEnum):
     HEAL = 32
     FULL_HEAL = 34
     SIDE_HEAL = 35
-    SIDE_FULL_HEAL = 36
-    GIVE_HALF_MP = 37
     GIVE_ALL_MP = 38
-    CHANCE_REVIVAL = 39
-    REVIVAL = 40
-    SIDE_REVIVAL = 41
     CURE_POISON = 42
     CURE_BODY = 43
     RAISE_ATTACK = 44
@@ -52,25 +47,21 @@ class Skill(IntEnum):
     SWEEP = 101
     RECKLESS_STRIKE = 105
     LETHAL_STRIKE = 106
-    RECOIL_STRIKE = 107
     WIND = 126
     COUNTER = 147
     BRACE = 148
     BULWARK = 149
-    EXPOSING_STRIKE = 150
     LIFE_FOR_LIFE = 151
     SHARED_WOUND = 152
     PARALYSE = 154
     POISON = 155
     ENVENOM = 156
     BURN_MP = 158
-    STEAL_MP_DANCE = 159
     SIDE_DEATH_CRY = 161
     STUN = 162
     DODGE = 165
     WEAKEN_MORE = 168
     CLEANSE = 169
-    COLLAPSE = 170
     DISPEL = 171
     DISPEL_ALL = 172
     DEEP_BREATH = 173
@@ -92,14 +83,11 @@ class Skill(IntEnum):
 
 
 class Trait(IntEnum):
-    EVASIVE = 1
     METAL_BODY = 1 << 1
+    DOUBLE_ACTION = 1 << 3
     CRITICAL_MASTER = 1 << 4
     METAL_HUNTER = 1 << 5
-    SURE_HIT = 1 << 6
     RIPOSTE = 1 << 9
-    POISON_ATTACK = 1 << 10
-    PARALYSIS_ATTACK = 1 << 11
     HP_RECOVERY = 1 << 13
     MP_RECOVERY = 1 << 14
     LAST_STAND = 1 << 22

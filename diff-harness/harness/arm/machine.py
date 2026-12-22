@@ -36,6 +36,7 @@ class Machine:
         for start, size in MEMORY_SIZES.items():
             self._engine.mem_map(start, size)
         self._stray: tuple[int, int] | None = None
+        self._last_stop = int(Memory.STOP)
         self._engine.hook_add(UC_HOOK_MEM_UNMAPPED, self._on_stray_access)
 
     def _on_stray_access(self, engine, _access, address, _size, _value, _data) -> bool:
@@ -76,21 +77,26 @@ class Machine:
     def r32(self, address: int) -> int:
         return struct.unpack("<I", self.read(address, 4))[0]
 
-    def call(self, routine: int, *arguments: int, limit: int = INSTRUCTION_LIMIT) -> int:
+    def call(
+        self, routine: int, *arguments: int, limit: int = INSTRUCTION_LIMIT,
+        stop: int = Memory.STOP,
+    ) -> int:
         self._engine.reg_write(UC_ARM_REG_LR, Memory.STOP)
         for register, value in zip(ARGUMENTS, arguments, strict=False):
             self._engine.reg_write(register, value & WORD)
-        self._run(routine, Memory.STOP, limit)
+        self._run(routine, stop, limit)
         return self._engine.reg_read(UC_ARM_REG_R0)
 
     def run_span(self, start: int, stop: int, context: int, limit: int = INSTRUCTION_LIMIT) -> None:
         for register in CONTEXT_REGISTERS:
             self._engine.reg_write(register, context)
-        self._engine.ctl_remove_cache(stop, stop + 4)
         self._run(start, stop, limit)
 
     def _run(self, start: int, stop: int, limit: int) -> None:
         self._stray = None
+        if stop != self._last_stop:
+            self._engine.ctl_remove_cache(stop, stop + 4)
+            self._last_stop = stop
         self._engine.reg_write(UC_ARM_REG_SP, Memory.STACK)
         try:
             self._engine.emu_start(start, stop, count=limit)

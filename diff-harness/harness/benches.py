@@ -6,9 +6,10 @@ from dataclasses import dataclass
 from typing import NamedTuple
 
 from harness import primitives
-from harness.battle import campaign, formulas, scenes
+from harness.battle import campaign, formulas, scenes, scouting
 from harness.battle.rules import RULES
 from harness.battle.rules.script import perform
+from harness.battle.vectors import play_vectors
 from harness.errors import Unavailable
 from harness.report import Outcome, pairs
 from harness.roster import cases
@@ -17,6 +18,7 @@ from harness.workshop import Workshop
 BATTLES_PER_SHARD = 25
 VECTORS_PER_SHARD = 500
 WIT = "lowest_wit_only"
+SKILL = "skill"
 OWNERS = {
     "gift": "gifts", "story": "gifts", "scouted": "scouted", "leftover": "leftovers",
     "lineage": "bred", "forged": "bred", "range": "bred",
@@ -90,7 +92,11 @@ def _play_primitives(shop: Workshop, shard: Shard, _narrate: Narrate) -> Outcome
 
 
 def _play_formulas(shop: Workshop, shard: Shard, narrate: Narrate) -> Outcome:
-    return formulas.play_vectors(shop.match, shard.part, shard.numbers, narrate)
+    return play_vectors(shop.match, SKILL, formulas.play_skill_vector, shard.numbers, narrate)
+
+
+def _play_scouting(shop: Workshop, shard: Shard, narrate: Narrate) -> Outcome:
+    return scouting.play_situation(shop.match, shard.part, shard.numbers, narrate)
 
 
 def _play_rule(shop: Workshop, shard: Shard, narrate: Narrate) -> Outcome:
@@ -136,13 +142,22 @@ PRIMITIVES = Bench(
 )
 FORMULAS = Bench(
     "formulas",
-    "One action by random fighters in every battle mode, then random scouting attempts.",
+    "One action by random fighters in every battle mode.",
+    lambda: _spread("formulas", SKILL, formulas.SKILL_VECTORS, VECTORS_PER_SHARD),
+    _numbered("formulas", {SKILL: formulas.SKILL_VECTORS}), _play_formulas,
+    _plain("vectors", WIT),
+)
+SCOUTING = Bench(
+    "scouting",
+    "Whole scouting attempts, with critical, dodged, armed and metal body strikes.",
     lambda: (
-        shard for kind, (count, _) in formulas.VECTORS.items()
-        for shard in _spread("formulas", kind, count, VECTORS_PER_SHARD)
+        shard for kind, situation in scouting.SITUATIONS.items()
+        for shard in _spread("scouting", kind, situation.count, VECTORS_PER_SHARD)
     ),
-    _numbered("formulas", {kind: count for kind, (count, _) in formulas.VECTORS.items()}),
-    _play_formulas, _plain("skill_vectors", "scout_vectors", WIT),
+    _numbered("scouting", {
+        kind: situation.count for kind, situation in scouting.SITUATIONS.items()
+    }),
+    _play_scouting, _plain("vectors"),
 )
 RULE_BOOK = Bench(
     "rules",
@@ -173,5 +188,7 @@ ROSTER = Bench(
     _plain("accepted", "refused", "gift_sheets", "ranges"),
 )
 BENCHES = {
-    bench.name: bench for bench in (PRIMITIVES, FORMULAS, RULE_BOOK, SCENES, BATTLES, ROSTER)
+    bench.name: bench for bench in (
+        PRIMITIVES, FORMULAS, SCOUTING, RULE_BOOK, SCENES, BATTLES, ROSTER,
+    )
 }

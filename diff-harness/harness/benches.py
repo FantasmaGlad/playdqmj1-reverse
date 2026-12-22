@@ -1,0 +1,177 @@
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from typing import NamedTuple
+
+from harness import primitives
+from harness.battle import campaign, formulas, scenes
+from harness.battle.rules import RULES
+from harness.battle.rules.script import perform
+from harness.errors import Unavailable
+from harness.report import Outcome, pairs
+from harness.roster import cases
+from harness.workshop import Workshop
+
+BATTLES_PER_SHARD = 25
+VECTORS_PER_SHARD = 500
+WIT = "lowest_wit_only"
+OWNERS = {
+    "gift": "gifts", "story": "gifts", "scouted": "scouted", "leftover": "leftovers",
+    "lineage": "bred", "forged": "bred", "range": "bred",
+}
+
+Narrate = Callable[[str], None]
+
+
+class Shard(NamedTuple):
+    bench: str
+    part: str
+    numbers: range
+    only: str | None = None
+
+
+@dataclass(frozen=True)
+class Bench:
+    name: str
+    summary: str
+    shards: Callable[[], Iterator[Shard]]
+    locate: Callable[[str], Iterator[Shard]]
+    play: Callable[[Workshop, Shard, Narrate], Outcome]
+    headline: Callable[[Counter[str]], str]
+
+
+def _plain(*names: str) -> Callable[[Counter[str]], str]:
+    return lambda counts: pairs((name, counts[name]) for name in names)
+
+
+def _spread(bench: str, part: str, count: int, size: int) -> Iterator[Shard]:
+    for start in range(0, count, size):
+        yield Shard(bench, part, range(start, min(start + size, count)))
+
+
+def _numbered(bench: str, limits: dict[str, int]) -> Callable[[str], Iterator[Shard]]:
+    def locate(case: str) -> Iterator[Shard]:
+        kind, _, number = case.partition(":")
+        if kind not in limits or not number.isdigit() or int(number) >= limits[kind]:
+            raise Unavailable(f"{bench} has no case {case}")
+        yield Shard(bench, kind, range(int(number), int(number) + 1), case)
+    return locate
+
+
+def _locate_battle(case: str) -> Iterator[Shard]:
+    if not case.isdigit():
+        raise Unavailable(f"battles has no case {case}")
+    yield Shard("battles", "", range(int(case), int(case) + 1), case)
+
+
+def _locate_rule(case: str) -> Iterator[Shard]:
+    name, _, turn = case.partition(":")
+    if name not in RULES or not (turn.isdigit() or case == name):
+        raise Unavailable(f"rules has no case {case}")
+    yield Shard("rules", name, range(0), turn or None)
+
+
+def _locate_scene(case: str) -> Iterator[Shard]:
+    yield Shard("scenes", "", range(0), case)
+
+
+def _locate_member(case: str) -> Iterator[Shard]:
+    source = OWNERS.get(case.split("-")[0])
+    if source is None:
+        raise Unavailable(f"roster has no case {case}")
+    for part in range(cases.SOURCES[source]):
+        yield Shard("roster", source, range(part, part + 1), case)
+
+
+def _play_primitives(shop: Workshop, shard: Shard, _narrate: Narrate) -> Outcome:
+    return primitives.play_primitives(shop.primitives, shard.part, shard.numbers)
+
+
+def _play_formulas(shop: Workshop, shard: Shard, narrate: Narrate) -> Outcome:
+    return formulas.play_vectors(shop.match, shard.part, shard.numbers, narrate)
+
+
+def _play_rule(shop: Workshop, shard: Shard, narrate: Narrate) -> Outcome:
+    only = int(shard.only) if shard.only else None
+    return perform(shop.match, RULES[shard.part], only, narrate)
+
+
+def _play_scenes(shop: Workshop, shard: Shard, narrate: Narrate) -> Outcome:
+    outcome = scenes.play_scenes(
+        shop.scene_match, shop.scenes, shop.materials.recorded_battles, shard.only, narrate
+    )
+    if shard.only and not outcome.counts["scenes"] and not outcome.divergences:
+        raise Unavailable(f"scenes has no case {shard.only}")
+    return outcome
+
+
+def _play_battles(shop: Workshop, shard: Shard, narrate: Narrate) -> Outcome:
+    return campaign.play_battles(shop.answerable_match, shard.numbers, narrate)
+
+
+def _play_roster(shop: Workshop, shard: Shard, narrate: Narrate) -> Outcome:
+    return cases.play_roster(shop.roster, shard.part, shard.numbers.start, shard.only, narrate)
+
+
+def _battles_headline(counts: Counter[str]) -> str:
+    skills = {name for name in counts if name.startswith("skill ")}
+    conditions = [name for name in counts if name.startswith("condition ") and counts[name]]
+    logs = [int(name.split()[1]) for name in counts if name.startswith("log ")]
+    names = ("battles", "turns", "orders", "items", "actions", "choices", "scores", "endless", WIT)
+    return pairs((
+        *((name, counts[name]) for name in names), ("skills", len(skills)),
+        ("conditions", len(conditions)), ("longest_log", max(logs, default=0)),
+    ))
+
+
+PRIMITIVES = Bench(
+    "primitives",
+    "The four random generators and the checksum and validation of a save slot.",
+    lambda: (
+        Shard("primitives", kind, range(count)) for kind, count in primitives.KINDS.items()
+    ),
+    _numbered("primitives", primitives.KINDS), _play_primitives, _plain("draws", "save_slots"),
+)
+FORMULAS = Bench(
+    "formulas",
+    "One action by random fighters in every battle mode, then random scouting attempts.",
+    lambda: (
+        shard for kind, (count, _) in formulas.VECTORS.items()
+        for shard in _spread("formulas", kind, count, VECTORS_PER_SHARD)
+    ),
+    _numbered("formulas", {kind: count for kind, (count, _) in formulas.VECTORS.items()}),
+    _play_formulas, _plain("skill_vectors", "scout_vectors", WIT),
+)
+RULE_BOOK = Bench(
+    "rules",
+    "Directed turns for each battle rule, which must show every outcome the rule allows.",
+    lambda: (Shard("rules", name, range(0)) for name in RULES),
+    _locate_rule, _play_rule, _plain("rules", "turns", WIT),
+)
+SCENES = Bench(
+    "scenes",
+    "The scenes of the core on its synthetic tables, and the record the core tests replay.",
+    lambda: iter((Shard("scenes", "", range(0)),)),
+    _locate_scene, _play_scenes, _plain("scenes", "turns", "actions", WIT),
+)
+BATTLES = Bench(
+    "battles",
+    "Whole random battles with skills, items and the choices of the artificial players.",
+    lambda: _spread("battles", "", campaign.BATTLES, BATTLES_PER_SHARD),
+    _locate_battle, _play_battles, _battles_headline,
+)
+ROSTER = Bench(
+    "roster",
+    "Monsters built by the game that a team may field, and forged ones it may not.",
+    lambda: (
+        Shard("roster", source, range(part, part + 1))
+        for source, parts in cases.SOURCES.items() for part in range(parts)
+    ),
+    _locate_member, _play_roster,
+    _plain("accepted", "refused", "gift_sheets", "ranges"),
+)
+BENCHES = {
+    bench.name: bench for bench in (PRIMITIVES, FORMULAS, RULE_BOOK, SCENES, BATTLES, ROSTER)
+}

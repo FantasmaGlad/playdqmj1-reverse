@@ -130,8 +130,9 @@ impl Arena {
     }
 
     pub fn seed(&mut self, mut words: Words<'_>) -> Result<String, String> {
-        *self.state()?.prng_mut() = generators(&mut words)?;
+        let prng = generators(&mut words)?;
         words.end()?;
+        self.state()?.set_prng(prng);
         Ok("ok".to_owned())
     }
 

@@ -101,7 +101,8 @@ def side_effects(_match: Match) -> Iterator[Case]:
         for breaths in range(3):
             own = (fighter(Skill.ICE_BREATH, Skill.SPELL),) * 3
             foes = (fighter(guard),) * 3
-            first = (cast(4, guard, 4), *(cast(slot, Skill.ICE_BREATH, 4) for slot in range(breaths)))
+            blown = (cast(slot, Skill.ICE_BREATH, 4) for slot in range(breaths))
+            first = (cast(4, guard, 4), *blown)
             later = (cast(2, Skill.ICE_BREATH, 4), cast(1, Skill.SPELL, 4))
             yield Case(versus(own, foes), (first, later, later), 6, (), _side_hurt)
     yield Case(

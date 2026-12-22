@@ -176,8 +176,8 @@ def ailment_skills(match: Match) -> Iterator[Case]:
         for triple in TIER_TRIPLES:
             foes = tuple(fighter(tier=tier) for tier in triple)
             yield Case(
-                versus((fighter(skill),), foes), ((cast(0, skill, 4),), (cast(4, Skill.ATTACK, 0),)),
-                12, (), _changed(4),
+                versus((fighter(skill),), foes),
+                ((cast(0, skill, 4),), (cast(4, Skill.ATTACK, 0),)), 12, (), _changed(4),
             )
         for actor, target in ((0, 4), (4, 0)):
             pair = (fighter(skill, tier=0),), (fighter(skill, tier=0),)

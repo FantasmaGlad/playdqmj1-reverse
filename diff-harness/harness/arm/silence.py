@@ -22,7 +22,7 @@ BATTLE = (
     Silenced(0x021C39B8, "moves the camera and the models, writes to an unloaded scene"),
     Silenced(0x021C81C0, "starts the fall of a model, waits for an animation that never runs"),
     Silenced(0x021C80AC, "starts a stand-alone effect, waits for an animation that never runs"),
-    Silenced(0x02212520, "clears the tiles of the status panels, over half of the run time of a turn"),
+    Silenced(0x02212520, "clears the status panels, over half of the run time of a turn"),
     Silenced(0x022134AC, "draws the status panels, writes to unmapped video memory"),
     Silenced(0x021C9B1C, "tells whether the models are idle, none is loaded", RETURN_ONE),
 )

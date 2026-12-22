@@ -250,7 +250,9 @@ class Field(_Records):
         born = self.individual(Data.CHILD, species)
         return replace(born, parents=(first.species.id, second.species.id)), offers
 
-    def second_choice(self, species: Species, first: tuple[int, int], second: tuple[int, int]) -> int:
+    def second_choice(
+        self, species: Species, first: tuple[int, int], second: tuple[int, int]
+    ) -> int:
         record = self.birth(species.id)
         self.machine.write(Data.OFFERED_GROUPS, bytes(OFFER_STRIDE * 32))
         for index, offer in enumerate((first, second)):

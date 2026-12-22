@@ -18,7 +18,8 @@ def _conditions(seen: Snapshot) -> list[str]:
             value = seen.get(f"{slot}.{name}", "0")
             if value not in ("0", "0:0"):
                 shown.append(f"{slot} {name} {value}")
-    return shown + [f"side {side} headwind" for side in (0, 1) if seen[f"side{side}.headwind"] == "1"]
+    blown = (side for side in (0, 1) if seen[f"side{side}.headwind"] == "1")
+    return shown + [f"side {side} headwind" for side in blown]
 
 
 def describe(seen: Snapshot, draws: int) -> str:

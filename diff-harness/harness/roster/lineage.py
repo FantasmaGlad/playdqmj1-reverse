@@ -4,7 +4,15 @@ from collections.abc import Iterator
 from dataclasses import replace
 from random import Random
 
-from harness.roster.monsters import GROUP_SLOTS, RATE_ROLLS, Arena, Field, Groups, Individual, Member
+from harness.roster.monsters import (
+    GROUP_SLOTS,
+    RATE_ROLLS,
+    Arena,
+    Field,
+    Groups,
+    Individual,
+    Member,
+)
 from harness.roster.tables import RosterTables, Species
 
 GENERATIONS = 15

@@ -136,7 +136,9 @@ def end_of_action(_match: Match) -> Iterator[Case]:
 
 
 def whole_turn(_match: Match) -> Iterator[Case]:
-    strikers = tuple(fighter(Skill.SPELL, Skill.HEAL, agility=agility) for agility in (90, 100, 110))
+    strikers = tuple(
+        fighter(Skill.SPELL, Skill.HEAL, agility=agility) for agility in (90, 100, 110)
+    )
     slow, fast = 1 << 7, 1 << 8
     for traits in (0, slow, fast):
         for weapon in (0, 118, 119, 123, 124, 125):

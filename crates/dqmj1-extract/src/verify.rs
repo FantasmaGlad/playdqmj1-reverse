@@ -1,9 +1,11 @@
+use std::fmt;
 use std::path::Path;
 
 use playdqmj1_core::nds::{FpkArchive, Region, Rom};
 
 use crate::ExtractError;
 use crate::digest::sha256_hex;
+use crate::rom::read_rom;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifyReport {
@@ -18,6 +20,22 @@ pub struct VerifyReport {
     pub fpk_archives: usize,
     pub fpk_inner_files: usize,
     pub banner_present: bool,
+}
+
+impl fmt::Display for VerifyReport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(f, "title={}", self.title)?;
+        writeln!(f, "game_code={}", self.game_code)?;
+        writeln!(f, "region={:?}", self.region)?;
+        writeln!(f, "rom_size={}", self.rom_size)?;
+        writeln!(f, "sha256={}", self.sha256)?;
+        writeln!(f, "fat_entries={}", self.fat_entries)?;
+        writeln!(f, "nitrofs_files={}", self.nitrofs_files)?;
+        writeln!(f, "arm9_overlays={}", self.arm9_overlays)?;
+        writeln!(f, "fpk_archives={}", self.fpk_archives)?;
+        writeln!(f, "fpk_inner_files={}", self.fpk_inner_files)?;
+        writeln!(f, "banner_present={}", self.banner_present)
+    }
 }
 
 pub fn verify_rom_bytes(bytes: &[u8]) -> Result<VerifyReport, ExtractError> {
@@ -57,6 +75,5 @@ pub fn verify_rom_bytes(bytes: &[u8]) -> Result<VerifyReport, ExtractError> {
 }
 
 pub fn verify_rom_path(path: &Path) -> Result<VerifyReport, ExtractError> {
-    let bytes = std::fs::read(path)?;
-    verify_rom_bytes(&bytes)
+    verify_rom_bytes(&read_rom(path)?)
 }

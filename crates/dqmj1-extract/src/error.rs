@@ -1,0 +1,61 @@
+use std::fmt;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use playdqmj1_core::nds::NdsError;
+
+use crate::rom::MAX_ROM_BYTES;
+
+#[derive(Debug)]
+pub enum ExtractError {
+    Io {
+        path: PathBuf,
+        cause: io::Error,
+    },
+    Nds(NdsError),
+    RomTooLarge(PathBuf),
+    InvalidPath(String),
+    Conflict(String),
+    OutputUnnamed(PathBuf),
+    OutputNotEmpty(PathBuf),
+    LeftBehind {
+        path: PathBuf,
+        cause: Box<ExtractError>,
+    },
+}
+
+impl ExtractError {
+    pub(crate) fn at(path: &Path) -> impl FnOnce(io::Error) -> Self {
+        let path = path.to_path_buf();
+        |cause| Self::Io { path, cause }
+    }
+}
+
+impl fmt::Display for ExtractError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io { path, cause } => write!(f, "{}: {cause}", path.display()),
+            Self::Nds(cause) => write!(f, "invalid ROM: {cause}"),
+            Self::RomTooLarge(path) => {
+                write!(f, "{}: larger than {MAX_ROM_BYTES} bytes", path.display())
+            }
+            Self::InvalidPath(path) => write!(f, "unsafe name in the ROM: {path:?}"),
+            Self::Conflict(path) => write!(f, "two different files of the ROM are named {path:?}"),
+            Self::OutputUnnamed(path) => {
+                write!(f, "{}: not the name of a directory", path.display())
+            }
+            Self::OutputNotEmpty(path) => write!(f, "{}: not empty", path.display()),
+            Self::LeftBehind { path, cause } => {
+                write!(f, "{cause}; {} could not be removed", path.display())
+            }
+        }
+    }
+}
+
+impl std::error::Error for ExtractError {}
+
+impl From<NdsError> for ExtractError {
+    fn from(value: NdsError) -> Self {
+        Self::Nds(value)
+    }
+}

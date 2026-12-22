@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+from functools import cached_property
 from typing import NamedTuple
 
 from harness.core.driver import Driver
 
 WHOLE_SIDE = 3
 GROUP_WEAPONS = range(125, 135)
+SKILLS, ITEMS = range(256), range(19)
 IDLE_FORMULAS = frozenset((*range(180, 189), 206, 207))
 
 
@@ -50,9 +52,10 @@ class Catalog:
     def __init__(self, driver: Driver):
         self.skills = [Skill(*row) for row in rows(driver.ask("skills"))]
         self.items = [ItemRule(*row) for row in rows(driver.ask("itemrules"))]
-        flags = driver.ask("actions")
-        self.supported_skills = [id for id in range(256) if flags[id] == "1"]
-        self.supported_items = [id for id in range(len(flags) - 256) if flags[256 + id] == "1"]
+
+    @cached_property
+    def active_skills(self) -> list[int]:
+        return [id for id in SKILLS if not self.skill(id).is_idle]
 
     def skill(self, id: int) -> Skill:
         return self.skills[id]

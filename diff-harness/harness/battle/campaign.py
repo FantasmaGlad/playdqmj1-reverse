@@ -8,6 +8,7 @@ from harness.arm.machine import ArmFault
 from harness.battle.match import Match
 from harness.battle.minds import ConditionMeter
 from harness.battle.model import ITEM_SLOTS, MEMBER_SLOTS, Battle, Fighter, Mode, Order
+from harness.battle.skills import ITEMS
 from harness.battle.stage import EndlessTurn
 from harness.core.driver import DriverFault
 from harness.report import Divergence, Outcome, fault
@@ -34,8 +35,7 @@ def _fighter(match: Match, random: Random, solo: bool, reflecting: bool) -> Figh
     catalog = match.catalog
     sturdy = random.random() < 0.7
     offered = [
-        id for id in catalog.supported_skills
-        if not catalog.skill(id).is_idle and not (solo and id in STEALING_SKILLS)
+        id for id in catalog.active_skills if not (solo and id in STEALING_SKILLS)
     ]
     weights = [SKILL_WEIGHTS.get(id, 1.0) for id in offered]
     known = {random.choices(offered, weights)[0] for _ in range(random.randint(8, 29))} - {0}
@@ -81,7 +81,7 @@ def _battle(match: Match, number: int, random: Random) -> Battle:
     )
     seed = random.randint(0, 1_000), random.getrandbits(32)
     stocks = tuple(
-        dict(zip(sorted(random.sample(match.catalog.supported_items, 6)), cycle(ITEM_STOCK)))
+        dict(zip(sorted(random.sample(ITEMS, 6)), cycle(ITEM_STOCK)))
         for _ in range(2)
     )
     return Battle(teams, mode, seed, stocks)
@@ -145,8 +145,7 @@ class Commander:
             return ()
         if self._solo and slot >> 2 == 1:
             instinct = random.randint(0, 2)
-            offered = match.catalog.supported_skills
-            skill = random.choice([id for id in offered if not match.catalog.skill(id).is_idle])
+            skill = random.choice(match.catalog.active_skills)
             counts["scores"] += 1
             return match.judge_skill(slot, tactic, instinct, skill)
         counts["choices"] += 1

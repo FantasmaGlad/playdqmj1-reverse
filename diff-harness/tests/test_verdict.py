@@ -196,11 +196,13 @@ class DueTest(unittest.TestCase):
             self.assertIn(f"fake {verdict}", output)
 
     def test_the_shards_of_a_bench_hold_each_case_that_is_due(self):
-        units = {"formulas": "vectors", "scouting": "vectors", "battles": "battles"}
-        for name, unit in units.items():
+        units = {
+            "formulas": ("vectors", "known"), "scouting": ("vectors",), "battles": ("battles",),
+        }
+        for name, counted in units.items():
             shards = list(BENCHES[name].shards())
             numbered = {(shard.part, number) for shard in shards for number in shard.numbers}
-            self.assertEqual(len(numbered), BENCHES[name].due[unit])
+            self.assertEqual(len(numbered), sum(BENCHES[name].due[unit] for unit in counted))
             self.assertEqual(sum(len(shard.numbers) for shard in shards), len(numbered))
         self.assertEqual({shard.part for shard in BENCHES["rules"].shards()}, set(RULES))
 

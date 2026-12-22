@@ -35,9 +35,8 @@ def _touched(seen) -> Iterator[str]:
 
 def retargeting(match: Match) -> Iterator[Case]:
     skills = [
-        id for id in match.catalog.supported_skills
+        id for id in match.catalog.active_skills
         if match.catalog.skill(id).side in (AIMED_AT_FOES, AIMED_AT_ALLIES)
-        and not match.catalog.skill(id).is_idle
     ]
     for skill in skills:
         aimed_at_foes = match.catalog.skill(skill).side == AIMED_AT_FOES

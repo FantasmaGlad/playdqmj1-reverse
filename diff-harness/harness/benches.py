@@ -18,7 +18,8 @@ from harness.workshop import Workshop
 
 BATTLES_PER_SHARD = 25
 VECTORS_PER_SHARD = 500
-SKILL = "skill"
+SKILL, KNOWN = "skill", "known"
+FORMULA_KINDS = {SKILL: formulas.SKILL_VECTORS, KNOWN: len(formulas.ACTIONS)}
 OWNERS = {
     "gift": "gifts", "story": "gifts", "scouted": "scouted", "leftover": "leftovers",
     "lineage": "bred", "forged": "bred", "range": "bred", "species": cases.TABLES,
@@ -112,6 +113,8 @@ def _play_primitives(shop: Workshop, shard: Shard, _narrate: Narrate) -> Outcome
 
 
 def _play_formulas(shop: Workshop, shard: Shard, narrate: Narrate) -> Outcome:
+    if shard.part == KNOWN:
+        return formulas.play_known_actions(shop.match, shard.numbers)
     return play_vectors(shop.match, SKILL, formulas.play_skill_vector, shard.numbers, narrate)
 
 
@@ -165,11 +168,18 @@ PRIMITIVES = Bench(
 )
 FORMULAS = Bench(
     "formulas",
-    "One action by random fighters in every battle mode.",
-    lambda: _spread("formulas", SKILL, formulas.SKILL_VECTORS, VECTORS_PER_SHARD),
-    _numbered("formulas", {SKILL: formulas.SKILL_VECTORS}), _play_formulas,
-    _plain("vectors", "actions"), ("vectors",),
-    {"vectors": formulas.SKILL_VECTORS, "actions": formulas.DUE_ACTIONS}, known.FORMULAS,
+    "One action by random fighters in every battle mode, and the list of those the core plays.",
+    lambda: (
+        shard for kind, count in FORMULA_KINDS.items()
+        for shard in _spread("formulas", kind, count, VECTORS_PER_SHARD)
+    ),
+    _numbered("formulas", FORMULA_KINDS), _play_formulas,
+    _plain("vectors", "actions", "known"), ("vectors", "known"),
+    {
+        "vectors": formulas.SKILL_VECTORS, "actions": formulas.DUE_ACTIONS,
+        "known": len(formulas.ACTIONS),
+    },
+    known.FORMULAS,
 )
 SCOUTING = Bench(
     "scouting",

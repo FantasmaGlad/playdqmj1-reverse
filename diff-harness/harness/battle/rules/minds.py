@@ -43,7 +43,7 @@ def _situations() -> Iterator[tuple[Battle, tuple[Until, ...]]]:
 
 def skill_scores(match: Match) -> Iterator[Case]:
     tables = _answerable(match)
-    active = [id for id in range(256) if not match.catalog.skill(id).is_idle]
+    active = match.catalog.active_skills
     for battle, setup in _situations():
         questions = tuple((0, tactic, 0, id) for id in active for tactic in TACTICS)
         yield Case(battle, setup=setup, tables=tables, questions=questions)
@@ -51,7 +51,7 @@ def skill_scores(match: Match) -> Iterator[Case]:
 
 def wild_scores(match: Match) -> Iterator[Case]:
     tables = _answerable(match)
-    active = [id for id in range(256) if not match.catalog.skill(id).is_idle]
+    active = match.catalog.active_skills
     for hurt in (900, 60):
         pair = (fighter(hp=hurt), fighter()), (fighter(hp=hurt, mp=9), fighter(mp=400))
         questions: tuple[Question, ...] = tuple(
@@ -63,7 +63,7 @@ def wild_scores(match: Match) -> Iterator[Case]:
 
 def wit_bounds(match: Match) -> Iterator[Case]:
     tables = _answerable(match)
-    active = [id for id in range(256) if not match.catalog.skill(id).is_idle]
+    active = match.catalog.active_skills
     wits = [match.stage.wit_of(wisdom) for wisdom in range(MAX_WISDOM + 1)]
     for wisdom in range(MAX_WISDOM):
         if wits[wisdom] == wits[wisdom + 1]:

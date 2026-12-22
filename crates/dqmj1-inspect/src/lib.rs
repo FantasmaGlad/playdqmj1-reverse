@@ -1,6 +1,5 @@
 use std::fmt::Write as _;
 
-use dqmj1_extract::tables::region_name;
 use playdqmj1_core::formats::audio::Sdat;
 use playdqmj1_core::nds::{FpkArchive, NdsError, Rom};
 
@@ -14,7 +13,7 @@ pub fn format_header(rom: &Rom<'_>) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "title={}", hdr.title_str().escape_default());
     let _ = writeln!(out, "game_code={}", hdr.game_code_str());
-    let _ = writeln!(out, "region={}", region_name(rom.profile().region));
+    let _ = writeln!(out, "region={}", rom.profile().region.code());
     let _ = writeln!(out, "rom_version={}", hdr.rom_version);
     let _ = writeln!(out, "used_rom_size={}", hdr.used_rom_size);
     let _ = writeln!(

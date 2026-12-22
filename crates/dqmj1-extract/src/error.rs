@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use playdqmj1_core::nds::{NdsError, Region};
 
 use crate::rom::MAX_ROM_BYTES;
-use crate::tables::region_name;
 
 #[derive(Debug)]
 pub enum ExtractError {
@@ -45,7 +44,7 @@ impl fmt::Display for ExtractError {
             Self::BonusTableUnknown(region) => write!(
                 f,
                 "the address of the skill bonus table is unknown for the {} ROM",
-                region_name(*region)
+                region.code()
             ),
             Self::TableMissing(name) => write!(f, "the ROM holds no {name}"),
             Self::InvalidPath(path) => write!(f, "unsafe name in the ROM: {path:?}"),

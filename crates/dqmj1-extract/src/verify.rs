@@ -6,7 +6,6 @@ use playdqmj1_core::nds::{FpkArchive, Region, Rom};
 use crate::ExtractError;
 use crate::digest::sha256_hex;
 use crate::rom::read_rom;
-use crate::tables::region_name;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifyReport {
@@ -27,7 +26,7 @@ impl fmt::Display for VerifyReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, "title={}", self.title.escape_default())?;
         writeln!(f, "game_code={}", self.game_code)?;
-        writeln!(f, "region={}", region_name(self.region))?;
+        writeln!(f, "region={}", self.region.code())?;
         writeln!(f, "rom_size={}", self.rom_size)?;
         writeln!(f, "sha256={}", self.sha256)?;
         writeln!(f, "fat_entries={}", self.fat_entries)?;

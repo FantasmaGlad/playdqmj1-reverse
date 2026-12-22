@@ -40,7 +40,7 @@ impl TablesReport {
         let files: Vec<String> = self.files.iter().map(TableFile::to_json).collect();
         format!(
             "{{\n  \"region\": \"{}\",\n  \"rom_sha256\": \"{}\",\n  \"files\": [\n{}\n  ]\n}}\n",
-            region_name(self.region),
+            self.region.code(),
             self.rom_sha256,
             files.join(",\n")
         )
@@ -58,20 +58,12 @@ impl TableFile {
 
 impl fmt::Display for TablesReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(f, "region={}", region_name(self.region))?;
+        writeln!(f, "region={}", self.region.code())?;
         writeln!(f, "rom_sha256={}", self.rom_sha256)?;
         for file in &self.files {
             writeln!(f, "{}\t{}\t{}", file.sha256, file.size, file.name)?;
         }
         Ok(())
-    }
-}
-
-pub const fn region_name(region: Region) -> &'static str {
-    match region {
-        Region::Eur => "EUR",
-        Region::Usa => "USA",
-        Region::Jpn => "JPN",
     }
 }
 

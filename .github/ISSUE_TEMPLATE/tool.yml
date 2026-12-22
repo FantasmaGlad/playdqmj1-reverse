@@ -20,7 +20,7 @@ body:
     id: version
     attributes:
       label: Version and system
-      description: Version or commit of the tool, then the name, version and architecture of the system.
+      description: Output of `--version`, then the name, version and architecture of the system.
     validations:
       required: true
   - type: input

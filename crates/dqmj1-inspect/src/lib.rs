@@ -2,21 +2,18 @@ use std::fmt::Write as _;
 
 use playdqmj1_core::formats::audio::Sdat;
 use playdqmj1_core::nds::{FpkArchive, NdsError, Rom};
-use playdqmj1_core::save::SaveSlot;
 
-pub mod eval;
-pub mod outcome;
-pub mod trace;
-pub mod verify;
+pub mod cli;
+pub mod drive;
 
 pub const CORE_REV: &str = env!("PLAYDQMJ1_CORE_REV");
 
 pub fn format_header(rom: &Rom<'_>) -> String {
     let hdr = rom.header();
     let mut out = String::new();
-    let _ = writeln!(out, "title={}", hdr.title_str());
+    let _ = writeln!(out, "title={}", hdr.title_str().escape_default());
     let _ = writeln!(out, "game_code={}", hdr.game_code_str());
-    let _ = writeln!(out, "region={:?}", rom.profile().region);
+    let _ = writeln!(out, "region={}", rom.profile().region.code());
     let _ = writeln!(out, "rom_version={}", hdr.rom_version);
     let _ = writeln!(out, "used_rom_size={}", hdr.used_rom_size);
     let _ = writeln!(
@@ -78,7 +75,7 @@ pub fn format_files(rom: &Rom<'_>, ext_filter: Option<&str>) -> String {
             out,
             "{}\t{}\t{:#x}\t{}",
             entry.file_id,
-            entry.path,
+            entry.path.escape_default(),
             entry.fat.start,
             entry.fat.len()
         );
@@ -97,7 +94,7 @@ pub fn format_fpk(rom: &Rom<'_>, path: &str) -> Result<String, NdsError> {
         let _ = writeln!(
             out,
             "{}\t{:#x}\t{}",
-            entry.name,
+            entry.name.escape_default(),
             entry.offset,
             entry.data.len()
         );
@@ -119,14 +116,4 @@ pub fn format_sdat(rom: &Rom<'_>) -> Result<String, String> {
     let _ = writeln!(out, "wave_archives={}", sdat.wave_archives().len());
     let _ = writeln!(out, "streams={}", sdat.streams().len());
     Ok(out)
-}
-
-pub fn sample_save_slot_bytes() -> Result<Vec<u8>, String> {
-    let mut slot = SaveSlot::empty();
-    slot.header.play_time_bits = 0x1E | (0x15 << 6) | (0x04 << 12);
-    slot.payload[0..4].copy_from_slice(&0x1122_3344u32.to_le_bytes());
-    slot.payload[4..8].copy_from_slice(&0x5566_7788u32.to_le_bytes());
-    slot.payload[0x100..0x104].copy_from_slice(&0xCAFE_BABEu32.to_le_bytes());
-    slot.refresh_checksum();
-    slot.to_bytes().map_err(|err| format!("save error: {err}"))
 }

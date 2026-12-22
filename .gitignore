@@ -1,6 +1,7 @@
 /target/
-/fuzz/target/
-/fuzz/artifacts/
+*.nds
+*.sav
+*.mln
 *.profraw
 *.profdata
 *.log

@@ -29,16 +29,28 @@
 
 ## Install
 
-Build the tools with [Rust](https://rustup.rs):
+Each [release](https://github.com/FantasmaGlad/playdqmj1-reverse/releases) holds two Linux archives, for glibc 2.36 or later:
+
+| Processor | Archive |
+| :--- | :--- |
+| `x86_64` | `playdqmj1-reverse-linux-x86_64.tar.gz` |
+| `aarch64` | `playdqmj1-reverse-linux-aarch64.tar.gz` |
+
+Its notes give the commands that check the signature, the checksum and the provenance with the [release key](https://security.dqmj1.wiki). From source, on any system:
 
 ```sh
 cargo install --locked --git \
   https://github.com/FantasmaGlad/playdqmj1-reverse \
   dqmj1-extract dqmj1-inspect
-dqmj1-extract verify game.nds
 ```
 
-No game data is included: bring your own ROM.
+This command writes the battle tables that [playdqmj1-server](https://github.com/FantasmaGlad/playdqmj1-server) reads:
+
+```sh
+dqmj1-extract tables game.nds tables
+```
+
+Each tool prints its commands with `--help`. No game data is included: bring your own ROM.
 
 ## Security
 

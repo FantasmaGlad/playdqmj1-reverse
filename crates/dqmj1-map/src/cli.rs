@@ -9,12 +9,14 @@ usage: dqmj1-map facts <rom.nds> <map_dir>
        dqmj1-map check <map_dir> [--rom <rom.nds>]
        dqmj1-map images <rom.nds> <out_dir>
        dqmj1-map decode <rom.nds> <module>
+       dqmj1-map compare <rom.nds> <functions.txt>...
        dqmj1-map --help | --version
 
 facts    Find the functions of the European ROM and write <map_dir>/<module>/facts.json
 check    Refuse a map that breaks its schema or its rules, --rom also compares it with the ROM
-images   Write every module as it is in memory, and layout.txt
+images   Write every module as it is in memory, and layout.txt, for Ghidra
 decode   Print the instructions of a module, one per line
+compare  List every difference with the functions found by Ghidra
 
 Exit status: 0 on success, 1 on failure, 2 on wrong arguments.";
 
@@ -26,6 +28,7 @@ pub enum Command {
     Check { map: PathBuf, rom: Option<PathBuf> },
     Images { rom: PathBuf, out: PathBuf },
     Decode { rom: PathBuf, module: String },
+    Compare { rom: PathBuf, others: Vec<PathBuf> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,7 +72,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, UsageE
     if options.rom.is_some() && name != "check" {
         return Err(refused("--rom does not apply to"));
     }
-    if !["facts", "check", "images", "decode"]
+    if !["facts", "check", "images", "decode", "compare"]
         .map(Some)
         .contains(&name.to_str())
     {
@@ -96,6 +99,10 @@ fn command(name: &OsStr, words: &[OsString], options: Options) -> Option<Command
         ("decode", [rom, module]) => Command::Decode {
             rom: rom.into(),
             module: module.to_str()?.to_owned(),
+        },
+        ("compare", [rom, others @ ..]) if !others.is_empty() => Command::Compare {
+            rom: rom.into(),
+            others: others.iter().map(PathBuf::from).collect(),
         },
         _ => return None,
     })

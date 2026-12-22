@@ -1,8 +1,11 @@
+use std::collections::BTreeMap;
 use std::fmt::Write;
 
 use crate::MapError;
+use crate::compare::{Cause, Difference};
 use crate::decode::Mode;
 use crate::facts::{Facts, Span};
+use crate::image::Module;
 use crate::survey::{Evidence, Survey};
 
 pub fn counts(survey: &Survey<'_>, facts: &[Facts]) -> String {
@@ -31,6 +34,31 @@ pub fn counts(survey: &Survey<'_>, facts: &[Facts]) -> String {
         words.join(" ") + "\n"
     });
     lines.collect()
+}
+
+pub fn differences(differences: &[Difference]) -> String {
+    let mut counts: BTreeMap<(Module, Cause), usize> = BTreeMap::new();
+    let mut lines = Vec::new();
+    for Difference {
+        module,
+        cause,
+        address,
+        detail,
+    } in differences
+    {
+        *counts.entry((*module, *cause)).or_default() += 1;
+        if *cause != Cause::Same {
+            lines.push(format!(
+                "{module} {address:#010x} {}: {detail}",
+                cause.name()
+            ));
+        }
+    }
+    let counts = counts.into_iter();
+    lines.extend(
+        counts.map(|((module, cause), count)| format!("{count} {module} {}", cause.name())),
+    );
+    lines.join("\n") + "\n"
 }
 
 pub fn instructions(survey: &Survey<'_>, module: &str) -> Result<String, MapError> {

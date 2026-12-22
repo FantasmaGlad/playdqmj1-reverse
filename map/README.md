@@ -53,9 +53,24 @@ A jump into the middle of a function does not split it. A call that never return
 
 A span of `data` starts at an address that code or data refers to, and ends at the next one. Its end is not the proven size of an object. `unattributed` holds the rest: 2,040 bytes of the secure area, which contains two system calls among filler, and two-byte gaps that align Thumb functions.
 
-## Decoder
+## Two independent checks
 
 `crates/dqmj1-map/capstone/compare.py` compares the decoder with [capstone](https://www.capstone-engine.org) 5 on every word of every module, in both modes.
+
+Ghidra finds the functions a second time, with its own analysis:
+
+```bash
+dqmj1-map images eur.nds images
+analyzeHeadless . game -import images/arm9.bin \
+  -loader BinaryLoader -loader-baseAddr 0x02000000 \
+  -processor ARM:LE:32:v5t -scriptPath ghidra \
+  -preScript LoadModules.java images \
+  arm9 arm9-itcm arm9-dtcm overlay0 \
+  -postScript ExportFunctions.java overlay0.txt
+dqmj1-map compare eur.nds overlay0.txt
+```
+
+One run per overlay, and one for `arm7` at `0x02380000` with `arm7-wram` and `arm7-main`. `compare` takes the files of all runs and lists each difference with its cause and its address.
 
 ## References
 

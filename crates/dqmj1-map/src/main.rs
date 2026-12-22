@@ -6,8 +6,9 @@ use std::process::ExitCode;
 
 use dqmj1_map::check::{check, check_against};
 use dqmj1_map::cli::{self, Command};
+use dqmj1_map::compare::{compare, read_functions};
 use dqmj1_map::facts::Facts;
-use dqmj1_map::files::{facts_of, with_survey, write_facts, write_images};
+use dqmj1_map::files::{facts_of, read_text, with_survey, write_facts, write_images};
 use dqmj1_map::{MapError, report};
 use playdqmj1_core::nds::Region;
 
@@ -37,6 +38,11 @@ fn run(command: &Command) -> Result<String, Box<dyn Error>> {
         }
         Command::Decode { rom, module } => with_survey(rom, Region::Eur, |survey| {
             report::instructions(survey, module)
+        })?,
+        Command::Compare { rom, others } => with_survey(rom, Region::Eur, |survey| {
+            let texts = others.iter().map(|path| read_text(path));
+            let found = read_functions(&texts.collect::<Result<Vec<_>, _>>()?)?;
+            Ok(report::differences(&compare(survey, &found)))
         })?,
     })
 }

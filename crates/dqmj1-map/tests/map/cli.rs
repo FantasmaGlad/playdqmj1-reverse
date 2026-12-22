@@ -32,6 +32,10 @@ fn commands_take_exactly_their_arguments() -> TestResult {
             &["facts", "game.nds"],
             "wrong number of arguments for facts",
         ),
+        (
+            &["compare", "game.nds"],
+            "wrong number of arguments for compare",
+        ),
         (&["check", "map", "--rom"], "<rom.nds> is missing"),
         (
             &["check", "map", "--rom", "a", "--rom", "b"],

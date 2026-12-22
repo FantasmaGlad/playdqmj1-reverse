@@ -2,6 +2,7 @@ mod assembly;
 mod builder;
 mod check;
 mod cli;
+mod compare;
 mod decode;
 mod facts;
 mod json;

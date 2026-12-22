@@ -1,6 +1,7 @@
 use std::fs;
 
 use dqmj1_extract::ExtractError;
+use dqmj1_extract::output::discard;
 use dqmj1_extract::unpack::{UnpackOptions, unpack_rom_bytes};
 
 use crate::support::{RomBuilder, Scratch, TestResult, fpk, read_tree};
@@ -55,6 +56,20 @@ fn an_empty_or_absent_directory_is_filled_without_leftover() -> TestResult {
     let tree = read_tree(&scratch.join("empty"))?;
     assert_eq!(tree, read_tree(&scratch.join("absent/parent/out"))?);
     assert_eq!(read_tree(&scratch.join(""))?.len(), 2 * tree.len());
+    Ok(())
+}
+
+#[test]
+fn a_directory_that_cannot_be_removed_is_named() -> TestResult {
+    let scratch = Scratch::new("left")?;
+    let left = scratch.join("absent");
+    let message = discard(
+        left.clone(),
+        ExtractError::OutputNotEmpty(scratch.join("out")),
+    );
+    assert!(matches!(&message, ExtractError::LeftBehind { path, .. } if *path == left));
+    let expected = format!("not empty; {} could not be removed", left.display());
+    assert!(message.to_string().ends_with(&expected));
     Ok(())
 }
 

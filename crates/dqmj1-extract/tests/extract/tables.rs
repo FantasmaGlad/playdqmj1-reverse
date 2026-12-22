@@ -2,12 +2,32 @@ use std::path::Path;
 
 use dqmj1_extract::ExtractError;
 use dqmj1_extract::digest::sha256_hex;
-use dqmj1_extract::tables::{ARM9_BONUS_TABLE, MANIFEST, NITROFS_TABLES, write_tables_bytes};
+use dqmj1_extract::tables::{
+    ARM9_BONUS_TABLE, MANIFEST, NITROFS_TABLES, TablesReport, write_tables_bytes,
+};
 use playdqmj1_core::nds::{NdsError, Region, RegionProfile};
 
 use crate::support::{ARM9_RAM, RomBuilder, Scratch, TestResult, read_tree};
 
 const BONUSES: &[u8; 24] = b"twenty-four bonus bytes.";
+
+fn records(magic: &[u8], stride: usize) -> Vec<u8> {
+    let mut table = [magic, &[1, 0, 0, 0]].concat();
+    table.resize(table.len() + stride, magic[0]);
+    table
+}
+
+fn table(name: &str) -> Vec<u8> {
+    match name {
+        "TokugiDataTbl.bin" => vec![1; 40],
+        "ItemTbl.bin" => records(b"ITEM", 92),
+        "EnmyKindTbl.bin" => records(b"EKT\0", 136),
+        "BtlEnmyPrm.bin" => records(b"BEPT", 88),
+        "AbilityTbl.bin" => vec![2; 32 * 99],
+        "SkillTbl.bin" => records(b"SKIL", 240),
+        _ => vec![3; 8],
+    }
+}
 
 fn rom_with_tables() -> TestResult<RomBuilder> {
     let location = RegionProfile::from_game_code(*b"AJRP")?
@@ -19,7 +39,7 @@ fn rom_with_tables() -> TestResult<RomBuilder> {
         .resize(usize::try_from(location.ram_address - ARM9_RAM)?, 0);
     builder.arm9.extend_from_slice(BONUSES);
     for name in NITROFS_TABLES {
-        builder = builder.file(name, format!("content of {name}").as_bytes());
+        builder = builder.file(name, &table(name));
     }
     Ok(builder)
 }
@@ -41,10 +61,7 @@ fn the_directory_holds_the_nine_tables_and_their_manifest() -> TestResult {
     assert_eq!(tree.len(), 9);
     assert_eq!(tree[Path::new(ARM9_BONUS_TABLE)], BONUSES);
     for name in NITROFS_TABLES {
-        assert_eq!(
-            tree[Path::new(name)],
-            format!("content of {name}").as_bytes()
-        );
+        assert_eq!(tree[Path::new(name)], table(name));
     }
     assert_eq!(report.region, Region::Eur);
     let mut expected = format!(
@@ -62,6 +79,70 @@ fn the_directory_holds_the_nine_tables_and_their_manifest() -> TestResult {
     expected.push_str(&lines.join(",\n"));
     expected.push_str("\n  ]\n}\n");
     assert_eq!(manifest, expected);
+    Ok(())
+}
+
+#[test]
+fn the_manifest_names_the_region_of_the_rom() {
+    let report = TablesReport {
+        region: Region::Usa,
+        rom_sha256: "ab".to_owned(),
+        files: Vec::new(),
+    };
+    let expected = "{\n  \"region\": \"USA\",\n  \"rom_sha256\": \"ab\",\n";
+    assert!(report.to_json().starts_with(expected));
+}
+
+fn rom_with(name: &str, data: &[u8]) -> TestResult<RomBuilder> {
+    let mut builder = rom_with_tables()?;
+    for (known, content) in &mut builder.files {
+        if known == name {
+            *content = data.to_vec();
+        }
+    }
+    Ok(builder)
+}
+
+#[test]
+fn a_table_that_its_reader_refuses_writes_nothing() -> TestResult {
+    for refused in NITROFS_TABLES {
+        let cut = table(refused).split_last().map(|(_, cut)| cut.to_vec());
+        for data in [Vec::new(), cut.ok_or("empty")?, vec![0xEE; 7]] {
+            let scratch = Scratch::new("unreadable")?;
+            let err = refusal(&rom_with(refused, &data)?, &scratch)?;
+            assert!(
+                matches!(err, ExtractError::TableUnreadable { name, .. } if name == refused),
+                "{refused}: {err}"
+            );
+            assert!(
+                err.to_string()
+                    .starts_with(&format!("{refused} of the ROM is unreadable: "))
+            );
+            assert!(scratch.is_empty()?);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_table_without_a_record_writes_nothing() -> TestResult {
+    for empty in [
+        "ItemTbl.bin",
+        "EnmyKindTbl.bin",
+        "BtlEnmyPrm.bin",
+        "SkillTbl.bin",
+    ] {
+        let scratch = Scratch::new("no-record")?;
+        let mut header = table(empty)[..4].to_vec();
+        header.extend([0; 4]);
+        let err = refusal(&rom_with(empty, &header)?, &scratch)?;
+        assert!(
+            matches!(err, ExtractError::TableEmpty(name) if name == empty),
+            "{err}"
+        );
+        assert_eq!(err.to_string(), format!("{empty} of the ROM is empty"));
+        assert!(scratch.is_empty()?);
+    }
     Ok(())
 }
 

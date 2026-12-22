@@ -22,6 +22,7 @@ tables  Write the battle tables read by playdqmj1-server, and manifest.json
 unpack  Write every file of the ROM, --unpack-fpk adds the content of FPK archives
 
 <out_dir> must be absent or empty. It appears once every file is written.
+A run that is killed leaves .<out_dir>.partial-<pid> beside it, to be deleted by hand.
 Exit status: 0 on success, 1 on failure, 2 on wrong arguments.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]

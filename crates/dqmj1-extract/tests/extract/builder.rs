@@ -12,6 +12,9 @@ pub struct RomBuilder {
     pub game_code: [u8; 4],
     pub arm9: Vec<u8>,
     pub files: Vec<(String, Vec<u8>)>,
+    pub aliases: Vec<String>,
+    pub overlays: Vec<u8>,
+    pub banner: Vec<u8>,
 }
 
 impl RomBuilder {
@@ -20,6 +23,9 @@ impl RomBuilder {
             game_code: *b"AJRP",
             arm9: b"arm9 code".to_vec(),
             files: vec![("t.bin".to_owned(), b"TEST".to_vec())],
+            aliases: Vec::new(),
+            overlays: Vec::new(),
+            banner: Vec::new(),
         }
     }
 
@@ -43,7 +49,16 @@ impl RomBuilder {
             rom.extend_from_slice(data);
             allocations.extend(u32::try_from(rom.len())?.to_le_bytes());
         }
+        if let Some(last) = allocations.last_chunk::<8>().copied() {
+            allocations.extend(self.aliases.iter().flat_map(|_| last));
+        }
         put_section(&mut rom, 0x48, &allocations)?;
+        put_section(&mut rom, 0x50, &self.overlays)?;
+        if !self.banner.is_empty() {
+            let offset = u32::try_from(rom.len())?;
+            rom[0x68..0x6C].copy_from_slice(&offset.to_le_bytes());
+            rom.extend_from_slice(&self.banner);
+        }
         let logo = nds_crc16(&rom[0x0C0..0x15C]);
         rom[0x15C..0x15E].copy_from_slice(&logo.to_le_bytes());
         let header = nds_crc16(&rom[..0x15E]);
@@ -53,7 +68,8 @@ impl RomBuilder {
 
     fn name_table(&self) -> TestResult<Vec<u8>> {
         let mut table = vec![8, 0, 0, 0, 0, 0, 1, 0];
-        for (name, _) in &self.files {
+        let names = self.files.iter().map(|(name, _)| name);
+        for name in names.chain(&self.aliases) {
             table.push(u8::try_from(name.len())?);
             table.extend(name.bytes());
         }

@@ -1,5 +1,7 @@
+use std::fs;
 use std::path::Path;
 
+use dqmj1_extract::ExtractError;
 use dqmj1_extract::digest::sha256_hex;
 use dqmj1_extract::unpack::{UnpackOptions, unpack_rom_bytes};
 use dqmj1_extract::verify::verify_rom_bytes;
@@ -43,6 +45,42 @@ fn unpack_is_byte_deterministic() -> TestResult {
             .map(Vec::as_slice),
         Some(b"inner".as_slice())
     );
+    Ok(())
+}
+
+#[test]
+fn files_that_overlap_are_refused_before_anything_is_written() -> TestResult {
+    let mut builder = RomBuilder::new().file("big.bin", &vec![7; 0x8000]);
+    let scratch = Scratch::new("overlap")?;
+    unpack_rom_bytes(&builder.build()?, &scratch.join("once"), WITH_FPK)?;
+    fs::remove_dir_all(scratch.join("once"))?;
+    for index in 0..300 {
+        builder.aliases.push(format!("f{index}"));
+    }
+    let rom = builder.build()?;
+    for (options, copies) in [(WITH_FPK, 2), (UnpackOptions { unpack_fpk: false }, 1)] {
+        let refusal = unpack_rom_bytes(&rom, &scratch.join("out"), options);
+        assert!(matches!(
+            refusal,
+            Err(ExtractError::OutputTooLarge(limit)) if limit == copies * rom.len()
+        ));
+        assert!(scratch.is_empty()?);
+    }
+    Ok(())
+}
+
+#[test]
+fn an_archive_whose_members_overlap_is_refused() -> TestResult {
+    let mut archive = fpk(&[("a", &vec![1; 0x8000]), ("b", b""), ("c", b""), ("d", b"")])?;
+    let first = archive[8 + 32..8 + 40].to_vec();
+    for member in 1..4 {
+        archive[8 + 40 * member + 32..][..8].copy_from_slice(&first);
+    }
+    let rom = RomBuilder::new().file("a.map", &archive).build()?;
+    let scratch = Scratch::new("overlap-archive")?;
+    let refusal = unpack_rom_bytes(&rom, &scratch.join("out"), WITH_FPK);
+    assert!(matches!(refusal, Err(ExtractError::OutputTooLarge(_))));
+    assert!(scratch.is_empty()?);
     Ok(())
 }
 

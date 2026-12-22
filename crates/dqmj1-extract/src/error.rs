@@ -2,6 +2,7 @@ use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use playdqmj1_core::formats::FormatError;
 use playdqmj1_core::nds::{NdsError, Region};
 
 use crate::rom::MAX_ROM_BYTES;
@@ -16,10 +17,16 @@ pub enum ExtractError {
     RomTooLarge(PathBuf),
     BonusTableUnknown(Region),
     TableMissing(&'static str),
+    TableEmpty(&'static str),
+    TableUnreadable {
+        name: &'static str,
+        cause: FormatError,
+    },
     InvalidPath(String),
     Conflict(String),
     OutputUnnamed(PathBuf),
     OutputNotEmpty(PathBuf),
+    OutputTooLarge(usize),
     LeftBehind {
         path: PathBuf,
         cause: Box<ExtractError>,
@@ -47,12 +54,20 @@ impl fmt::Display for ExtractError {
                 region.code()
             ),
             Self::TableMissing(name) => write!(f, "the ROM holds no {name}"),
+            Self::TableEmpty(name) => write!(f, "{name} of the ROM is empty"),
+            Self::TableUnreadable { name, cause } => {
+                write!(f, "{name} of the ROM is unreadable: {cause}")
+            }
             Self::InvalidPath(path) => write!(f, "unsafe name in the ROM: {path:?}"),
             Self::Conflict(path) => write!(f, "two different files of the ROM are named {path:?}"),
             Self::OutputUnnamed(path) => {
                 write!(f, "{}: not the name of a directory", path.display())
             }
             Self::OutputNotEmpty(path) => write!(f, "{}: not empty", path.display()),
+            Self::OutputTooLarge(limit) => write!(
+                f,
+                "the files of the ROM overlap: together they exceed {limit} bytes"
+            ),
             Self::LeftBehind { path, cause } => {
                 write!(f, "{cause}; {} could not be removed", path.display())
             }

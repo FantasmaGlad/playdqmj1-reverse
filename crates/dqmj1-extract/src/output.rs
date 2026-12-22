@@ -8,19 +8,34 @@ use std::process;
 use crate::ExtractError;
 use crate::paths::safe_join;
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct FileSet<'a> {
     files: BTreeMap<String, &'a [u8]>,
     folded: HashSet<String>,
+    limit: usize,
+    size: usize,
 }
 
 impl<'a> FileSet<'a> {
+    pub fn within(limit: usize) -> Self {
+        Self {
+            files: BTreeMap::new(),
+            folded: HashSet::new(),
+            limit,
+            size: 0,
+        }
+    }
+
     pub fn add(&mut self, path: String, data: &'a [u8]) -> Result<(), ExtractError> {
         if self.files.get(&path) == Some(&data) {
             return Ok(());
         }
         if !self.folded.insert(path.to_lowercase()) {
             return Err(ExtractError::Conflict(path));
+        }
+        self.size = self.size.saturating_add(data.len());
+        if self.size > self.limit {
+            return Err(ExtractError::OutputTooLarge(self.limit));
         }
         self.files.insert(path, data);
         Ok(())
@@ -87,7 +102,7 @@ fn publish(work: &Path, target: &Path) -> Result<(), ExtractError> {
     fs::rename(work, target).map_err(ExtractError::at(target))
 }
 
-fn discard(work: PathBuf, cause: ExtractError) -> ExtractError {
+pub fn discard(work: PathBuf, cause: ExtractError) -> ExtractError {
     match fs::remove_dir_all(&work) {
         Ok(()) => cause,
         Err(_) => ExtractError::LeftBehind {

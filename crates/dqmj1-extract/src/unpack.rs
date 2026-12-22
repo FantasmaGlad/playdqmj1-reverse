@@ -34,7 +34,8 @@ pub fn unpack_rom_bytes(
     options: UnpackOptions,
 ) -> Result<UnpackReport, ExtractError> {
     let rom = Rom::parse(bytes)?;
-    let files = list_files(&rom, options)?;
+    let copies = if options.unpack_fpk { 2 } else { 1 };
+    let files = list_files(&rom, options, bytes.len().saturating_mul(copies))?;
     let manifest = describe(&files);
     files.write_to(out_dir, (MANIFEST, &manifest))?;
     Ok(UnpackReport {
@@ -51,8 +52,12 @@ pub fn unpack_rom_path(
     unpack_rom_bytes(&read_rom(rom_path)?, out_dir, options)
 }
 
-fn list_files<'a>(rom: &Rom<'a>, options: UnpackOptions) -> Result<FileSet<'a>, ExtractError> {
-    let mut files = FileSet::default();
+fn list_files<'a>(
+    rom: &Rom<'a>,
+    options: UnpackOptions,
+    limit: usize,
+) -> Result<FileSet<'a>, ExtractError> {
+    let mut files = FileSet::within(limit);
     files.add("arm9.bin".to_owned(), rom.arm9()?)?;
     files.add("arm7.bin".to_owned(), rom.arm7()?)?;
     for overlay in rom.arm9_overlays() {

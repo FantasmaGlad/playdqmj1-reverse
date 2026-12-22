@@ -36,7 +36,7 @@ def _seed(number: int) -> tuple[int, int]:
 class Roster:
     def __init__(self, image: RosterImage, driver: Driver):
         self._image, self.driver = image, driver
-        self.tables = RosterTables.read(driver)
+        self.tables = RosterTables.read(driver, image.tables)
         self.renew()
 
     def renew(self) -> None:
@@ -104,7 +104,20 @@ class Roster:
 
 
 SOURCES = {"bred": 12, "gifts": 8, "scouted": 2, "leftovers": 4}
-DUE = {"accepted": 26_441, "refused": 12_337, "gift_sheets": 818, "ranges": 408}
+DUE = {"accepted": 26_441, "refused": 12_337, "gift_sheets": 818, "ranges": 408, "species": 352, "groups": 194}
+TABLES = "tables"
+
+
+def play_tables(roster: Roster, only: str | None) -> Outcome:
+    tables, outcome = roster.tables, Outcome()
+    for kind, name, rows in (
+        ("species", "species", tables.species_rows), ("group", "groups", tables.point_rows),
+    ):
+        read = [f"{kind}-{id}" for id in range(len(rows))]
+        outcome.counts[name] += len(read) if only is None else read.count(only)
+    misread = tables.misread(roster.driver.ask)
+    outcome.divergences += [one for one in misread if only in (None, one.case)]
+    return outcome
 
 
 def play_roster(roster: Roster, source: str, part: int, only: str | None, narrate) -> Outcome:

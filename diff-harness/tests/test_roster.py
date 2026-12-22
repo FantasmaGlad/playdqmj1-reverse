@@ -1,8 +1,18 @@
+import struct
 import unittest
 
+from harness.battle.skills import rows
 from harness.roster.court import ACCEPTED, TeamCase, try_cases
 from harness.roster.monsters import Member
-from harness.roster.tables import RosterTables
+from harness.roster.tables import (
+    SKILL_SET_SIZE,
+    SPECIES_FIELDS,
+    SPECIES_SIZE,
+    TABLE_HEADER,
+    RosterTables,
+    point_rows,
+    species_rows,
+)
 
 REPLIES = {
     "species": "0,0,0,0,0,0,0,0,0 1,2,10,900,1200,5,5,5,5 2,8,11,9,9,9,9,9,9 3,8,12,9,9,9,9,9,9",
@@ -25,9 +35,61 @@ class FakeDriver:
         return self.replies
 
 
+def tables():
+    points = [row[:1] for row in rows(REPLIES["skillsets"])]
+    return RosterTables(REPLIES.__getitem__, rows(REPLIES["species"]), points)
+
+
+def record(size, **fields):
+    raw = bytearray(size)
+    for offset, value in fields.values():
+        raw[offset : offset + len(value)] = value
+    return bytes(raw)
+
+
+class RawTableTest(unittest.TestCase):
+    def test_the_species_and_the_points_are_read_in_the_tables_of_the_rom(self):
+        ceilings = struct.pack("<6H", 900, 1200, 1, 2, 3, 4)
+        species = record(
+            SPECIES_SIZE, number=(0, b"\x07"), family=(4, b"\x7f"), ceilings=(0x1C, ceilings),
+            group=(0x40, b"\x0a"),
+        )
+        found = species_rows(bytes(TABLE_HEADER + SPECIES_SIZE) + species)
+        self.assertEqual(found, [(0,) * 9, (7, 7, 10, 900, 1200, 1, 2, 3, 4)])
+        points = record(SKILL_SET_SIZE, points=(2, b"\x2c\x01"))
+        self.assertEqual(point_rows(bytes(TABLE_HEADER) + points), [(300,)])
+
+
+class MisreadTest(unittest.TestCase):
+    def misread(self, name, old, new):
+        replies = {**REPLIES, name: REPLIES[name].replace(old, new, 1)}
+        return tables().misread(replies.__getitem__)
+
+    def test_equal_tables_conform(self):
+        self.assertEqual(tables().misread(REPLIES.__getitem__), [])
+
+    def test_each_field_the_core_misreads_names_its_record(self):
+        for index, name in enumerate(SPECIES_FIELDS):
+            row = "1,2,10,900,1200,5,5,5,5".split(",")
+            wrong = [*row[:index], "77", *row[index + 1 :]]
+            (found,) = self.misread("species", ",".join(row), ",".join(wrong))
+            self.assertEqual(found.case, "species-1")
+            self.assertEqual([one.name for one in found.differences], [name])
+        (found,) = self.misread("skillsets", "100,1,", "99,1,")
+        self.assertEqual((found.case, found.text()), (
+            "group-1", "table: max points: expected 100, got 99"
+        ))
+
+    def test_a_record_lost_or_added_by_the_core_is_a_divergence(self):
+        last = " 3,8,12,9,9,9,9,9,9"
+        for new in ("", last * 2):
+            cases = [one.case for one in self.misread("species", last, new)]
+            self.assertEqual(cases, ["species-4" if new else "species-3"])
+
+
 class TablesTest(unittest.TestCase):
     def setUp(self):
-        self.tables = RosterTables(REPLIES.__getitem__)
+        self.tables = tables()
 
     def test_stats_are_bounded_by_the_highest_stat(self):
         self.assertEqual(self.tables.species[1].ceilings, (900, 999, 5, 5, 5, 5))

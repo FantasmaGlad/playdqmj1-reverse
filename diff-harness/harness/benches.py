@@ -21,7 +21,8 @@ VECTORS_PER_SHARD = 500
 SKILL = "skill"
 OWNERS = {
     "gift": "gifts", "story": "gifts", "scouted": "scouted", "leftover": "leftovers",
-    "lineage": "bred", "forged": "bred", "range": "bred",
+    "lineage": "bred", "forged": "bred", "range": "bred", "species": cases.TABLES,
+    "group": cases.TABLES,
 }
 
 Narrate = Callable[[str], None]
@@ -99,6 +100,9 @@ def _locate_member(case: str) -> Iterator[Shard]:
     source = OWNERS.get(case.split("-")[0])
     if source is None:
         raise Unavailable(f"roster has no case {case}")
+    if source == cases.TABLES:
+        yield Shard("roster", source, range(0), case)
+        return
     for part in range(cases.SOURCES[source]):
         yield Shard("roster", source, range(part, part + 1), case)
 
@@ -131,6 +135,8 @@ def _play_battles(shop: Workshop, shard: Shard, narrate: Narrate) -> Outcome:
 
 
 def _play_roster(shop: Workshop, shard: Shard, narrate: Narrate) -> Outcome:
+    if shard.part == cases.TABLES:
+        return cases.play_tables(shop.roster, shard.only)
     return cases.play_roster(shop.roster, shard.part, shard.numbers.start, shard.only, narrate)
 
 
@@ -203,13 +209,14 @@ BATTLES = Bench(
 )
 ROSTER = Bench(
     "roster",
-    "Monsters built by the game that a team may field, and forged ones it may not.",
-    lambda: (
+    "Monsters built by the game that a team may field, forged ones it may not, and the tables "
+    "that bound them.",
+    lambda: iter((Shard("roster", cases.TABLES, range(0)), *(
         Shard("roster", source, range(part, part + 1))
         for source, parts in cases.SOURCES.items() for part in range(parts)
-    ),
+    ))),
     _locate_member, _play_roster,
-    _plain(*cases.DUE), ("accepted", "refused", "ranges"), cases.DUE,
+    _plain(*cases.DUE), ("accepted", "refused", "ranges", "species", "groups"), cases.DUE,
 )
 BENCHES = {
     bench.name: bench for bench in (

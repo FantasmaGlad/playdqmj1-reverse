@@ -45,18 +45,22 @@ def _silenced(functions: Iterable[silence.Silenced]) -> list[str]:
     return [f"  not run {one.address:#010x}: {one.reason}" for one in functions]
 
 
-def _limits() -> list[str]:
+def _battle_limits() -> list[str]:
     return [
         *_silenced(silence.BATTLE), *(f"  imposed: {text}" for text in IMPOSED),
         *(f"  not compared: {text}" for text in NOT_COMPARED), *(f"  {text}" for text in COUNTED),
     ]
 
 
+def _roster_limits() -> list[str]:
+    return [*_silenced(silence.FIELD), *(f"  ruled: {text}" for text in RULED)]
+
+
 def _help() -> str:
     lines = ["benches:"]
     lines += [f"  {bench.name:<11}{bench.summary}" for bench in BENCHES.values()]
-    lines += ["", "limits of the battle benches:", *_limits(), "", "limits of the roster bench:"]
-    lines += [*_silenced(silence.FIELD), *(f"  ruled: {text}" for text in RULED)]
+    lines += ["", "limits of the battle benches:", *_battle_limits(), ""]
+    lines += ["limits of the roster bench:", *_roster_limits()]
     gaps = [bench for bench in BENCHES.values() if bench.gap]
     lines += ["", "known gaps of the core, whose cases and values are frozen:"]
     lines += [
@@ -173,7 +177,9 @@ def _replay(options: argparse.Namespace, materials: Materials) -> dict[str, Verd
 
 def _judge_benches(options: argparse.Namespace, materials: Materials) -> dict[str, Verdict]:
     if set(options.bench) & set(BATTLE_BENCHES):
-        print("\n".join(_limits()), flush=True)
+        print("\n".join(_battle_limits()), flush=True)
+    if "roster" in options.bench:
+        print("\n".join(_roster_limits()), flush=True)
     return (_replay if options.case else _run_all)(options, materials)
 
 

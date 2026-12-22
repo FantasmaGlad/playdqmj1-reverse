@@ -8,8 +8,8 @@ from harness.roster import cases
 from harness.roster.court import ACCEPTED, TeamCase
 from harness.roster.floor import Floor
 from harness.roster.monsters import NEWBORN, RATE_ROLLS, _Records
-from harness.roster.tables import Enemy, RosterTables
-from tests.test_roster import MEMBER, REPLIES
+from harness.roster.tables import Enemy
+from tests.test_roster import MEMBER, REPLIES, tables
 
 RATE_DRAW = 0x02001000
 
@@ -40,7 +40,7 @@ class FakeArena:
 
 class FloorTest(unittest.TestCase):
     def setUp(self):
-        self.tables = RosterTables(REPLIES.__getitem__)
+        self.tables = tables()
         self.tables.species[1] = self.tables.species[1]._replace(ceilings=(100,) * 6)
         self.tables.enemies.append(Enemy(4, 1, 21, (0, 0, 0)))
         self.floor = Floor(self.tables, FakeField(), FakeArena())
@@ -120,6 +120,17 @@ class RangeControlTest(unittest.TestCase):
     def test_a_part_does_not_depend_on_the_parts_played_before(self):
         roster = WornRoster(RangeDriver("1,1", "9,9"))
         self.assertEqual(play_bred(roster).notes, play_bred(roster).notes)
+
+    def test_the_tables_are_counted_and_judged_with_the_bench(self):
+        wrong = REPLIES | {"species": REPLIES["species"].replace("900", "950")}
+        for replies, cases_found in ((REPLIES, []), (wrong, ["species-1"])):
+            driver = SimpleNamespace(ask=replies.__getitem__)
+            roster = SimpleNamespace(tables=tables(), driver=driver)
+            outcome = cases.play_tables(roster, None)
+            self.assertEqual(outcome.counts, {"species": 4, "groups": 31})
+            self.assertEqual([one.case for one in outcome.divergences], cases_found)
+            self.assertEqual(+cases.play_tables(roster, "species-1").counts, {"species": 1})
+            self.assertEqual(+cases.play_tables(roster, "species-9").counts, {})
 
     def test_a_range_that_differs_reaches_the_verdict_of_the_bench(self):
         self.assertEqual(self.play().divergences, [])

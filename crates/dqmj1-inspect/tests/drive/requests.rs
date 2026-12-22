@@ -145,6 +145,28 @@ fn each_battle_generator_draws_from_its_own_state() -> Result<(), String> {
 }
 
 #[test]
+fn the_odds_of_a_scouting_are_asked_without_a_battle() -> Result<(), String> {
+    let replies = converse(&[
+        "share 60 100 0 400 400 400 100 200",
+        "share 60 100 1 400 400 400 100 200",
+        "share 60 100 0 400 400 400 100",
+        "roll 10000 0 5 9 1 2",
+        "roll 0 1 1 2 5 9",
+    ])?;
+    assert_eq!(replies[0], "share=500");
+    assert_eq!(replies[1], "share=250");
+    assert_eq!(replies[2], "error: missing scout attack");
+    let generators =
+        |reply: &str| ["solo", "synced"].map(|name| field(reply, name).map(str::to_owned));
+    assert_eq!(field(&replies[3], "succeeded"), Some("1"));
+    assert_eq!(generators(&replies[3])[1].as_deref(), Some("1:2"));
+    assert_eq!(field(&replies[4], "succeeded"), Some("0"));
+    assert_eq!(generators(&replies[4])[0].as_deref(), Some("1:2"));
+    assert_ne!(generators(&replies[4])[1].as_deref(), Some("5:9"));
+    Ok(())
+}
+
+#[test]
 fn a_request_without_an_end_stops_the_driver() {
     let sections = sections();
     let endless = "0".repeat((1 << 20) + 1);

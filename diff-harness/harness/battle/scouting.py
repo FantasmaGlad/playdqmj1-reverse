@@ -6,12 +6,13 @@ from functools import partial
 from random import Random
 from typing import NamedTuple
 
+from harness.battle import odds
 from harness.battle.match import Match
-from harness.battle.model import Battle, Fighter, Mode
+from harness.battle.model import Battle, Fighter, Mode, seed_words
 from harness.battle.rules.cast import Trait, attack, defend, fighter
 from harness.battle.rules.script import seed
 from harness.battle.vectors import Narrate, play_vectors, random_fighter, random_seed
-from harness.report import Difference, Divergence, Outcome
+from harness.report import Difference, Divergence, Outcome, compare
 
 PREY = 4
 RATE = 100
@@ -70,6 +71,8 @@ def _families(number: int) -> tuple[Fighter, ...]:
 
 
 ONE, THREE = (lambda _: (fighter(),)), (lambda _: (fighter(),) * 3)
+PLAIN_BATTLE = Battle(((fighter(),), (fighter(),)), Mode.SOLO)
+ODDS_VECTORS = 4_000
 SITUATIONS = {
     "ordinary": Situation(
         _directed(ONE, ONE), DIRECTED_VECTORS, lambda blows: max(blows, default=0) in ORDINARY_BLOW
@@ -100,6 +103,33 @@ SITUATIONS = {
 }
 
 
+def _play_share(match: Match, number: int, narrate: Narrate) -> tuple[Difference, ...]:
+    random = Random(f"share {number}")
+    max_hp = random.choice((random.randint(1, 999), random.randint(1, 9_999)))
+    asked = odds.ScoutOdds(
+        damage=random.choice((0, random.randint(1, 60), random.randint(1, 9_999))),
+        rate=random.choice((0, 255, *(random.randint(1, 254) for _ in range(4)))),
+        owned=random.choice((0, 0, random.randint(1, 99))), initial_hp=max_hp,
+        hp=random.randint(1, max_hp), max_hp=max_hp,
+        foe_attack=random.randint(0, 999), attack=random.randint(1, 999),
+    )
+    match.start(PLAIN_BATTLE)
+    narrate(str(asked))
+    expected = {"share": str(odds.share(match.stage.machine, asked))}
+    return compare(expected, match.driver.fields(f"share {' '.join(map(str, asked))}"))
+
+
+def _play_roll(match: Match, number: int, narrate: Narrate) -> tuple[Difference, ...]:
+    random = Random(f"roll {number}")
+    chance = random.choice((random.randint(0, 10_000), random.randint(9_890, 10_000)))
+    mode = random.choice(tuple(Mode))
+    start = random_seed(random)
+    match.start(replace(PLAIN_BATTLE, mode=mode, seed=start))
+    narrate(f"chance {chance}, mode {mode}, seed {start}")
+    request = f"roll {chance} {int(mode.synced)} {seed_words(mode, start)}"
+    return compare(odds.roll(match.stage.machine, chance), match.driver.fields(request))
+
+
 def _play_attempt(
     match: Match, number: int, narrate: Narrate, situation: Situation
 ) -> tuple[Difference, ...]:
@@ -114,9 +144,18 @@ def _play_attempt(
     return differences
 
 
+ODDS = {"share": _play_share, "roll": _play_roll}
+KINDS = {
+    **{kind: situation.count for kind, situation in SITUATIONS.items()},
+    **dict.fromkeys(ODDS, ODDS_VECTORS),
+}
+
+
 def play_situation(
     match: Match, kind: str, numbers: range, narrate: Narrate = lambda _: None
 ) -> Outcome:
+    if kind in ODDS:
+        return play_vectors(match, kind, ODDS[kind], numbers, narrate)
     situation = SITUATIONS[kind]
     play = partial(_play_attempt, situation=situation)
     outcome = play_vectors(match, kind, play, numbers, narrate)

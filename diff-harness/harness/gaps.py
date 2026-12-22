@@ -11,19 +11,28 @@ class Gap(NamedTuple):
     reason: str
     cases: Mapping[str, int]
 
+    def _changed(self, found: Counter[str]) -> set[str]:
+        names = self.cases.keys() | found.keys()
+        return {name for name in names if found[name] != self.cases.get(name, 0)}
+
     def changes(self, divergences: Iterable[Divergence]) -> Iterator[str]:
         found = tally(divergences)
-        for name in sorted(self.cases.keys() | found.keys()):
+        for name in sorted(self._changed(found)):
             known = self.cases.get(name, 0)
-            if found[name] != known:
-                yield f"{name}: {known} cases known to diverge, {found[name]} do"
+            yield f"{name}: {known} cases known to diverge, {found[name]} do"
+
+    def suspects(self, divergences: list[Divergence]) -> list[Divergence]:
+        changed = self._changed(tally(divergences))
+        return [one for one in divergences if changed & set(_names(one))]
+
+
+def _names(one: Divergence) -> Iterator[str]:
+    kind = one.case.partition(":")[0]
+    return (f"{kind} {difference.name}" for difference in one.differences)
 
 
 def tally(divergences: Iterable[Divergence]) -> Counter[str]:
-    return Counter(
-        f"{one.case.partition(':')[0]} {difference.name}"
-        for one in divergences for difference in one.differences
-    )
+    return Counter(name for one in divergences for name in _names(one))
 
 
 SCOUTING = Gap(

@@ -60,7 +60,7 @@ fn fighter(mut words: Words<'_>) -> Result<FighterSpec, String> {
     })
 }
 
-fn generators(words: &mut Words<'_>) -> Result<BattlePrng, String> {
+pub fn generators(words: &mut Words<'_>) -> Result<BattlePrng, String> {
     let [solo, solo_value, synced, synced_value] = words.numbers("seed")?;
     Ok(BattlePrng::new(
         PrngState::new(solo, solo_value),

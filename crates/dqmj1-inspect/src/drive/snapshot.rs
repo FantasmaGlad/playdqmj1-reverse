@@ -1,5 +1,6 @@
 use playdqmj1_core::sim::{
-    BattleLog, BattleState, BattleWinner, ChangeSource, Effect, LogEvent, MissCause, StatKind,
+    BattleLog, BattlePrng, BattleState, BattleWinner, ChangeSource, Effect, LogEvent, MissCause,
+    StatKind,
 };
 
 const MEMBER_SLOTS: [u8; 6] = [0, 1, 2, 4, 5, 6];
@@ -122,7 +123,11 @@ fn amounts(log: &BattleLog) -> String {
 }
 
 pub fn generators(state: &BattleState) -> String {
-    let (solo, synced) = (state.prng().solo, state.prng().synced);
+    prng(state.prng())
+}
+
+pub fn prng(prng: &BattlePrng) -> String {
+    let (solo, synced) = (prng.solo, prng.synced);
     format!(
         "solo={}:{} synced={}:{}",
         solo.counter, solo.value, synced.counter, synced.value

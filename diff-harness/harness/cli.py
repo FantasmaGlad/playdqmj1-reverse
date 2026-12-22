@@ -115,8 +115,10 @@ def _settle(
     print(f"{bench.name} {verdict.value} {headline} cpu={seconds:.1f}s", flush=True)
     for line in told:
         print(f"  {line}")
-    if verdict is not Verdict.KNOWN_GAP:
-        _show(outcome.divergences, options, bench.name)
+    unexpected = outcome.divergences
+    if whole and bench.gap:
+        unexpected = bench.gap.suspects(unexpected)
+    _show(unexpected, options, bench.name)
     return verdict
 
 

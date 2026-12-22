@@ -163,16 +163,14 @@ FORMULAS = Bench(
 )
 SCOUTING = Bench(
     "scouting",
-    "Whole scouting attempts, with critical, dodged, armed and metal body strikes.",
+    "Whole scouting attempts, then the share of a strike and the final roll on their own.",
     lambda: (
-        shard for kind, situation in scouting.SITUATIONS.items()
-        for shard in _spread("scouting", kind, situation.count, VECTORS_PER_SHARD)
+        shard for kind, count in scouting.KINDS.items()
+        for shard in _spread("scouting", kind, count, VECTORS_PER_SHARD)
     ),
-    _numbered("scouting", {
-        kind: situation.count for kind, situation in scouting.SITUATIONS.items()
-    }),
+    _numbered("scouting", scouting.KINDS),
     _play_scouting, _plain("vectors"),
-    {"vectors": sum(situation.count for situation in scouting.SITUATIONS.values())},
+    {"vectors": sum(scouting.KINDS.values())},
     SCOUTING_GAP,
 )
 RULE_BOOK = Bench(

@@ -1,6 +1,7 @@
 import unittest
 from collections import Counter
 from types import SimpleNamespace
+from unittest import mock
 
 from harness.battle import scouting
 from harness.battle.rules.cast import Trait
@@ -47,6 +48,16 @@ class ScoutingTest(unittest.TestCase):
         match = FakeMatch("-70")
         scouting.play_situation(match, "wounded", range(1))
         self.assertEqual((len(match.turns), len(match.attempts)), (1, 1))
+
+    def test_the_share_and_the_roll_are_compared_on_their_own(self):
+        for kind, name in (("share", "share"), ("roll", "succeeded")):
+            for answer, divergences in (("7", 0), ("8", 1)):
+                match = mock.MagicMock(counts=Counter())
+                match.driver.fields.return_value = {name: answer}
+                with mock.patch.object(scouting, "odds") as game:
+                    game.share.return_value, game.roll.return_value = 7, {name: "7"}
+                    outcome = scouting.play_situation(match, kind, range(1))
+                self.assertEqual(len(outcome.divergences), divergences)
 
     def test_no_random_scout_acts_twice(self):
         attempts = map(scouting.SITUATIONS["random"].attempts, range(200))

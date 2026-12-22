@@ -21,7 +21,8 @@ IMPOSED = (
     "The skill of the turn before (combatant +0x1A2) is written by the bench after each turn.",
     "Every fighter has an empty name and the species 0.",
     "The memory the bench does not load holds zero, as when a console starts: a network battle "
-    "has no limit of turns and no banned skill (0x0208DEE4).",
+    "has no limit of turns and no banned skill (0x0208DEE4). The hardware divider (0x04000280) "
+    "answers zero, and only the length of a vector of the scene reads it (0x0203EAC8).",
 )
 NOT_COMPARED = (
     "The draws that the animations of a solo battle make between two draws of the rules. No "

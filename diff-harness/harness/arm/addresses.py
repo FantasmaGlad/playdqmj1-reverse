@@ -43,6 +43,8 @@ class Routine(IntEnum):
     CHOOSE_SKILL = 0x022045D0
     SCORE_SKILL = 0x02204B44
     SCOUT_SETTLED = 0x021BED80
+    SCOUT_SHARE = 0x021A81AC
+    SCOUT_ROLL = 0x021A863C
     ANNOUNCE = 0x02035D04
     SETTLE_BATTLE = 0x021AB478
 
@@ -138,6 +140,7 @@ class Battle(IntEnum):
     SCOUT_GAUGE = 0x120
     SCOUT_SUCCESS = 0x128
     SPEED = 0x130
+    SCOUT_MOOD = 0x138
     MACHINE_STATES = 0x158
     MACHINE_STATE = 0x17A
     PLAN_STATE = 0x17C
@@ -151,6 +154,7 @@ class Combatant(IntEnum):
     STANDING = 0x82
     LEVEL = 0x85
     HP = 0x96
+    MAX_HP = 0x98
     MP = 0x9A
     ATTACK = 0x9E
     DEFENSE = 0xA0

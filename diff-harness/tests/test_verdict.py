@@ -113,6 +113,13 @@ class KnownGapTest(unittest.TestCase):
             self.assertEqual(code, cli.DIVERGES)
             self.assertIn(f"case hp: 2 cases known to diverge, {len(broken)} do", output)
 
+    def test_a_changed_gap_shows_the_cases_of_the_change_only(self):
+        known, new = (Difference("hp", "1", "2"),), (Difference("mp", "1", "2"),)
+        found = [Divergence(f"case:{number}", "", known) for number in range(2)]
+        self.assertEqual(GAP.suspects(found), [])
+        found.append(Divergence("case:2", "", new))
+        self.assertEqual([one.case for one in GAP.suspects(found)], ["case:2"])
+
     def test_a_gap_in_another_field_or_kind_is_a_change(self):
         for case, name in (("case:1", "mp"), ("other:1", "hp"), ("case:1", "run")):
             wrong = (Difference("hp", "1", "2"),), (Difference(name, "1", "2"),)

@@ -3,6 +3,7 @@ mod catalog;
 mod listing;
 mod primitives;
 mod roster;
+mod scouting;
 mod snapshot;
 mod words;
 
@@ -69,6 +70,8 @@ fn answer(request: &str, catalog: &mut Catalog<'_>, arena: &mut Arena) -> Result
         "choose" => arena.choose(words, catalog),
         "score" => arena.score(words, catalog),
         "scout" => arena.scout(words, catalog),
+        "share" => scouting::share(words),
+        "roll" => scouting::roll(words),
         "draws" => primitives::draws(words),
         "save" => primitives::save_slot(words),
         "slot" => primitives::read_slot(words),

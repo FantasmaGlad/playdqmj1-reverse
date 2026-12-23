@@ -291,6 +291,24 @@ fn a_function_hidden_after_a_jump_over_its_prologue_is_found() {
 }
 
 #[test]
+fn a_prologue_that_leads_to_no_instruction_hides_no_function() {
+    let words = [
+        PUSH,
+        call(BASE + 4, BASE + 12),
+        POP,
+        0xE92D_4010,
+        CLEAR_R4,
+        jump(BASE + 20, BASE + 32),
+        0xE92D_4010,
+        0xFFFF_FFFF,
+        0xE1A0_0004,
+        0xE8BD_8010,
+    ];
+    let expected = [(0, 12, Evidence::Entry), (12, 28, Evidence::Call)];
+    assert_eq!(found(&words), expected);
+}
+
+#[test]
 fn code_that_runs_into_a_called_function_is_one_of_its_own() {
     let swap = 0xE021_1003;
     let words = [PUSH, call(BASE + 4, BASE + 20), POP, swap, swap, PUSH, POP];

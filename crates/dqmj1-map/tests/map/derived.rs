@@ -91,10 +91,9 @@ fn a_distance_between_two_addresses_is_no_address() -> TestResult {
         literal(3, BASE + 4, BASE + POOL + 4),
         0xE042_0003,
         STORE_R1_AT_R0,
-        STORE_R1_AT_R2,
-        0xE583_2000,
+        0xE583_1000,
     ];
-    assert_eq!(found(&words)?, (vec![FIRST], vec![FIRST, SECOND]));
+    assert_eq!(found(&words)?, (vec![FIRST], vec![SECOND]));
     Ok(())
 }
 
@@ -125,6 +124,7 @@ fn a_base_that_is_written_back_stays_in_the_table() -> TestResult {
     for (load, read, write) in [
         (0xE492_1004, FIRST, FIRST + 4),
         (0xE8B2_000A, FIRST, FIRST + 8),
+        (0xE692_1003, FIRST, FIRST),
         (0xE932_000A, FIRST - 8, FIRST - 8),
     ] {
         let found = found(&[load, STORE_R1_AT_R2])?;

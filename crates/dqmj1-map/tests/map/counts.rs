@@ -4,7 +4,9 @@ use dqmj1_map::image::{Image, Module};
 use dqmj1_map::report::counts;
 use dqmj1_map::survey::{Evidence, Seed, Survey, survey};
 
-use crate::assembly::{POP, PUSH, RETURN, STORE_R1_AT_R0, bytes, call, literal, literal_if_equal};
+use crate::assembly::{
+    CLEAR_R0, POP, PUSH, RETURN, STORE_R1_AT_R0, bytes, call, jump, literal, literal_if_equal,
+};
 use crate::facts::BASE;
 
 fn counted(words: &[u32]) -> String {
@@ -91,4 +93,13 @@ fn an_access_that_names_a_table_is_not_counted() {
     let report = counted(&words);
     let stores = "arm9 stores through_argument=0 ";
     assert!(report.contains(stores), "{report}");
+}
+
+#[test]
+fn bytes_that_no_path_reaches_are_counted() {
+    let hidden = [PUSH, jump(BASE + 4, BASE + 16), 7, CLEAR_R0, POP];
+    let report = counted(&hidden);
+    assert!(report.contains(" unreached=8 "), "{report}");
+    let report = counted(&[PUSH, CLEAR_R0, POP]);
+    assert!(report.contains(" unreached=0 "), "{report}");
 }

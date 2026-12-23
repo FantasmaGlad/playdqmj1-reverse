@@ -107,6 +107,17 @@ A register alone proves nothing inside the ranges of the game, which reaches som
 
 Closed layers stay `unknown` when nothing in them names the game: the wireless and the backup memory, which resemble samples of the kit, and the display layers. So do the functions of `overlay2` that belong to one of several online libraries, without a sign of which.
 
+`ghidra/ExportPseudocode.java` writes the raw pseudocode of the functions of the game, one file each, without comments, strings or readable characters:
+
+```bash
+analyzeHeadless . game -import images/arm9.bin \
+  -loader BinaryLoader -loader-baseAddr 0x02000000 \
+  -processor ARM:LE:32:v5t -scriptPath ghidra \
+  -preScript LoadModules.java images \
+  arm9 arm9-itcm arm9-dtcm overlay1 \
+  -postScript ExportPseudocode.java map code overlay1
+```
+
 ## Status
 
 `status.json` gives the status of each function and the revision of [playdqmj1-core](https://github.com/FantasmaGlad/playdqmj1-core) that `Cargo.lock` pins. Every function is `located`. `check` refuses a status that the map does not prove, and a revision other than the pinned one.

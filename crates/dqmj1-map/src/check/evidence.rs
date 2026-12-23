@@ -74,7 +74,7 @@ fn judge(ledger: &Ledger<'_>, note: &Note, claims: &mut Claims) -> Result<Vec<Ke
         side(note, Side::Game)?;
         return Ok(Vec::new());
     }
-    let Citation { sentence, places } = cite(evidence);
+    let Citation { sentence, places } = cite(evidence)?;
     let places = if sentence.starts_with("Reaches the ") {
         Vec::new()
     } else {
@@ -125,7 +125,7 @@ fn side(note: &Note, found: Side) -> Proof {
 }
 
 fn table_entry(ledger: &Ledger<'_>, note: &Note) -> Result<Option<Key>, String> {
-    let cited = cite(&note.summary);
+    let cited = cite(&note.summary)?;
     let mut places = Vec::new();
     for place in &cited.places {
         let in_memory = ledger.is_in_memory(place.address);

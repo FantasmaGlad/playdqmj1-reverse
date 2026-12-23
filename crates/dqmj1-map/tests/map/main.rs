@@ -12,6 +12,7 @@ mod evidence;
 mod facts;
 mod json;
 mod origins;
+mod overlays;
 mod pair;
 mod passing;
 mod pseudocode;

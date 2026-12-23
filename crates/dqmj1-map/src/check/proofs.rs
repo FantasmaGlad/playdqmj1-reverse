@@ -1,9 +1,15 @@
 use super::ledger::{Key, Ledger};
 use crate::facts::Place;
+use crate::image::Module;
 
 const APART_IN_THE_GAME: usize = 7;
 const APART_IN_THE_KIT: usize = 12;
 const TRIVIAL_BYTES: u32 = 8;
+const SCRIPT_RUNNERS: [Key; 3] = [
+    (Module::Overlay0, 0x021C_0D70),
+    (Module::Overlay0, 0x021C_9824),
+    (Module::Overlay0, 0x021C_AD7C),
+];
 const NOT_OF_THE_GAME: &str = "the function it cites is not of the game";
 const UNUSED: &str = "it does not use the data";
 const CITED_UNUSED: &str = "the function it cites does not use it";
@@ -41,7 +47,7 @@ fn prove_by_use(ledger: &Ledger<'_>, own: Key, sentence: &str, places: &[Key]) -
         (
             "@, a function of the game, calls it, and it works on the record of the event scripts, 0x10c bytes per thread at the offset 0x470.",
             [caller],
-        ) => called(ledger, *caller, own),
+        ) => run_by_script(ledger, own, *caller),
         ("Uses the variable at @, as @ does, a function of the game.", [data, user]) => {
             reads(*data)
                 .and_then(|()| used_by_game(ledger, *data, *user))
@@ -68,6 +74,14 @@ fn prove_by_use(ledger: &Ledger<'_>, own: Key, sentence: &str, places: &[Key]) -
         ("Lies among the data of the game, which no function of the kit reaches.", []) => kept(own),
         _ => return None,
     })
+}
+
+fn run_by_script(ledger: &Ledger<'_>, own: Key, caller: Key) -> Proof {
+    require(
+        SCRIPT_RUNNERS.contains(&caller) && own.0 == caller.0,
+        "the function it cites does not run the scripts",
+    )?;
+    called(ledger, caller, own)
 }
 
 fn called(ledger: &Ledger<'_>, caller: Key, target: Key) -> Proof {

@@ -85,6 +85,22 @@ jobs:
           tar -xzf "$tmp/deny.tgz" -C "$tmp" "$package/cargo-deny"
           "$tmp/$package/cargo-deny" --all-features --locked check
 
+  map:
+    name: map
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Check the map of the ROM without the ROM
+        run: cargo run --locked --package dqmj1-map -- check map
+
   python:
     name: python
     runs-on: ubuntu-24.04
@@ -221,7 +237,7 @@ jobs:
     name: ci result
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    needs: [fmt, clippy, test, deny, python, release-scripts, archive, workflow-lint, codeql]
+    needs: [fmt, clippy, test, deny, map, python, release-scripts, archive, workflow-lint, codeql]
     if: always()
     steps:
       - name: Require every job to succeed
@@ -230,6 +246,6 @@ jobs:
         run: |
           set -euo pipefail
           jq -e '
-            keys == ["archive", "clippy", "codeql", "deny", "fmt", "python", "release-scripts", "test", "workflow-lint"] and
+            keys == ["archive", "clippy", "codeql", "deny", "fmt", "map", "python", "release-scripts", "test", "workflow-lint"] and
             all(.[]; .result == "success")
           ' <<< "$RESULTS"

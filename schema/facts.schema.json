@@ -1,0 +1,224 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Facts read from one module of the ROM",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "module",
+    "image",
+    "functions",
+    "data",
+    "unattributed"
+  ],
+  "properties": {
+    "schema": {
+      "const": 1
+    },
+    "module": {
+      "$ref": "#/$defs/module"
+    },
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "region",
+        "sha256",
+        "address",
+        "size",
+        "zeroed"
+      ],
+      "properties": {
+        "region": {
+          "const": "eur"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "address": {
+          "$ref": "#/$defs/address"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "zeroed": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "functions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/function"
+      }
+    },
+    "data": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/span"
+      }
+    },
+    "unattributed": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/span"
+      }
+    }
+  },
+  "$defs": {
+    "address": {
+      "type": "string",
+      "pattern": "^0x[0-9a-f]{8}$"
+    },
+    "module": {
+      "enum": [
+        "arm9",
+        "arm9-itcm",
+        "arm9-dtcm",
+        "overlay0",
+        "overlay1",
+        "overlay2",
+        "arm7",
+        "arm7-wram",
+        "arm7-main"
+      ]
+    },
+    "place": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "module",
+        "address"
+      ],
+      "properties": {
+        "module": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/module"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "address": {
+          "$ref": "#/$defs/address"
+        }
+      },
+      "description": "module is null when several overlays may hold the address"
+    },
+    "function": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "address",
+        "size",
+        "mode",
+        "signature",
+        "calls",
+        "indirect_calls",
+        "reads",
+        "writes",
+        "regions"
+      ],
+      "properties": {
+        "address": {
+          "$ref": "#/$defs/address"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "mode": {
+          "enum": [
+            "arm",
+            "thumb"
+          ]
+        },
+        "signature": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "calls": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/place"
+          },
+          "uniqueItems": true
+        },
+        "indirect_calls": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/address"
+          },
+          "uniqueItems": true
+        },
+        "reads": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/place"
+          },
+          "uniqueItems": true,
+          "description": "Data loaded from, pointers stored, returned or passed to a function that uses them. A table is named by its literal when the offset is unknown. Incomplete: a base received as an argument, reloaded from the stack, loaded from memory or returned by a call is not followed. An indirect call counts every pointer left in r0 to r3, and a function whose callers are not all known counts the pointer left in r0."
+        },
+        "writes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/place"
+          },
+          "uniqueItems": true,
+          "description": "Data stored to. A table is named by its literal when the offset is unknown, and a store with an index names the address held by its base. Incomplete: a base received as an argument, reloaded from the stack, loaded from memory or returned by a call is not followed."
+        },
+        "regions": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [],
+          "properties": {
+            "jpn": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "address",
+                "size",
+                "signature"
+              ],
+              "properties": {
+                "address": {
+                  "$ref": "#/$defs/address"
+                },
+                "size": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "signature": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "span": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "address",
+        "size"
+      ],
+      "properties": {
+        "address": {
+          "$ref": "#/$defs/address"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    }
+  }
+}

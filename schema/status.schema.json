@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Status of every function, computed from the evidence",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "core_revision",
+    "entries"
+  ],
+  "properties": {
+    "schema": {
+      "const": 1
+    },
+    "core_revision": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "entries": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/entry"
+      }
+    }
+  },
+  "$defs": {
+    "address": {
+      "type": "string",
+      "pattern": "^0x[0-9a-f]{8}$"
+    },
+    "module": {
+      "enum": [
+        "arm9",
+        "arm9-itcm",
+        "arm9-dtcm",
+        "overlay0",
+        "overlay1",
+        "overlay2",
+        "arm7",
+        "arm7-wram",
+        "arm7-main"
+      ]
+    },
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "module",
+        "address",
+        "value"
+      ],
+      "properties": {
+        "module": {
+          "$ref": "#/$defs/module"
+        },
+        "address": {
+          "$ref": "#/$defs/address"
+        },
+        "value": {
+          "enum": [
+            "located",
+            "read",
+            "traced",
+            "written",
+            "proven"
+          ]
+        }
+      }
+    }
+  }
+}

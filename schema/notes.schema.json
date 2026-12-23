@@ -1,0 +1,129 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Notes written by a person on one module of the ROM",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "module",
+    "entries"
+  ],
+  "properties": {
+    "schema": {
+      "const": 1
+    },
+    "module": {
+      "$ref": "#/$defs/module"
+    },
+    "entries": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/note"
+      }
+    }
+  },
+  "$defs": {
+    "address": {
+      "type": "string",
+      "pattern": "^0x[0-9a-f]{8}$"
+    },
+    "module": {
+      "enum": [
+        "arm9",
+        "arm9-itcm",
+        "arm9-dtcm",
+        "overlay0",
+        "overlay1",
+        "overlay2",
+        "arm7",
+        "arm7-wram",
+        "arm7-main"
+      ]
+    },
+    "note": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "address",
+        "id",
+        "kind",
+        "origin",
+        "summary"
+      ],
+      "properties": {
+        "address": {
+          "$ref": "#/$defs/address"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{2,63}$"
+        },
+        "kind": {
+          "enum": [
+            "function",
+            "table",
+            "variable",
+            "format",
+            "rule"
+          ]
+        },
+        "origin": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "value",
+            "evidence"
+          ],
+          "properties": {
+            "value": {
+              "enum": [
+                "game",
+                "sdk",
+                "library",
+                "unknown"
+              ]
+            },
+            "evidence": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 280
+        },
+        "inputs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "outputs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "draws": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "core": {
+          "type": "string",
+          "pattern": "^crates/[a-z0-9_/-]+\\.rs::[A-Za-z0-9_:]+$"
+        },
+        "bench": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
+}

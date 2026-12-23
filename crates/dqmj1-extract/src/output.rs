@@ -27,15 +27,15 @@ impl<'a> FileSet<'a> {
     }
 
     pub fn add(&mut self, path: String, data: &'a [u8]) -> Result<(), ExtractError> {
+        self.size = self.size.saturating_add(data.len());
+        if self.size > self.limit {
+            return Err(ExtractError::OutputTooLarge(self.limit));
+        }
         if self.files.get(&path) == Some(&data) {
             return Ok(());
         }
         if !self.folded.insert(path.to_lowercase()) {
             return Err(ExtractError::Conflict(path));
-        }
-        self.size = self.size.saturating_add(data.len());
-        if self.size > self.limit {
-            return Err(ExtractError::OutputTooLarge(self.limit));
         }
         self.files.insert(path, data);
         Ok(())

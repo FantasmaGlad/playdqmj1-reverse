@@ -3,7 +3,7 @@ use std::path::Path;
 
 use dqmj1_extract::ExtractError;
 use dqmj1_extract::digest::sha256_hex;
-use dqmj1_extract::unpack::{UnpackOptions, unpack_rom_bytes};
+use dqmj1_extract::unpack::{MANIFEST, UnpackOptions, unpack_rom_bytes};
 use dqmj1_extract::verify::verify_rom_bytes;
 use playdqmj1_core::nds::Region;
 
@@ -45,6 +45,56 @@ fn unpack_is_byte_deterministic() -> TestResult {
             .map(Vec::as_slice),
         Some(b"inner".as_slice())
     );
+    Ok(())
+}
+
+fn overlay(id: u8) -> [u8; 32] {
+    let mut entry = [0; 32];
+    entry[0] = id;
+    entry[24] = id + 1;
+    entry
+}
+
+#[test]
+fn every_byte_of_the_rom_is_written_under_its_name() -> TestResult {
+    let archive = fpk(&[("a.txt", b"inner a"), ("b.txt", b"other inner b")])?;
+    let mut builder = RomBuilder::new()
+        .file("o0", b"overlay")
+        .file("o1", b"overlay one")
+        .file("o2", b"the overlay two")
+        .file("m.fpk", &archive);
+    builder.overlays = [0, 1, 2].map(overlay).concat();
+    let expected: [(&str, &[u8]); 12] = [
+        ("arm7.bin", b"arm7 code"),
+        ("arm9.bin", b"arm9 code"),
+        ("fpk/m.fpk/a.txt", b"inner a"),
+        ("fpk/m.fpk/b.txt", b"other inner b"),
+        ("nitrofs/m.fpk", &archive),
+        ("nitrofs/o0", b"overlay"),
+        ("nitrofs/o1", b"overlay one"),
+        ("nitrofs/o2", b"the overlay two"),
+        ("nitrofs/t.bin", b"TEST"),
+        ("overlays/arm9_overlay_0000.bin", b"overlay"),
+        ("overlays/arm9_overlay_0001.bin", b"overlay one"),
+        ("overlays/arm9_overlay_0002.bin", b"the overlay two"),
+    ];
+    let scratch = Scratch::new("content")?;
+    let report = unpack_rom_bytes(&builder.build()?, &scratch.join("out"), WITH_FPK)?;
+    let mut tree = read_tree(&scratch.join("out"))?;
+    let manifest = tree.remove(Path::new(MANIFEST)).ok_or("manifest")?;
+    let written = tree.iter().map(|(path, data)| (path.as_path(), &data[..]));
+    let wanted = expected.map(|(path, data)| (Path::new(path), data));
+    assert_eq!(written.collect::<Vec<_>>(), wanted);
+    let lines = expected.map(|(path, data)| {
+        let digest = sha256_hex(data);
+        format!("{digest}\t{}\t{path}\n", data.len())
+    });
+    assert_eq!(String::from_utf8(manifest)?, lines.concat());
+    assert_eq!(
+        report.manifest_sha256,
+        sha256_hex(lines.concat().as_bytes())
+    );
+    assert_eq!(report.files_written, expected.len());
     Ok(())
 }
 
@@ -91,5 +141,28 @@ fn the_same_file_twice_in_an_archive_is_written_once() -> TestResult {
     let scratch = Scratch::new("twice")?;
     let report = unpack_rom_bytes(&rom, &scratch.join("out"), WITH_FPK)?;
     assert_eq!(report.files_written, 5);
+    Ok(())
+}
+
+#[test]
+fn a_file_repeated_beyond_the_size_of_the_rom_is_refused() -> TestResult {
+    let mut members = vec![("same", &b""[..]); 64];
+    let data = vec![1; 0x8000];
+    members[0].1 = &data;
+    let mut archive = fpk(&members)?;
+    let first = archive[8 + 32..8 + 40].to_vec();
+    for member in 1..members.len() {
+        archive[8 + 40 * member + 32..][..8].copy_from_slice(&first);
+    }
+    let mut builder = RomBuilder::new().file("a.map", &archive);
+    let scratch = Scratch::new("repeated")?;
+    let refusal = unpack_rom_bytes(&builder.build()?, &scratch.join("out"), WITH_FPK);
+    assert!(matches!(refusal, Err(ExtractError::OutputTooLarge(_))));
+
+    builder.files = vec![("a.map".to_owned(), fpk(&[("same", &data)])?)];
+    builder.aliases = vec!["a.map".to_owned(); 64];
+    let refusal = unpack_rom_bytes(&builder.build()?, &scratch.join("out"), WITH_FPK);
+    assert!(matches!(refusal, Err(ExtractError::OutputTooLarge(_))));
+    assert!(scratch.is_empty()?);
     Ok(())
 }

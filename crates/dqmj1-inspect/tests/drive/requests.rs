@@ -2,7 +2,7 @@ use std::io::Cursor;
 
 use dqmj1_inspect::drive::serve;
 
-use crate::arena::{SKILL_COUNT, TURN, converse, duel, field, sections};
+use crate::arena::{SKILL_COUNT, TURN, converse, converse_with, duel, field, sections};
 
 #[test]
 fn a_turn_reports_every_fighter_and_both_generators() -> Result<(), String> {
@@ -74,6 +74,7 @@ fn a_faulty_request_is_answered_and_the_next_one_served() -> Result<(), String> 
         ("table arm9 00", "error: table arm9 cannot be replaced"),
         ("draws game 1 2 5000", "error: 5000 draws, at most 4096"),
         ("draws dice 1 2 1", "error: unknown generator dice"),
+        ("draws dice 1 2 0", "error: unknown generator dice"),
         ("section overlay9", "error: no section overlay9"),
         ("slot 00", "error: slot shorter than its checksum range"),
     ] {
@@ -95,6 +96,22 @@ fn a_refused_table_leaves_the_former_one() -> Result<(), String> {
     let replies = converse(&[&format!("table DamageTbl.bin {digits}"), "skills"])?;
     assert_eq!(replies[0], "ok");
     assert!(replies[1].starts_with("0,0,0,2,0 250,0,0,0,0 0,"));
+    Ok(())
+}
+
+#[test]
+fn a_replaced_table_of_items_is_read_by_every_request() -> Result<(), String> {
+    let mut sections = sections();
+    sections.extend([
+        ("EnmyKindTbl.bin", b"EKT\0\0\0\0\0".to_vec()),
+        ("BtlEnmyPrm.bin", b"BEPT\0\0\0\0".to_vec()),
+        ("AbilityTbl.bin", vec![0; 32 * 99]),
+        ("SkillTbl.bin", b"SKIL\0\0\0\0".to_vec()),
+        ("bonuses", vec![0; 24]),
+    ]);
+    let empty = "table ItemTbl.bin 4954454d00000000";
+    let replies = converse_with(&sections, &["items", empty, "items"])?;
+    assert_eq!(replies, ["0,0,0,0", "ok", ""]);
     Ok(())
 }
 
@@ -175,20 +192,22 @@ fn the_odds_of_a_scouting_are_asked_without_a_battle() -> Result<(), String> {
 fn a_request_without_an_end_stops_the_driver() {
     let sections = sections();
     let endless = "0".repeat((1 << 20) + 1);
-    let served = serve(
-        |name| {
-            sections
-                .get(name)
-                .map(Vec::as_slice)
-                .ok_or_else(String::new)
-        },
-        Cursor::new(endless),
-        Vec::new(),
-    );
-    assert_eq!(
-        served,
-        Err("request without an end within 1048576 bytes".to_owned())
-    );
+    for (requests, refusal) in [
+        (endless, "request without an end within 1048576 bytes"),
+        ("actions".to_owned(), "the last request has no line end"),
+    ] {
+        let served = serve(
+            |name| {
+                sections
+                    .get(name)
+                    .map(Vec::as_slice)
+                    .ok_or_else(String::new)
+            },
+            Cursor::new(requests),
+            Vec::new(),
+        );
+        assert_eq!(served, Err(refusal.to_owned()));
+    }
 }
 
 #[test]

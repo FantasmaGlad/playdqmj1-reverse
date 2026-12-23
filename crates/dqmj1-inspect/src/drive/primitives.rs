@@ -21,17 +21,14 @@ pub fn draws(mut words: Words<'_>) -> Result<String, String> {
     };
     let mut ansi = AnsiLcg::new(value);
     let mut game = seed;
-    let mut drawn = Vec::with_capacity(count);
-    for _ in 0..count {
-        drawn.push(match kind {
-            "game" => game.next_u32(),
-            "solo" => battle.next_u32(false),
-            "synced" => battle.next_u32(true),
-            "ansi" => u32::from(ansi.next_u16()),
-            other => return Err(format!("unknown generator {other}")),
-        });
-    }
-    let shown: Vec<String> = drawn.iter().map(u32::to_string).collect();
+    let mut draw: Box<dyn FnMut() -> u32> = match kind {
+        "game" => Box::new(|| game.next_u32()),
+        "solo" => Box::new(|| battle.next_u32(false)),
+        "synced" => Box::new(|| battle.next_u32(true)),
+        "ansi" => Box::new(|| u32::from(ansi.next_u16())),
+        other => return Err(format!("unknown generator {other}")),
+    };
+    let shown: Vec<String> = (0..count).map(|_| draw().to_string()).collect();
     Ok(shown.join(" "))
 }
 

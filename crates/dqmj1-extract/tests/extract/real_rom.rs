@@ -7,6 +7,8 @@ use dqmj1_extract::verify::verify_rom_path;
 use crate::support::{Scratch, TestResult, read_tree};
 
 const EUR_SHA256: &str = "9c6295eb95cdb72618dae45019b3aa02aa926f74368b2f79eaaa0d6e728368a7";
+const EUR_MANIFEST_SHA256: &str =
+    "20a45316a5b583703234242722e3ac31b43c1ee9a6878f463325ca52a7682390";
 const SKILL_BONUS_SHA256: &str = "9b73421d2775c39534421aec747657527408ec3611afcfd205c602e5d2a47e6a";
 
 fn eur_rom() -> TestResult<PathBuf> {
@@ -37,6 +39,7 @@ fn two_extractions_of_the_eur_rom_are_identical() -> TestResult {
     let second = unpack_rom_path(&rom, &scratch.join("b"), options)?;
     assert_eq!(first, second);
     assert_eq!(first.files_written, 7_321);
+    assert_eq!(first.manifest_sha256, EUR_MANIFEST_SHA256);
     let tree = read_tree(&scratch.join("a"))?;
     assert_eq!(tree.len(), 7_322);
     let mut other = read_tree(&scratch.join("b"))?;

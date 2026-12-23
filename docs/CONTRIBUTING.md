@@ -58,5 +58,5 @@ The first form of `check` proves that the files agree with each other, the secon
 
 1. A note gives the origin of a function, `game`, `sdk`, `library` or `unknown`, and its evidence. A doubt is `unknown`.
 2. The evidence of a function of the game is one of the sentences of [proofs.rs](../crates/dqmj1-map/src/check/proofs.rs). `check` refuses any other, and any evidence that the map contradicts.
-3. The evidence of a function of the kit or of a library names the product, a format of the kit, a register, a system call or a function outside the game. No program judges it: it is read before the merge.
+3. The evidence of a function of the kit or of a library names the product, a format of the kit, a register, a system call or a function outside the game. `check` judges it when it is one of those sentences. Any other passes `check`, and is read before the merge.
 4. A note says what the instructions show: its summary, inputs, outputs and random draws are read again in the code before the merge.

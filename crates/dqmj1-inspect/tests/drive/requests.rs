@@ -116,9 +116,14 @@ fn a_refused_request_changes_nothing() -> Result<(), String> {
         "turn 1 4 skill 0 4 4 skill 218",
         "scout 9 100 0 0",
         "scout 4 100 0 4",
-        "score 0 9 0 0",
-        "score 0 0 0 0 0",
-        "choose 0 9 0",
+        "turn 8 4 mind 0 4 4 skill 218",
+        "turn 0 4 mind 4 4 4 skill 218",
+        "score 0 9 0",
+        "score 0 0 0 0",
+        "choose 0 9",
+        "aim 9 0",
+        "verdicts 0 9 0",
+        "verdicts 0 0 0 0",
     ] {
         let start = [&duel(2), "keep", TURN, "events"];
         let end = ["events", "skills", TURN, "rewind", TURN];
@@ -200,12 +205,59 @@ fn a_written_save_slot_is_read_back_and_a_broken_one_refused() -> Result<(), Str
 
 #[test]
 fn a_mind_scores_a_skill_with_its_generators() -> Result<(), String> {
-    let replies = converse(&[&duel(2), "score 0 0 0 0", "choose 0 3 0", "choose 0 9 0"])?;
+    let replies = converse(&[&duel(2), "score 0 0 0", "choose 0 3", "choose 0 9"])?;
     assert_eq!(field(&replies[1], "score"), Some("0"));
     assert_eq!(field(&replies[1], "missing"), Some("0"));
     assert_eq!(field(&replies[2], "skill"), Some("0"));
     assert_eq!(field(&replies[2], "target"), Some("4"));
     assert_eq!(field(&replies[2], "solo"), Some("8:2036022714"));
     assert!(replies[3].starts_with("error: "));
+    Ok(())
+}
+
+#[test]
+fn a_mind_plays_the_turn_of_a_fighter_without_an_order() -> Result<(), String> {
+    let replies = converse(&[
+        &duel(2),
+        "keep",
+        "turn 0 4 mind 0 4 4 skill 218",
+        "events",
+        "rewind",
+        TURN,
+        "events",
+    ])?;
+    let struck = |events: &str| events.contains("Damaged");
+    assert!(field(&replies[2], "0.hp").is_some(), "{}", replies[2]);
+    assert_eq!((struck(&replies[3]), struck(&replies[6])), (true, true));
+    Ok(())
+}
+
+#[test]
+fn aims_and_verdicts_are_asked_without_moving_the_battle() -> Result<(), String> {
+    let asked = [
+        "conditions",
+        "aim 0 0 218",
+        "verdicts 0 0 0",
+        "aim 0 0 218",
+        TURN,
+    ];
+    let battle = duel(2);
+    let replies = converse(&[&[battle.as_str()][..], &asked].concat())?;
+    let aims: Vec<_> = replies[2].split(' ').collect();
+    assert_eq!(aims.len(), 2);
+    assert!(aims[0].starts_with("4:") && aims[1].starts_with("0:"));
+    assert_eq!(replies[2], replies[4]);
+    let known = replies[1].matches('1').count();
+    let verdicts: Vec<_> = replies[3].split(' ').collect();
+    assert_eq!(verdicts.len(), known);
+    assert!(verdicts.iter().all(|verdict| {
+        let answer = verdict.split_once('=').map(|(_, answer)| answer);
+        answer.is_some_and(|answer| {
+            ["0:", "1:", "-1:"]
+                .iter()
+                .any(|told| answer.starts_with(told))
+        })
+    }));
+    assert_eq!(replies[5], converse(&[&battle, TURN])?[1]);
     Ok(())
 }

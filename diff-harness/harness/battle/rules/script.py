@@ -7,14 +7,14 @@ from itertools import chain
 
 from harness.arm.machine import ArmFault
 from harness.battle.match import Match
-from harness.battle.minds import ConditionMeter
+from harness.battle.minds import ConditionMeter, reached_conditions
 from harness.battle.model import Battle, Order, complete
 from harness.battle.snapshot import Snapshot
 from harness.core.driver import DriverFault
 from harness.report import Difference, Divergence, Outcome, fault
 
 Turn = tuple[Order, ...]
-Question = tuple[int, int, int, int]
+Question = tuple[int, int, int]
 SETUP_SEEDS = 600
 
 
@@ -77,7 +77,9 @@ class Performance:
         measured = meter.collect() if meter else {}
         self._witnessed.update(measured)
         if self._only is None:
-            self._check_witnesses((*self._rule.witnesses, *measured))
+            reached = reached_conditions(self._match) if measured else ()
+            due = (name for name in measured if int(name.split()[1]) in reached)
+            self._check_witnesses((*self._rule.witnesses, *due))
         self.outcome.counts["rules"] += 1
         self.outcome.counts["turns"] += self._compared()
         return self.outcome
@@ -109,17 +111,15 @@ class Performance:
     def _play(self, turn: Turn) -> bool:
         self._played += 1
         differences = self._match.play(*turn)
-        for departure in self._match.departed(self._name(), "turn"):
-            self._record(departure)
         if self._played == self._only:
             self._narrate(f"{'; '.join(order.request() for order in turn)}\n{self._match.events()}")
         return self._settle("turn", differences)
 
     def _ask(self, question: Question) -> bool:
         self._played += 1
-        slot, tactic, instinct, skill = question
-        place = f"score of slot {slot}, tactic {tactic}, instinct {instinct}, skill {skill}"
-        return self._settle(place, self._match.judge_skill(slot, tactic, instinct, skill))
+        slot, tactic, skill = question
+        place = f"score of slot {slot}, tactic {tactic}, skill {skill}"
+        return self._settle(place, self._match.judge_skill(slot, tactic, skill))
 
     def _settle(self, place: str, differences: tuple[Difference, ...]) -> bool:
         if differences:

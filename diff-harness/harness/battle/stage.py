@@ -2,14 +2,12 @@ from __future__ import annotations
 
 import struct
 from collections.abc import Mapping
-from dataclasses import dataclass
 from typing import NamedTuple
 
 from harness.arm import programs, silence
 from harness.arm.addresses import (
     BASE_STATS_SIZE,
     COMBATANT_SIZE,
-    EFFECTS,
     Battle,
     Combatant,
     Data,
@@ -17,42 +15,42 @@ from harness.arm.addresses import (
     Player,
     Routine,
 )
-from harness.arm.machine import ArmFault, Machine, field
+from harness.arm.machine import ArmFault, Machine
 from harness.battle import settlement, snapshot
 from harness.battle.bag import Bag, Stock, listed
 from harness.battle.deeds import SLOTS, Deeds
 from harness.battle.image import TABLE_POINTERS, BattleImage
-from harness.battle.model import ITEM_SLOTS, MEMBER_SLOTS, Mode, Order, seeds
+from harness.battle.model import (
+    ATTACK,
+    ITEM_SLOTS,
+    PSYCHE_UP,
+    Mode,
+    Order,
+    seeds,
+)
 from harness.battle.model import Battle as BattleSetup
 from harness.battle.model import Fighter
 from harness.battle.skills import Catalog
+from harness.battle.thinking import CHOOSING, MANUAL_TACTIC, UNDECIDED, Thinker
 
 OVERLAY_WORK_AREA = 0x53E0
 TURN_STEPS = 4_000
 TURN_LIMIT = 60_000_000
 ACTING = 4
-CHOOSING = 3
-MANUAL_TACTIC = 4
+ALLY_SIDE = 1
+ENVENOM_FOE, ENVENOM_TIER = 0x14, 0x1C
 WHOLE_SPEED = 10_000
 EMPTY_SLOT = 0xFF
-UNDECIDED = 0xFF
 READY = 2
 PLAN_ORDERS, PLAN_SORT, PLAN_END = 4, 8, 9
 FOE_ITEM_MODE = 0x01
 OWN_ITEM_SLOT, FOE_ITEM_SLOT = ITEM_SLOTS
-PLAIN_TACTIC = 3
-DULL = 0
+DEFEND, TENSES_ALONE = 218, 1 << 2
+CANDIDATES = 33
+PATTERN_SHIFT = 3
 SCOUTING_ASKED, SCOUTING_BEGUN = 1, 2
 FULL_GAUGE = 10_000
 END_OF_NAME = 0xFF
-
-
-@dataclass(frozen=True)
-class Verdict:
-    skill: int
-    target: int | None
-    score: int
-    generators: Mapping[str, str]
 
 
 class Moment(NamedTuple):
@@ -66,13 +64,9 @@ class EndlessTurn(ArmFault):
     pass
 
 
-class NoTarget(ArmFault):
-    pass
-
-
-class Stage:
+class Stage(Thinker):
     def __init__(self, image: BattleImage, catalog: Catalog):
-        self.machine = Machine()
+        super().__init__(Machine())
         self.machine.write(Memory.MAIN, image.arm9)
         self.machine.write(Memory.OVERLAY, image.overlay)
         self._work_area = Memory.OVERLAY + len(image.overlay)
@@ -87,19 +81,28 @@ class Stage:
         self._picker = 0
         self.machine.on_execute(Routine.PICK_TARGET, self._on_pick)
         self.machine.on_execute(Routine.PICK_TARGET_END, self._on_picked)
+        self.machine.on_execute(Routine.ENVENOM_TIER_READ, self._on_unset_tier)
         self.lineup: list[tuple[int, int, int]] = []
-        self._mode = Mode.ARENA
-        self._wits = [DULL] * SLOTS
         self._bag = Bag(self.machine)
         self._foe_stock: Stock = {}
 
     def _on_pick(self) -> None:
         self._picker = self.machine.argument(0)
 
+    def _on_unset_tier(self) -> None:
+        resistances = self.machine.r32(self.machine.stack(ENVENOM_FOE))
+        tier = self.machine.r8(resistances + Combatant.RESISTANCES)
+        self.machine.w32(self.machine.stack(ENVENOM_TIER), tier)
+
     def _on_picked(self) -> None:
-        target = self.machine.r8(self._combatant(self._picker, Combatant.CHOSEN_TARGET))
-        if target >= SLOTS:
-            raise NoTarget(f"slot {self._picker} finds no target and aims at slot {target}")
+        record = self._combatant(self._picker)
+        if self.machine.r8(record + Combatant.CHOSEN_TARGET) < SLOTS:
+            return
+        skill = self.deeds.catalog.skill(self.machine.r8(record + Combatant.CHOSEN_SKILL))
+        own = self._picker >> 2
+        side = own if skill.side == ALLY_SIDE else 1 - own
+        self.machine.w8(record + Combatant.CHOSEN_TARGET, self.standing_members(side)[0])
+        self.strays += 1
 
     def _load_tables(self, tables: Mapping[str, bytes]) -> None:
         address = int(Memory.TABLES)
@@ -112,47 +115,6 @@ class Stage:
         for name, table in tables.items():
             self.machine.write(self._tables[name], table)
         self.deeds.catalog = catalog
-
-    def _battle(self, name: int) -> int:
-        return self.machine.r8(Data.BATTLE + name)
-
-    def _set_battle(self, name: int, value: int) -> None:
-        self.machine.w8(Data.BATTLE + name, value)
-
-    @staticmethod
-    def _combatant(slot: int, name: int = 0) -> int:
-        return Data.COMBATANTS + slot * COMBATANT_SIZE + name
-
-    def standing(self, slot: int) -> int:
-        return self.machine.r8(self._combatant(slot, Combatant.STANDING))
-
-    def is_up(self, slot: int) -> bool:
-        return self.standing(slot) == snapshot.UP
-
-    def is_targetable(self, slot: int) -> bool:
-        return self.standing(slot) in (0, 1)
-
-    def standing_members(self, side: int) -> list[int]:
-        return [slot for slot in MEMBER_SLOTS if slot >> 2 == side and self.is_up(slot)]
-
-    def mp(self, slot: int) -> int:
-        return self.machine.r16(self._combatant(slot, Combatant.MP))
-
-    def hp(self, slot: int) -> int:
-        return self.machine.r16(self._combatant(slot, Combatant.HP))
-
-    def wit(self, slot: int) -> int:
-        return self._wits[slot]
-
-    def wit_of(self, wisdom: int) -> int:
-        return self.machine.call(Routine.WIT_OF_WISDOM, wisdom)
-
-    def learned_skill(self, slot: int) -> int:
-        return self.machine.r8(self._combatant(slot, Combatant.LEARNED_SKILL))
-
-    def is_prepared(self, slot: int) -> bool:
-        record = self.machine.read(self._combatant(slot), COMBATANT_SIZE)
-        return any(field(record, EFFECTS[name]) for name in ("PreparedRevival", "PreparedHealing"))
 
     def start(self, battle: BattleSetup) -> None:
         machine = self.machine
@@ -173,12 +135,19 @@ class Stage:
             machine.w8(self._combatant(slot, Combatant.NAME), END_OF_NAME)
         own_stock, self._foe_stock = battle.items
         self._bag.fill(own_stock)
-        self._wits = [DULL] * SLOTS
         for slot, fighter in battle.fighters().items():
             self._place(slot, fighter)
-            self._wits[slot] = self.wit_of(fighter.wisdom)
         machine.run_span(Routine.OPEN_BATTLE, Routine.OPEN_BATTLE_END, Data.BATTLE)
+        for slot, fighter in battle.fighters().items():
+            machine.w8(self._combatant(slot, Combatant.WIT), self.wit_of(fighter.wisdom))
+            scripted = fighter.pattern << PATTERN_SHIFT | fighter.instinct
+            machine.w8(
+                self._combatant(slot, Combatant.INSTINCT),
+                scripted if battle.mode == Mode.SOLO and slot >> 2 == 1
+                else machine.call(Routine.INSTINCT_OF_WISDOM, fighter.wisdom),
+            )
         self.seed(battle.seed)
+        machine.call(Routine.OPEN_SCRIPTS)
 
     def _stock(self) -> snapshot.Snapshot:
         foes = {"stock1": listed(self._foe_stock)} if self._mode == Mode.SOLO else {}
@@ -195,6 +164,12 @@ class Stage:
         self.restore(before)
         return {"winner": winner}
 
+    def _candidates(self, slot: int, fighter: Fighter) -> bytes:
+        if self._mode == Mode.SOLO and slot >> 2 == 1:
+            return bytes((*fighter.actions, *fighter.skills))[:CANDIDATES]
+        tenses = (PSYCHE_UP,) if fighter.traits & TENSES_ALONE else ()
+        return bytes((ATTACK, DEFEND, *tenses, *fighter.skills))
+
     def _place(self, slot: int, fighter: Fighter) -> None:
         record = bytearray(COMBATANT_SIZE)
         record[Combatant.NAME] = END_OF_NAME
@@ -208,11 +183,12 @@ class Stage:
         for name, value in (
             (Combatant.FAMILY, fighter.family), (Combatant.LEVEL, fighter.level),
             (Combatant.WEAPON, fighter.weapon), (Combatant.READINESS, READY),
+            (Combatant.UNSCATHED, 1),
         ):
             record[name] = value
         for name, values in (
             (Combatant.RESISTANCES, bytes(fighter.resistances)), (Combatant.SKILLS, skills),
-            (Combatant.CANDIDATES + 1, skills),
+            (Combatant.CANDIDATES, self._candidates(slot, fighter)),
         ):
             record[name : name + len(values)] = values
         self.machine.write(self._combatant(slot), bytes(record))
@@ -224,6 +200,10 @@ class Stage:
         solo, synced = seeds(self._mode, seed)
         self.machine.write_words(Data.SOLO_GENERATOR, solo)
         self.machine.write_words(Data.SYNCED_GENERATOR, synced)
+
+    def draws(self) -> int:
+        address = Data.SYNCED_GENERATOR if self._mode.synced else Data.SOLO_GENERATOR
+        return self.machine.r32(address)
 
     def save(self) -> Moment:
         read = self.machine.read
@@ -238,14 +218,14 @@ class Stage:
         self.machine.write(Data.SYNCED_GENERATOR, moment.synced)
         self._bag.write(moment.bag)
 
-    def play(self, orders: tuple[Order, ...], dull: bool = False) -> None:
-        self._plan_turn(orders, dull)
+    def play(self, orders: tuple[Order, ...]) -> None:
+        self._plan_turn(orders)
         self._open_turn()
         if self.machine.call(programs.REPEAT_ADDRESS, TURN_STEPS, limit=TURN_LIMIT) == 0:
             state = self.machine.r16(Data.BATTLE + Battle.MACHINE_STATE)
             raise EndlessTurn(f"the turn never ends: machine state {state}, lineup {self.lineup}")
         for order in orders:
-            if order.kind == "skill":
+            if order.kind != "item":
                 record = self._combatant(order.actor)
                 chosen = self.machine.r8(record + Combatant.CHOSEN_SKILL)
                 self.machine.w8(record + Combatant.LAST_SKILL, chosen)
@@ -256,7 +236,7 @@ class Stage:
         self._set_battle(Battle.SCOUT_STATE, SCOUTING_ASKED)
         self._set_battle(Battle.SCOUT_TARGET, target)
         self.machine.w16(Data.BATTLE + Battle.SCOUT_GAUGE, FULL_GAUGE)
-        self._plan_turn(orders, False)
+        self._plan_turn(orders)
         self._set_battle(Battle.SCOUT_STATE, SCOUTING_BEGUN)
 
     def scout(self) -> dict[str, str]:
@@ -270,12 +250,13 @@ class Stage:
             **snapshot.generators(self.machine),
         }
 
-    def _plan_turn(self, orders: tuple[Order, ...], dull: bool) -> None:
+    def _plan_turn(self, orders: tuple[Order, ...]) -> None:
         self._check_complete(orders)
         self.deeds.clear()
-        for slot, wit in enumerate(self._wits):
-            self.machine.w8(self._combatant(slot, Combatant.WIT), DULL if dull else wit)
+        self.strays = 0
+        self.await_choices()
         self._give(orders)
+        self.machine.w16(Data.BATTLE + Battle.ACTIVITY, CHOOSING)
         self._plan(PLAN_ORDERS)
         self._give_items(orders)
         self._build_lineup(orders)
@@ -291,10 +272,14 @@ class Stage:
 
     def _give(self, orders: tuple[Order, ...]) -> None:
         for order in orders:
+            slot = order.actor
             if order.kind == "item":
                 continue
-            slot = order.actor
-            if self.is_prepared(slot):
+            minded = order.kind == "mind"
+            self.machine.w32(
+                self._combatant(slot, Combatant.TACTIC), order.id if minded else MANUAL_TACTIC
+            )
+            if minded or self.is_prepared(slot):
                 self._choose(slot, UNDECIDED, UNDECIDED)
             elif self.deeds.swings_group_weapon(slot, order.id):
                 self._choose(slot, order.id, self.standing_members(1 - (slot >> 2))[0])
@@ -302,11 +287,6 @@ class Stage:
                 self._choose(slot, order.id, UNDECIDED)
             else:
                 self._choose(slot, order.id, order.target)
-
-    def _choose(self, slot: int, skill: int, target: int) -> None:
-        record = self._combatant(slot)
-        self.machine.w8(record + Combatant.CHOSEN_SKILL, skill)
-        self.machine.w8(record + Combatant.CHOSEN_TARGET, target)
 
     def _plan(self, state: int) -> None:
         self.machine.w16(Data.BATTLE + Battle.PLAN_STATE, state)
@@ -355,46 +335,3 @@ class Stage:
             **snapshot.observe(self.machine), **self.deeds.shown(), **self._stock(),
             **self._winner(),
         }
-
-    def choose(self, slot: int, tactic: int, dull: bool = False) -> Verdict:
-        with _Mind(self, slot, tactic, 0):
-            self.machine.call(Routine.CHOOSE_SKILL, slot)
-            score = -1 if tactic == PLAIN_TACTIC else self._candidate_score()
-            self.machine.w8(self._combatant(slot, Combatant.CHOSEN_TARGET), UNDECIDED)
-            if dull:
-                self.machine.w8(self._combatant(slot, Combatant.WIT), DULL)
-            self.machine.call(Routine.PICK_TARGET, slot)
-        skill, target = self.machine.read(self._combatant(slot, Combatant.CHOSEN_SKILL), 2)
-        return self._verdict(skill, target, score)
-
-    def score(self, slot: int, tactic: int, instinct: int, skill: int) -> Verdict:
-        with _Mind(self, slot, tactic, instinct):
-            self._set_battle(Battle.CANDIDATES, slot)
-            self._set_battle(Battle.CANDIDATES + 1, skill)
-            self.machine.call(Routine.SCORE_SKILL, 0)
-        return self._verdict(skill, None, self._candidate_score())
-
-    def _candidate_score(self) -> int:
-        return self.machine.s16(Data.BATTLE + Battle.CANDIDATE_SCORE)
-
-    def _verdict(self, skill: int, target: int | None, score: int) -> Verdict:
-        return Verdict(skill, target, score, snapshot.generators(self.machine))
-
-
-class _Mind:
-    def __init__(self, stage: Stage, slot: int, tactic: int, instinct: int):
-        self._machine = stage.machine
-        self._record = Data.COMBATANTS + slot * COMBATANT_SIZE
-        self._values = tactic, stage.wit(slot), instinct, CHOOSING
-
-    def _apply(self, tactic: int, wit: int, instinct: int, activity: int) -> None:
-        self._machine.w32(self._record + Combatant.TACTIC, tactic)
-        self._machine.w8(self._record + Combatant.WIT, wit)
-        self._machine.w8(self._record + Combatant.INSTINCT, instinct)
-        self._machine.w16(Data.BATTLE + Battle.ACTIVITY, activity)
-
-    def __enter__(self) -> None:
-        self._apply(*self._values)
-
-    def __exit__(self, *_exception) -> None:
-        self._apply(MANUAL_TACTIC, DULL, 0, 0)

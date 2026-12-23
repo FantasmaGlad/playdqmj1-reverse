@@ -1,18 +1,31 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from itertools import product
 
 from harness.battle.match import Match
 from harness.battle.minds import INTEL_TABLE, without_other_conditions
 from harness.battle.model import Battle, Mode
-from harness.battle.rules.cast import Skill, Trait, afflict, cast, fighter, on_self, once, versus
-from harness.battle.rules.script import Case, Question, Rule, Until
+from harness.battle.rules.cast import (
+    Skill,
+    Trait,
+    afflict,
+    attack,
+    cast,
+    fighter,
+    level,
+    on_self,
+    once,
+    versus,
+)
+from harness.battle.rules.script import Case, Rule, Until
 
 WITS = (10, 200, 500, 800, 900)
 TACTICS = range(4)
 BOLD_TACTICS = 0, 1
 MAX_WISDOM = 999
 INSTINCTS = range(3)
+WOUNDED, MANA = 220, 30
 
 
 def _answerable(match: Match) -> dict[str, bytes]:
@@ -39,26 +52,31 @@ def _situations() -> Iterator[tuple[Battle, tuple[Until, ...]]]:
         yield versus((own, fighter(), fighter()), (fighter(Skill.SHARED_WOUND),)), (
             once(cast(4, Skill.SHARED_WOUND, 1)),
         )
+        giver = fighter(wisdom=wisdom, hp=300, mp=40)
+        hurried = Until(
+            (attack(4, 0), cast(1, Skill.SPELL, 4), cast(2, Skill.SPELL, 4)),
+            lambda seen: level(seen, 0, "hp") < WOUNDED,
+        )
+        spenders = (giver, *(fighter(Skill.SPELL, mp=MANA),) * 2)
+        yield versus(spenders, (fighter(attack=300),)), (hurried,)
 
 
 def skill_scores(match: Match) -> Iterator[Case]:
     tables = _answerable(match)
     active = match.catalog.active_skills
     for battle, setup in _situations():
-        questions = tuple((0, tactic, 0, id) for id in active for tactic in TACTICS)
+        questions = tuple((0, tactic, id) for id in active for tactic in TACTICS)
         yield Case(battle, setup=setup, tables=tables, questions=questions)
 
 
 def wild_scores(match: Match) -> Iterator[Case]:
     tables = _answerable(match)
     active = match.catalog.active_skills
-    for hurt in (900, 60):
-        pair = (fighter(hp=hurt), fighter()), (fighter(hp=hurt, mp=9), fighter(mp=400))
-        questions: tuple[Question, ...] = tuple(
-            (4, tactic, instinct, id) for id in active for tactic in TACTICS
-            for instinct in INSTINCTS
-        )
-        yield Case(versus(*pair, Mode.SOLO), tables=tables, questions=questions)
+    questions = tuple((4, tactic, id) for id in active for tactic in TACTICS)
+    for hurt, instinct in product((900, 60), INSTINCTS):
+        foes = fighter(hp=hurt, mp=9, instinct=instinct), fighter(mp=400)
+        battle = versus((fighter(hp=hurt), fighter()), foes, Mode.SOLO)
+        yield Case(battle, tables=tables, questions=questions)
 
 
 def wit_bounds(match: Match) -> Iterator[Case]:
@@ -73,7 +91,7 @@ def wit_bounds(match: Match) -> Iterator[Case]:
             foes = fighter(Skill.SLEEP, tier=0), fighter(hp=30, defense=1)
             yield Case(
                 versus((own, fighter(hp=40)), foes), tables=tables,
-                questions=tuple((0, tactic, 0, id) for id in active for tactic in BOLD_TACTICS),
+                questions=tuple((0, tactic, id) for id in active for tactic in BOLD_TACTICS),
             )
 
 

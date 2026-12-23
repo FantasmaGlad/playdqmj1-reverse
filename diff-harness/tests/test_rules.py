@@ -5,7 +5,7 @@ from harness.battle.model import Order
 from harness.battle.rules import RULES
 from harness.battle.rules.cast import fighter, versus
 from harness.battle.rules.script import Case, Rule, Until, perform
-from harness.report import Difference, Divergence
+from harness.report import Difference
 
 SEEN = {"0.hp": "9"}
 
@@ -22,10 +22,9 @@ class FakeStage:
 
 
 class FakeMatch:
-    def __init__(self, broken=(), departing=()):
+    def __init__(self, broken=()):
         self.stage, self.seen, self.counts = FakeStage(), SEEN, Counter()
-        self.departing, self.asked = departing, []
-        self.broken, self.played = broken, []
+        self.broken, self.played, self.asked = broken, [], []
 
     def ignore(self, *_):
         pass
@@ -38,10 +37,6 @@ class FakeMatch:
     def judge_skill(self, *question):
         self.asked.append(question)
         return (Difference("score", "1", "2"),) if question[-1] in self.broken else ()
-
-    def departed(self, case, place):
-        gone = len(self.played) in self.departing
-        return [Divergence(case, place, (), "lowest_wit_only")] if gone else []
 
     def play(self, *orders):
         self.played.append(orders)
@@ -71,17 +66,12 @@ class RuleTest(unittest.TestCase):
         self.assertEqual([one.case for one in again.divergences], ["blow:3"])
         self.assertEqual(len(told), 1)
 
-    def test_a_turn_that_departs_from_the_game_names_its_replay(self):
-        outcome = perform(FakeMatch(departing=(1, 3)), rule("hit"))
-        self.assertEqual([one.case for one in outcome.divergences], ["blow:1", "blow:3"])
-        self.assertEqual({one.fallback for one in outcome.divergences}, {"lowest_wit_only"})
-
     def test_only_a_turn_that_is_reached_counts_as_compared(self):
         for only, turns in ((0, 0), (1, 1), (4, 1), (5, 0), (999_999, 0)):
             self.assertEqual(perform(FakeMatch(), rule("hit"), only).counts["turns"], turns, only)
 
     def test_every_question_of_a_case_is_asked(self):
-        questions = tuple((0, 1, 0, id) for id in (4, 9, 200))
+        questions = tuple((0, 1, id) for id in (4, 9, 200))
         battle = versus((fighter(),), (fighter(),))
         asked = FakeMatch(broken=(9,))
         case = Case(battle, questions=questions)
@@ -100,4 +90,4 @@ class RuleTest(unittest.TestCase):
         self.assertIn("seeds never reach", outcome.divergences[0].text())
 
     def test_every_rule_has_its_own_name(self):
-        self.assertEqual(len(RULES), 42)
+        self.assertEqual(len(RULES), 44)

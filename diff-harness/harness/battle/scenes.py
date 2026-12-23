@@ -6,15 +6,15 @@ from dataclasses import dataclass, field
 from harness.arm.machine import ArmFault
 from harness.battle import observed
 from harness.battle.match import Match
-from harness.battle.model import RESISTANCE_COUNT, Battle, Fighter, Mode, Order
+from harness.battle.model import RESISTANCE_COUNT, SCRIPT_ACTIONS, Battle, Fighter, Mode, Order
 from harness.core.driver import DriverFault
 from harness.report import Difference, Divergence, Outcome, fault
 
 RULE_SIZE, ITEM_SIZE, ITEM_HEADER = 8, 92, 8
 RULE_TABLES = ("DamageTbl.bin", "DamageItemTbl.bin")
 ITEM_TABLE = "ItemTbl.bin"
-STAT_COUNT = 10
-LEAST_SCENES, LEAST_TURNS = 168, 492
+STAT_COUNT, INSTINCT = 10, 10
+LEAST_SCENES, LEAST_TURNS = 429, 1_510
 
 
 @dataclass
@@ -25,6 +25,7 @@ class Scene:
     teams: tuple[list[Fighter], list[Fighter]] = field(default_factory=lambda: ([], []))
     items: tuple[dict[int, int], dict[int, int]] = field(default_factory=lambda: ({}, {}))
     turns: list[tuple[Order, ...]] = field(default_factory=list)
+    asked: dict[int, tuple[int, ...]] = field(default_factory=dict)
 
     def battle(self) -> Battle:
         return Battle(tuple(map(tuple, self.teams)), self.mode, self.seed, self.items)
@@ -38,9 +39,11 @@ class SceneBook:
 
 def _fighter(words: list[str]) -> tuple[int, Fighter]:
     side, *numbers = map(int, words)
-    end = STAT_COUNT + RESISTANCE_COUNT
+    first = STAT_COUNT + 2 + SCRIPT_ACTIONS
+    end = first + RESISTANCE_COUNT
     return side, Fighter(
-        *numbers[:STAT_COUNT], tuple(numbers[STAT_COUNT:end]), tuple(numbers[end:])
+        *numbers[:STAT_COUNT], tuple(numbers[first:end]), tuple(numbers[end:]),
+        numbers[INSTINCT], numbers[INSTINCT + 1], tuple(numbers[INSTINCT + 2 : first]),
     )
 
 
@@ -68,6 +71,9 @@ def parse(text: str) -> SceneBook:
             book.scenes[-1].items[side][item] = count
         elif entry == "turn":
             book.scenes[-1].turns.append(_orders(words))
+        elif entry == "judge":
+            scene = book.scenes[-1]
+            scene.asked[len(scene.turns)] = tuple(map(int, words))
         else:
             raise DriverFault(f"unknown scene entry {entry}")
     return book
@@ -98,6 +104,18 @@ def _draws(match: Match) -> int:
     return sum(int(match.seen[name].split(":")[0]) for name in ("solo", "synced"))
 
 
+def _judge(match: Match, slot: int, tactic: int, *skills: int) -> tuple[str, tuple]:
+    match.keep()
+    told, differences = [], ()
+    for skill in skills:
+        before = match.stage.draws()
+        found = match.judge_skill(slot, tactic, skill)
+        told.append(f"{match.stage.latest_score()}:{match.stage.draws() - before}")
+        differences = differences or found
+        match.rewind()
+    return f" | {slot} thinks {' '.join(told)}", differences
+
+
 def play_scene(match: Match, scene: Scene, recorded: list[str] | None, narrate) -> Outcome:
     outcome = Outcome()
     described: list[str] = []
@@ -110,8 +128,11 @@ def play_scene(match: Match, scene: Scene, recorded: list[str] | None, narrate) 
         except (ArmFault, DriverFault) as error:
             outcome.divergences.append(fault(scene.name, place, error))
             return outcome
-        outcome.divergences += match.departed(scene.name, place)
         described.append(observed.describe(match.seen, _draws(match) - before))
+        if number in scene.asked:
+            text, mistaken = _judge(match, *scene.asked[number])
+            described[-1] += text
+            differences = differences or mistaken
         narrate(f"{place}: {described[-1]}\n  {match.events()}")
         if differences and not diverged:
             outcome.divergences.append(Divergence(scene.name, place, differences))

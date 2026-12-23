@@ -8,9 +8,10 @@ from harness.arm.machine import ArmFault
 from harness.battle import campaign, match
 from harness.battle.model import Mode, Order
 from harness.battle.rules.cast import fighter, versus
-from harness.battle.stage import EndlessTurn, NoTarget, Verdict
+from harness.battle.stage import EndlessTurn
+from harness.battle.thinking import Verdict
 from harness.core.driver import DriverFault, parse_fields
-from harness.report import Difference, Divergence, Outcome
+from harness.report import Difference, Outcome
 
 SEEN = {
     "0.hp": "9", "4.hp": "0", "solo": "1:2", "synced": "0:0", "amounts": "-9", "criticals": "0",
@@ -37,23 +38,20 @@ class FakeDriver:
 
 
 class FakeStage:
-    def __init__(self, sharp=None, dull=None, verdict=None, dull_verdict=None):
-        self.restored, self.dull_verdict = None, dull_verdict
-        self.results = {False: sharp or SEEN, True: dull or SEEN}
+    def __init__(self, seen=SEEN, verdict=None, strays=0, aims=(), holds=()):
+        self.restored, self.strays, self.aimed_by = 0, strays, 11
         self.verdict, self.lineup, self.deeds = verdict, [], SimpleNamespace(performed=[0])
-        self.seen = SEEN
+        self.seen, self.aims, self.verdicts = seen, dict(aims), dict(holds)
 
     def save(self):
         return "moment"
 
-    def restore(self, moment):
-        self.restored = moment
+    def restore(self, _moment):
+        self.restored += 1
 
-    def play(self, _orders, dull=False):
-        result = self.results[dull]
-        if isinstance(result, Exception):
-            raise result
-        self.seen = result
+    def play(self, _orders):
+        if isinstance(self.seen, Exception):
+            raise self.seen
 
     def observe(self):
         return self.seen
@@ -70,25 +68,32 @@ class FakeStage:
 
     plan_scouting = seed = ignore
 
-    def choose(self, *_, dull=False):
-        verdict = self.dull_verdict if dull and self.dull_verdict else self.verdict
-        if isinstance(verdict, Exception):
-            raise verdict
-        return verdict
+    def choose(self, *_):
+        return self.verdict
 
     score = choose
 
+    def aim(self, _slot, skill):
+        return self.aims[skill]
 
-def played(answer=None, **results):
+    def holds(self, _slot, _tactic, _skill, condition):
+        return self.verdicts[condition]
+
+    def draws(self):
+        return 9
+
+
+def played(answer=None, **stage):
     driver = FakeDriver({"turn": answer or reply()})
-    own = match.Match(FakeStage(**results), driver, None, {})
+    own = match.Match(FakeStage(**stage), driver, None, {})
     return own, own.play(*TURN)
 
 
 class TurnTest(unittest.TestCase):
-    def test_an_equal_turn_conforms_without_a_fallback(self):
-        own, differences = played()
-        self.assertEqual((differences, own.departed("7", "turn 1")), ((), []))
+    def test_an_equal_turn_conforms(self):
+        own, differences = played(strays=2)
+        self.assertEqual((differences, own.counts["turns"]), ((), 1))
+        self.assertEqual(own.counts[match.STRAYS], 2)
 
     def test_every_altered_field_is_a_divergence(self):
         for name in SEEN:
@@ -104,34 +109,13 @@ class TurnTest(unittest.TestCase):
     def test_only_a_field_the_game_cannot_show_may_be_unseen(self):
         for name in SEEN:
             without = {other: value for other, value in SEEN.items() if other != name}
-            _, differences = played(sharp=without, dull=without)
+            _, differences = played(seen=without)
             self.assertEqual(differences == (), name in match.SOMETIMES_UNSEEN, name)
 
-    def test_a_turn_that_conforms_with_the_lowest_wit_departs_with_both_values(self):
-        own, differences = played(sharp={**SEEN, "4.hp": "5"})
-        self.assertEqual(differences, ())
-        departed = Divergence("7", "turn 1", (Difference("4.hp", "5", "0"),), match.LOWEST_WIT)
-        self.assertEqual(own.departed("7", "turn 1"), [departed])
-        self.assertEqual(own.departed("7", "turn 2"), [])
-
-    def test_a_turn_without_a_target_departs_under_its_own_name(self):
-        own, differences = played(sharp=NoTarget("slot 1 aims at slot 255"))
-        self.assertEqual(differences, ())
-        (departed,) = own.departed("7", "turn 1")
-        self.assertEqual(departed.fallback, match.NO_TARGET)
-        self.assertIn("slot 1 aims at slot 255", departed.text())
-
-    def test_a_fallback_that_differs_is_a_plain_divergence(self):
-        wrong = {**SEEN, "4.hp": "5"}
-        for sharp in (wrong, NoTarget("slot 1 aims at slot 255")):
-            own, differences = played(sharp=sharp, dull=wrong)
-            self.assertEqual([one.name for one in differences], ["4.hp"])
-            self.assertEqual(own.departed("7", "turn 1"), [])
-
-    def test_no_other_fault_of_the_game_code_is_swallowed(self):
+    def test_no_fault_of_the_game_code_is_swallowed(self):
         for fault in (ArmFault("stray read"), EndlessTurn("no end"), DriverFault("stopped")):
             with self.assertRaisesRegex(type(fault), str(fault)):
-                played(sharp=fault)
+                played(seen=fault)
 
 
 class MindTest(unittest.TestCase):
@@ -141,7 +125,7 @@ class MindTest(unittest.TestCase):
         text = " ".join(f"{name}={value}" for name, value in {**fields, **changes}.items())
         driver = FakeDriver({"choose": text, "score": text})
         own = match.Match(FakeStage(verdict=verdict), driver, None, {})
-        return own.judge(0, 1), own.judge_skill(0, 1, 0, 5)
+        return own.judge(0, 1), own.judge_skill(0, 1, 5)
 
     def test_a_choice_and_a_score_are_compared_field_by_field(self):
         self.assertEqual(self.judged(), ((), ()))
@@ -150,35 +134,46 @@ class MindTest(unittest.TestCase):
                 self.assertEqual([one.name for one in differences], [name])
 
 
-class ChoiceTest(unittest.TestCase):
-    def judged(self, sharp, dull):
-        driver = FakeDriver({"choose": "skill=5 target=4 score=120 missing=0 solo=1:2 synced=0:0"})
-        own = match.Match(FakeStage(verdict=sharp, dull_verdict=dull), driver, None, {})
-        return own.judge(0, 1), own.departed("7", "turn 1 mind"), own.stage.restored
+class WeighTest(unittest.TestCase):
+    def weighed(self, answer, holds):
+        stage = FakeStage(holds=holds)
+        own = match.Match(stage, FakeDriver({"verdicts": answer}), None, {})
+        return own, own.weigh(2, 1, 9)
 
-    @staticmethod
-    def aimed(target):
-        return Verdict(5, target, 120, {"solo": "1:2", "synced": "0:0"})
+    def test_each_condition_is_compared_with_its_draws_from_the_same_state(self):
+        own, differences = self.weighed("4=1:0 28=0:0", {4: True, 28: False})
+        self.assertEqual(differences, ())
+        self.assertEqual(own.driver.asked, ["verdicts 2 1 9"])
+        self.assertEqual(own.stage.restored, 2)
+        for answer in ("4=0:0 28=0:0", "4=1:1 28=0:0"):
+            _, differences = self.weighed(answer, {4: True, 28: False})
+            self.assertEqual([one.name for one in differences], ["4"])
 
-    def test_a_choice_that_conforms_at_its_own_wit_is_not_replayed(self):
-        self.assertEqual(self.judged(self.aimed(4), None), ((), [], None))
+    def test_a_condition_that_weighs_a_score_has_no_verdict(self):
+        id = min(match.WEIGHED)
+        _, differences = self.weighed(f"{id}=1:0", {})
+        self.assertEqual(differences, ())
 
-    def test_a_target_of_the_lowest_wit_departs_with_both_values(self):
-        differences, departed, restored = self.judged(self.aimed(6), self.aimed(4))
-        self.assertEqual((differences, restored), ((), "moment"))
-        wrong = (Difference("target", "6", "4"),)
-        expected = Divergence("7", "turn 1 mind", wrong, match.CHOICE_LOWEST_WIT)
-        self.assertEqual(departed, [expected])
 
-    def test_a_choice_without_a_target_departs_under_its_own_name(self):
-        lost = NoTarget("slot 0 aims at slot 255")
-        differences, (departed,), _ = self.judged(lost, self.aimed(4))
-        self.assertEqual((differences, departed.fallback), ((), match.CHOICE_NO_TARGET))
+class AimTest(unittest.TestCase):
+    def aimed(self, answer):
+        stage = FakeStage(aims={1: 4, 9: 6}, strays=1)
+        own = match.Match(stage, FakeDriver({"aim": answer}), None, {})
+        return own, own.aim(2, (1, 9))
 
-    def test_a_choice_wrong_at_every_wit_is_a_plain_divergence(self):
-        for sharp in (self.aimed(6), NoTarget("slot 0 aims at slot 255")):
-            differences, departed, _ = self.judged(sharp, self.aimed(5))
-            self.assertEqual((differences, departed), ((Difference("target", "5", "4"),), []))
+    def test_the_target_and_the_draws_of_each_skill_are_compared(self):
+        own, differences = self.aimed("4:9 6:9")
+        self.assertEqual(differences, ())
+        self.assertEqual(own.driver.asked, ["aim 2 1 9"])
+        self.assertEqual((own.counts["routine 11"], own.counts[match.STRAYS]), (2, 2))
+        self.assertEqual(own.stage.restored, 3)
+        for answer, name in (("5:9 6:9", "aim 1"), ("4:9 6:8", "aim 9")):
+            _, differences = self.aimed(answer)
+            self.assertEqual([one.name for one in differences], [name])
+
+    def test_a_missing_answer_is_a_fault(self):
+        with self.assertRaises(ValueError):
+            self.aimed("4:9")
 
 
 class ScoutTest(unittest.TestCase):
@@ -216,14 +211,28 @@ class QuestionTest(unittest.TestCase):
         minds = {(slot, tactic) for slot in (0, 4) for tactic in range(4)}
         self.assertEqual({call.args for call in choices}, minds)
 
-    def test_the_foes_of_a_solo_battle_are_asked_for_a_score(self):
+    def test_the_foes_of_a_solo_battle_are_asked_for_a_choice_or_a_score(self):
         choices, scores = self.asked(Mode.SOLO)
         self.assertEqual(len(choices) + len(scores), 40)
-        self.assertEqual({call.args[0] for call in choices}, {0})
-        self.assertEqual({(call.args[0], call.args[3]) for call in scores}, {(4, 9)})
+        self.assertEqual({call.args[0] for call in choices}, {0, 4})
+        self.assertEqual({(call.args[0], call.args[2]) for call in scores}, {(4, 9)})
 
     def test_a_fighter_whose_action_is_prepared_is_not_questioned(self):
         self.assertEqual(self.asked(Mode.ARENA, prepared=True), ([], []))
+
+
+    def test_the_aims_are_asked_of_a_standing_fighter(self):
+        own = mock.MagicMock()
+        own.catalog.active_skills = [*range(1, 12), 110, 111]
+        own.stage.standing_members.side_effect = lambda side: [4 * side]
+        for mode, offered in ((Mode.ARENA, 13), (Mode.SOLO, 11)):
+            counts = Counter()
+            commander = campaign.Commander(own, versus((fighter(),), (fighter(),), mode), Random(1))
+            with mock.patch.object(campaign, "AIMS", offered):
+                commander.question_aims(counts)
+            slot, skills = own.aim.call_args.args
+            self.assertIn(slot, (0, 4))
+            self.assertEqual((len(set(skills)), counts["aims"]), (offered, offered))
 
 
 class LoopTest(unittest.TestCase):
@@ -245,26 +254,26 @@ class LoopTest(unittest.TestCase):
             self.assertEqual(found, [("7", "")])
             self.assertIn(str(fault), outcome.divergences[0].text())
 
-    def battle(self, turn=(), mind=(), departed=()):
+    def battle(self, turn=(), mind=(), aims=(), weighed=()):
         own = mock.MagicMock(longest_log=0, counts={})
-        own.departed.side_effect = lambda *_: list(departed)
         own.play.side_effect = [(), turn, *[()] * campaign.TURNS]
         own.stage.standing_members.return_value = [0]
         own.stage.lineup = []
         with mock.patch.object(campaign, "_battle"), mock.patch.object(campaign, "Commander"):
             campaign.Commander.return_value.question_a_mind.return_value = mind
+            campaign.Commander.return_value.question_aims.return_value = aims
+            campaign.Commander.return_value.question_conditions.return_value = weighed
             return campaign.play_battle(own, 7)
 
-    def test_a_difference_in_a_later_turn_or_in_a_mind_is_a_divergence(self):
+    def test_a_difference_in_a_later_turn_or_in_a_question_is_a_divergence(self):
         wrong = (Difference("4.hp", "1", "2"),)
         self.assertEqual(self.battle().divergences, [])
-        for answers, place in (({"turn": wrong}, "turn 2"), ({"mind": wrong}, "turn 1 mind")):
+        for answers, place in (
+            ({"turn": wrong}, "turn 2"), ({"mind": wrong}, "turn 1 mind"),
+            ({"aims": wrong}, "turn 1 mind"), ({"weighed": wrong}, "turn 1 mind"),
+        ):
             found = self.battle(**answers).divergences
             self.assertEqual([(one.place, one.differences) for one in found], [(place, wrong)])
-
-    def test_a_turn_that_departs_from_the_game_is_kept_with_the_battle(self):
-        departed = Divergence("7", "turn 1", (), match.LOWEST_WIT)
-        self.assertEqual(set(self.battle(departed=(departed,)).divergences), {departed})
 
     def test_a_known_loop_is_frozen_with_its_battle_and_its_turn(self):
         with mock.patch.object(campaign, "_is_known_loop", return_value=True):
@@ -272,11 +281,6 @@ class LoopTest(unittest.TestCase):
         (loop,) = outcome.divergences
         self.assertEqual((loop.case, loop.place, loop.fallback), ("7", "turn 2", campaign.ENDLESS))
         self.assertEqual(outcome.counts[campaign.ENDLESS], 1)
-
-    def test_a_choice_that_departs_is_kept_when_its_turn_never_ends(self):
-        departed = Divergence("7", "turn 1 mind", (), match.CHOICE_LOWEST_WIT)
-        found = self.battle(turn=EndlessTurn("no end"), departed=(departed,)).divergences
-        self.assertEqual(found.count(departed), 3)
 
     def test_every_battle_of_a_shard_is_played(self):
         with (

@@ -1,28 +1,19 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Mapping
-from typing import NamedTuple
+from collections.abc import Mapping, Sequence
 
 from harness.battle.image import BattleImage
 from harness.battle.model import ATTACK, Battle, Mode, Order, complete, seed_words
 from harness.battle.skills import Catalog
-from harness.battle.stage import NoTarget, Stage, Verdict
+from harness.battle.stage import Stage
+from harness.battle.thinking import Verdict
 from harness.core.driver import Driver
-from harness.report import Difference, Divergence, compare
+from harness.report import Difference, compare
 
-LOWEST_WIT, NO_TARGET = "lowest_wit_only", "no_target"
-CHOICE_LOWEST_WIT, CHOICE_NO_TARGET = "choice_lowest_wit_only", "choice_no_target"
+WEIGHED = frozenset((304,))
 SOMETIMES_UNSEEN = frozenset(("stock1", "winner"))
-
-
-class Departure(NamedTuple):
-    fallback: str
-    differences: tuple[Difference, ...]
-
-
-def _aimless(error: NoTarget) -> tuple[Difference, ...]:
-    return (Difference("target", str(error), "a fighter"),)
+STRAYS = "no_target"
 
 
 class Match:
@@ -35,7 +26,6 @@ class Match:
         self.catalog = catalog
         self.counts: Counter[str] = Counter()
         self.longest_log = 0
-        self._departures: list[Departure] = []
         self._kept = stage.save()
         self.seen: Mapping[str, str] = {}
         self._mode = Mode.ARENA
@@ -59,7 +49,7 @@ class Match:
         self.stage.use(whole, self.catalog)
 
     def start(self, battle: Battle) -> None:
-        self._mode, self._departures = battle.mode, []
+        self._mode = battle.mode
         self.stage.start(battle)
         self.driver.ask(battle.request())
         self.seen = self.stage.observe()
@@ -77,33 +67,14 @@ class Match:
         self.driver.ask("rewind")
 
     def play(self, *orders: Order) -> tuple[Difference, ...]:
-        before = self.stage.save()
         reply = self.driver.fields(f"turn {' '.join(order.request() for order in orders)}")
         self.longest_log = max(self.longest_log, int(reply.pop("events")))
-        differences: tuple[Difference, ...] = ()
-        if departure := self._departure(orders, reply):
-            self.stage.restore(before)
-            self.stage.play(orders, dull=True)
-            self.seen = self.stage.observe()
-            differences = self._compare(reply)
-            if not differences:
-                self._departures.append(departure)
+        self.stage.play(orders)
+        self.seen = self.stage.observe()
         self.counts["turns"] += 1
         self.counts["actions"] += len(self.stage.deeds.performed)
-        return differences
-
-    def _departure(self, orders: tuple[Order, ...], reply: Mapping[str, str]) -> Departure | None:
-        try:
-            self.stage.play(orders)
-        except NoTarget as error:
-            return Departure(NO_TARGET, _aimless(error))
-        self.seen = self.stage.observe()
-        differences = self._compare(reply)
-        return Departure(LOWEST_WIT, differences) if differences else None
-
-    def departed(self, case: str, place: str) -> list[Divergence]:
-        departures, self._departures = self._departures, []
-        return [Divergence(case, place, one.differences, one.fallback) for one in departures]
+        self.counts[STRAYS] += self.stage.strays
+        return self._compare(reply)
 
     def _compare(self, reply: Mapping[str, str]) -> tuple[Difference, ...]:
         kept = self.seen.keys() | (reply.keys() - SOMETIMES_UNSEEN)
@@ -121,36 +92,38 @@ class Match:
         return compare(self.seen, self.driver.fields(f"scout {target} {rate} {owned} {called}"))
 
     def judge(self, slot: int, tactic: int) -> tuple[Difference, ...]:
-        reply = self.driver.fields(f"choose {slot} {tactic} 0")
+        reply = self.driver.fields(f"choose {slot} {tactic}")
         reply["score"] = str(max(int(reply["score"]), -1))
-        before = self.stage.save()
-        differences: tuple[Difference, ...] = ()
-        if departure := self._choice_departure(slot, tactic, reply):
-            self.stage.restore(before)
-            differences = self._compare_choice(self.stage.choose(slot, tactic, dull=True), reply)
-            if not differences:
-                self._departures.append(departure)
-        return differences
-
-    def _choice_departure(
-        self, slot: int, tactic: int, reply: Mapping[str, str]
-    ) -> Departure | None:
-        try:
-            differences = self._compare_choice(self.stage.choose(slot, tactic), reply)
-        except NoTarget as error:
-            return Departure(CHOICE_NO_TARGET, _aimless(error))
-        return Departure(CHOICE_LOWEST_WIT, differences) if differences else None
-
-    def _compare_choice(
-        self, verdict: Verdict, reply: Mapping[str, str]
-    ) -> tuple[Difference, ...]:
+        verdict = self.stage.choose(slot, tactic)
+        self.counts[STRAYS] += self.stage.strays
         return self._compare_verdict(verdict, max(verdict.score, -1), reply)
 
-    def judge_skill(
-        self, slot: int, tactic: int, instinct: int, skill: int
-    ) -> tuple[Difference, ...]:
-        reply = self.driver.fields(f"score {slot} {tactic} {instinct} {skill}")
-        verdict = self.stage.score(slot, tactic, instinct, skill)
+    def aim(self, slot: int, skills: Sequence[int]) -> tuple[Difference, ...]:
+        before = self.stage.save()
+        reply = self.driver.ask(f"aim {slot} {' '.join(map(str, skills))}").split()
+        expected = {}
+        for skill in skills:
+            self.stage.restore(before)
+            expected[f"aim {skill}"] = f"{self.stage.aim(slot, skill)}:{self.stage.draws()}"
+            self.counts[STRAYS] += self.stage.strays
+            self.counts[f"routine {self.stage.aimed_by}"] += 1
+        self.stage.restore(before)
+        return compare(expected, dict(zip(expected, reply, strict=True)))
+
+    def weigh(self, slot: int, tactic: int, skill: int) -> tuple[Difference, ...]:
+        reply = self.driver.fields(f"verdicts {slot} {tactic} {skill}")
+        reply = {name: told for name, told in reply.items() if int(name) not in WEIGHED}
+        before, drawn = self.stage.save(), self.stage.draws()
+        expected = {}
+        for name in reply:
+            holds = self.stage.holds(slot, tactic, skill, int(name))
+            expected[name] = f"{int(holds)}:{self.stage.draws() - drawn}"
+            self.stage.restore(before)
+        return compare(expected, reply)
+
+    def judge_skill(self, slot: int, tactic: int, skill: int) -> tuple[Difference, ...]:
+        reply = self.driver.fields(f"score {slot} {tactic} {skill}")
+        verdict = self.stage.score(slot, tactic, skill)
         return self._compare_verdict(verdict, verdict.score, reply)
 
     @staticmethod

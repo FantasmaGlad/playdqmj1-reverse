@@ -10,7 +10,9 @@ const SIDE: usize = 0x05;
 const CATEGORIES: usize = 0x17;
 const FLAGS: usize = 0x1C;
 const CAP: usize = 0x20;
+const BLOW_AIMS: ([u8; 5], [u8; 3]) = ([138, 139, 140, 141, 141], [11, 11, 11]);
 const FIGHTER: &str = "20 400 200 200 100 100 200 5 0 0";
+pub const SCRIPT: &str = "0 0 0 0 0 0 0 0";
 
 pub type Sections = HashMap<&'static str, Vec<u8>>;
 
@@ -21,6 +23,10 @@ pub fn tiers(tier: u8) -> String {
 pub fn sections() -> Sections {
     let mut items = b"ITEM\x01\0\0\0".to_vec();
     items.resize(8 + 92, 0);
+    let mut aims = [vec![0; 1_280], vec![0; 768]];
+    aims[0][..5].copy_from_slice(&BLOW_AIMS.0);
+    aims[1][..3].copy_from_slice(&BLOW_AIMS.1);
+    let [by_wit, by_instinct] = aims;
     let mut sections = HashMap::from([
         ("DamageTbl.bin", vec![0; SKILL_COUNT * 8]),
         ("TokugiDataTbl.bin", vec![0; SKILL_COUNT * SKILL_SIZE]),
@@ -30,8 +36,8 @@ pub fn sections() -> Sections {
         ("AI_CorrectTbl.bin", vec![0; 2_048]),
         ("AI_IntelTBL.bin", vec![0; 2_560]),
         ("AI_PatternTbl.bin", vec![0xFF; 240]),
-        ("AI_TargetSelectAllyTbl.bin", vec![0; 1_280]),
-        ("AI_TargetSelectEnemyTbl.bin", vec![0; 768]),
+        ("AI_TargetSelectAllyTbl.bin", by_wit),
+        ("AI_TargetSelectEnemyTbl.bin", by_instinct),
         ("AI_TargetSelectItemTbl.bin", vec![0; 32]),
         ("arm9", vec![0xAB, 0xCD]),
     ]);
@@ -74,7 +80,7 @@ pub fn converse(requests: &[&str]) -> Result<Vec<String>, String> {
 pub fn duel(mode: u8) -> String {
     let tiers = tiers(1);
     format!(
-        "battle {mode} 7 99 5 77;fighter 0 {FIGHTER} {tiers};fighter 1 {FIGHTER} {tiers};item 0 0 1"
+        "battle {mode} 7 99 5 77;fighter 0 {FIGHTER} {SCRIPT} {tiers};fighter 1 {FIGHTER} {SCRIPT} {tiers};item 0 0 1"
     )
 }
 

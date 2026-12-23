@@ -58,6 +58,9 @@ class Machine:
     def argument(self, index: int) -> int:
         return self._engine.reg_read(ARGUMENTS[index])
 
+    def stack(self, offset: int) -> int:
+        return self._engine.reg_read(UC_ARM_REG_SP) + offset
+
     def caller(self) -> int:
         return self._engine.reg_read(UC_ARM_REG_LR) - INSTRUCTION_SIZE
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import struct
 from collections import Counter
 
 from harness.arm import programs
@@ -8,11 +9,23 @@ from harness.battle.match import Match
 
 INTEL_TABLE = "AI_IntelTBL.bin"
 INTEL_LEVELS = 5
+ACTION_TABLE, PATTERN_TABLE = "AI_ActionTBL.bin", "AI_PatternTbl.bin"
+PATTERN_SIZE, LAST_RULE = 240, 0xFFFF
 CONDITIONS = 320
 REQUIRED_CONDITIONS = frozenset((
-    0, 4, 5, 6, 8, 9, 11, 12, 13, 14, 21, 23, 28, 29, 39, 56, 57, 61, 63, 101, 103, 104, 106,
-    117, 118, 119, 120, 121, 122, 131, 132, 133, 135, 136, 161, 162, 166, 171, 172, 175, 176, 177,
-    179, 184, 226, 234, 239, 240, 242, 246, 247, 250, 277, 278, 279, 282, 283, 304,
+    0, *range(4, 7), 8, 9, *range(11, 27), *range(28, 35), *range(36, 41), 43, 46, 49, 53,
+    *range(56, 64), *range(65, 73), *range(74, 77), 79, 80, 82, 83, *range(85, 93), 94, 95,
+    *range(97, 100), 101, *range(103, 108), 109, 110, 112, 114, *range(116, 123), 126,
+    *range(128, 139), *range(141, 146), *range(147, 163), *range(164, 169), *range(170, 174),
+    *range(175, 178), 179, *range(181, 187), *range(188, 198), *range(199, 218),
+    *range(220, 223), 225, 226, *range(234, 252), *range(256, 267), *range(268, 275),
+    *range(276, 280), *range(281, 298), 304,
+))
+
+
+UNREACHED_CONDITIONS = frozenset((
+    24, 46, 53, 59, 60, 65, 66, 67, 68, 69, 70, 71, 72, 74, 75, 76, 99, 107, 200, 201, 214, 215,
+    216, 217, 222, 225, 243, 265, 266, 268, 272, 273, 284, 290, 291,
 ))
 
 
@@ -27,6 +40,19 @@ def without_other_conditions(intel: bytes, flags: str) -> bytes:
         row = slice(INTEL_LEVELS * id, INTEL_LEVELS * (id + 1))
         table[row] = intel[row]
     return bytes(table)
+
+
+def reached_conditions(match: Match) -> frozenset[int]:
+    classes = {match.tables[ACTION_TABLE][id] for id in match.catalog.active_skills}
+    patterns = match.tables[PATTERN_TABLE]
+    found = set()
+    for number in classes:
+        block = patterns[number * PATTERN_SIZE : (number + 1) * PATTERN_SIZE]
+        for (id,) in struct.iter_unpack("<H4x", block):
+            if id == LAST_RULE:
+                break
+            found.add(id)
+    return frozenset(found - UNREACHED_CONDITIONS)
 
 
 class ConditionMeter:

@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 from harness import cli
+from harness.battle.campaign import BATTLES
 from harness.benches import BENCHES, Shard
 from harness.errors import Unavailable
 from harness.report import Outcome, fault
@@ -80,7 +81,8 @@ class ArgumentTest(unittest.TestCase):
 
     def test_an_unknown_case_is_refused(self):
         for bench, case in (
-            ("battles", ""), ("rules", ""), ("roster", ""), ("battles", "x"), ("battles", "²"), ("battles", "1600"), ("rules", "poison:²"),
+            ("battles", ""), ("rules", ""), ("roster", ""), ("battles", "x"), ("battles", "²"),
+            ("battles", str(BATTLES)), ("rules", "poison:²"),
             ("formulas", "skill:²"), ("rules", "dance:1"), ("formulas", "skill:99999999"),
             ("primitives", "dice:1"), ("scouting", "critical:9999"), ("roster", "nobody-1"),
         ):
@@ -164,7 +166,7 @@ class VerdictTest(unittest.TestCase):
             with (
                 mock.patch.object(cli, "identify"), mock.patch.object(cli, "prepare"),
                 mock.patch.object(cli.Materials, "gather"),
-                mock.patch.object(cli, "_run_all", return_value={"rules": verdict}),
+                mock.patch.object(cli, "_run_all", return_value={"scouting": verdict}),
             ):
                 self.assertEqual(quietly(cli.main, ["a.nds"])[0], status)
 

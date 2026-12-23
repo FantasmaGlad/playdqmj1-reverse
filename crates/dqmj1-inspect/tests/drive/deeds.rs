@@ -1,4 +1,4 @@
-use crate::arena::{Sections, converse_with, field, sections, tiers, with_skill};
+use crate::arena::{SCRIPT, Sections, converse_with, field, sections, tiers, with_skill};
 
 const COUNTER: usize = 1;
 const SLEEP: usize = 2;
@@ -25,7 +25,7 @@ fn table(attack_flags: u32) -> Sections {
 
 fn fighter(side: u8, hp: u16, agility: u16, traits: u32) -> String {
     let tiers = tiers(0);
-    format!("fighter {side} 20 {hp} 200 200 100 {agility} 200 5 0 {traits} {tiers} 1 2 3")
+    format!("fighter {side} 20 {hp} 200 200 100 {agility} 200 5 0 {traits} {SCRIPT} {tiers} 1 2 3")
 }
 
 fn play(sections: &Sections, fighters: &[String; 2], turn: &str) -> Result<Vec<String>, String> {

@@ -86,6 +86,27 @@ A span of `data` starts at an address that code or data refers to, and ends at t
 
 A function also holds bytes that its control flow does not reach: tables read by address arithmetic, epilogues after a jump, and padding. `dqmj1-map facts` counts them as `unreached`: 760 bytes in all.
 
+## Origin
+
+A note gives the origin of a function, `game`, `sdk`, `library` or `unknown`, and its evidence. A function without a note is of unknown origin. Only a function of the game receives pseudocode, so a doubt is written `unknown`.
+
+The method rests on one fact of linking: a kit or a library is compiled before the game, so none of its functions calls the game or reaches its variables by name. The map confirms it: from the two sets of starting points below, the callers of the game and the callees of the kit never meet.
+
+| Origin | Evidence, from the strongest |
+| :--- | :--- |
+| `game` | It names a file of the cartridge, or the test bench compares it with the rules of the game |
+| `game` | It calls a function of the game |
+| `game` | It uses a variable that a function of the game uses and that no function of the kit reaches |
+| `game` | Its address is in a table that a function of the game reads |
+| `game` | It lies between two functions of the game, seven functions apart at most, and reaches no register, no data of the kit, and no body found elsewhere in the image |
+| `sdk`, `library` | It names its product or its source file, reads the file formats of the kit, or reaches a register, the system control coprocessor or a system call |
+| `sdk`, `library` | A function of the kit calls it, or it uses a variable of the kit |
+| `sdk`, `library` | It lies between two functions of the same kit, twelve functions apart at most |
+
+A register alone proves nothing inside the ranges of the game, which reaches some directly. The variables of each part follow the order of its code, which separates the data of the game from those of the kit.
+
+Closed layers stay `unknown` when nothing in them names the game: the wireless and the backup memory, which resemble samples of the kit, and the display layers. So do the functions of `overlay2` that belong to one of several online libraries, without a sign of which.
+
 ## Status
 
 `status.json` gives the status of each function and the revision of [playdqmj1-core](https://github.com/FantasmaGlad/playdqmj1-core) that `Cargo.lock` pins. Every function is `located`. `check` refuses a status that the map does not prove, and a revision other than the pinned one.

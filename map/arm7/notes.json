@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "module": "arm7",
+  "entries": [
+    {"address": "0x02380000", "id": "start_arm7", "kind": "function", "origin": {"value": "sdk", "evidence": "Changes the status register of the processor."}, "summary": "Entry point of the ARM7. Copies its parts to their places, then calls its main program."},
+    {"address": "0x02380100", "id": "arm7_02380100", "kind": "function", "origin": {"value": "sdk", "evidence": "arm7 0x02380000 calls it, and no function of the kit calls the game."}, "summary": "Function of the development kit of the console."},
+    {"address": "0x0238015c", "id": "arm7_0238015c", "kind": "function", "origin": {"value": "sdk", "evidence": "Reaches the shared memory at 0x027ffffa. It calls no function of the game and reaches none of its data."}, "summary": "Function of the development kit of the console."}
+  ]
+}

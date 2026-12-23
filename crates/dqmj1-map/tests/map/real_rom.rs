@@ -20,7 +20,7 @@ fn rom() -> TestResult<PathBuf> {
 #[ignore = "reads the EUR ROM named by PLAYDQMJ1_ROM_EUR"]
 fn the_published_map_comes_from_the_rom() -> TestResult {
     let facts = with_survey(&rom()?, Region::Eur, |survey| Ok(facts_of(survey)))?;
-    check_against(&repository_map(), facts)?;
+    check_against(&repository_map(), facts, false)?;
     Ok(())
 }
 

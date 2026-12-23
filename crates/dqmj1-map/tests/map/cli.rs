@@ -23,6 +23,7 @@ fn commands_take_exactly_their_arguments() -> TestResult {
     let expected = Command::Check {
         map: "map".into(),
         rom: Some("game.nds".into()),
+        japan: None,
     };
     assert_eq!(check, expected);
     for (words, reason) in [

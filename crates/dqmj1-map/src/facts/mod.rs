@@ -1,5 +1,6 @@
 mod build;
 mod data;
+mod pair;
 mod place;
 mod signature;
 mod text;
@@ -7,6 +8,7 @@ mod text;
 use std::collections::BTreeMap;
 
 pub use build::build;
+pub use pair::{JAPAN, PairCounts, RegionFacts, call_order, pair};
 pub use place::Atlas;
 pub use signature::sign;
 pub(crate) use text::{address, read_address};

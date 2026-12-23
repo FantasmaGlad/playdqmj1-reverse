@@ -152,11 +152,14 @@ fn require_known_files(map: &Path, refusals: &mut Refusals) -> Result<(), MapErr
     Ok(())
 }
 
-pub fn check_against(map: &Path, facts: Vec<Facts>) -> Result<(), MapError> {
+pub fn check_against(map: &Path, facts: Vec<Facts>, paired: bool) -> Result<(), MapError> {
     let mut refusals = Refusals::default();
     let in_contract = |facts: &Facts| facts.module.is_in_contract();
-    for found in facts.into_iter().filter(in_contract) {
+    for mut found in facts.into_iter().filter(in_contract) {
         let written = read_text(&facts_path(map, found.module))?;
+        if !paired {
+            keep_counterparts(&mut found, &written);
+        }
         let expected = one_entry_per_line(&found.to_value());
         if let Some(line) = first_difference(&written, &expected) {
             let reason = format!("facts.json line {line} differs from the ROM");
@@ -164,6 +167,15 @@ pub fn check_against(map: &Path, facts: Vec<Facts>) -> Result<(), MapError> {
         }
     }
     refusals.into_result()
+}
+
+fn keep_counterparts(found: &mut Facts, written: &str) {
+    let Some(known) = parse(written).ok().and_then(|value| Facts::read(&value)) else {
+        return;
+    };
+    for (function, known) in found.functions.iter_mut().zip(known.functions) {
+        function.regions = known.regions;
+    }
 }
 
 fn first_difference(written: &str, expected: &str) -> Option<usize> {

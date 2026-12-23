@@ -6,6 +6,7 @@ mod compare;
 mod decode;
 mod facts;
 mod json;
+mod pair;
 mod real_rom;
 mod split;
 mod status;

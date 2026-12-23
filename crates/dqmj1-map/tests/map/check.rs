@@ -154,7 +154,7 @@ fn a_consistent_map_is_accepted() -> TestResult {
     fs::write(scratch.join("README.md"), "The map.\n")?;
     let counts = check(scratch.path())?;
     assert_eq!((counts.functions, counts.notes), (16, 3));
-    check_against(scratch.path(), sample.modules)?;
+    check_against(scratch.path(), sample.modules, true)?;
     Ok(())
 }
 
@@ -472,7 +472,7 @@ fn a_map_that_differs_from_the_rom_is_refused() -> TestResult {
     let scratch = Scratch::new("differs")?;
     sample.write(&scratch)?;
     sample.first().functions[1].reads = vec![place(Module::Arm9, 0x0200_0010)];
-    let reason = refusal(check_against(scratch.path(), sample.modules))?;
+    let reason = refusal(check_against(scratch.path(), sample.modules, true))?;
     assert!(
         reason.contains("arm9: facts.json line 7 differs from the ROM"),
         "{reason}"

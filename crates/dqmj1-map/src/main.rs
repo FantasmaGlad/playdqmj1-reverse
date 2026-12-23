@@ -7,7 +7,7 @@ use std::process::ExitCode;
 use dqmj1_map::check::{check, check_against};
 use dqmj1_map::cli::{self, Command};
 use dqmj1_map::compare::{compare, read_functions};
-use dqmj1_map::facts::Facts;
+use dqmj1_map::facts::{self, Facts, call_order, pair};
 use dqmj1_map::files::{facts_of, read_text, with_survey, write_facts, write_images};
 use dqmj1_map::{MapError, report};
 use playdqmj1_core::nds::Region;
@@ -18,16 +18,16 @@ fn run(command: &Command) -> Result<String, Box<dyn Error>> {
     Ok(match command {
         Command::Help => format!("{}\n", cli::USAGE),
         Command::Version => format!("{}\n", cli::VERSION),
-        Command::Facts { rom, map } => {
-            let (facts, report) = describe(rom)?;
+        Command::Facts { rom, map, japan } => {
+            let (facts, report) = describe(rom, japan.as_deref())?;
             write_facts(map, &facts)?;
             report
         }
-        Command::Check { map, rom } => {
+        Command::Check { map, rom, japan } => {
             let counts = check(map)?;
             if let Some(rom) = rom {
-                let (facts, _) = describe(rom)?;
-                check_against(map, facts)?;
+                let (facts, _) = describe(rom, japan.as_deref())?;
+                check_against(map, facts, japan.is_some())?;
             }
             let (functions, notes) = (counts.functions, counts.notes);
             format!("status=OK functions={functions} notes={notes}\n")
@@ -47,12 +47,21 @@ fn run(command: &Command) -> Result<String, Box<dyn Error>> {
     })
 }
 
-fn describe(rom: &Path) -> Result<(Vec<Facts>, String), MapError> {
-    with_survey(rom, Region::Eur, |survey| {
-        let facts = facts_of(survey);
-        let report = report::counts(survey, &facts);
-        Ok((facts, report))
-    })
+fn describe(rom: &Path, japan: Option<&Path>) -> Result<(Vec<Facts>, String), MapError> {
+    let read = |path: &Path, region| {
+        with_survey(path, region, |survey| {
+            let facts = facts_of(survey);
+            let report = report::counts(survey, &facts);
+            let calls = call_order(survey);
+            Ok((facts::RegionFacts { facts, calls }, report))
+        })
+    };
+    let (mut ours, mut report) = read(rom, Region::Eur)?;
+    if let Some(japan) = japan {
+        let (theirs, _) = read(japan, Region::Jpn)?;
+        report.push_str(&report::pairs(&pair(&mut ours, &theirs)));
+    }
+    Ok((ours.facts, report))
 }
 
 fn execute(command: &Command) -> Result<(), Box<dyn Error>> {

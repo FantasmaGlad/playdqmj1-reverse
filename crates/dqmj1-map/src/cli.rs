@@ -5,8 +5,8 @@ use std::path::PathBuf;
 pub const VERSION: &str = concat!("dqmj1-map ", env!("CARGO_PKG_VERSION"));
 
 pub const USAGE: &str = "\
-usage: dqmj1-map facts <rom.nds> <map_dir>
-       dqmj1-map check <map_dir> [--rom <rom.nds>]
+usage: dqmj1-map facts <rom.nds> <map_dir> [--jpn <rom.nds>]
+       dqmj1-map check <map_dir> [--rom <rom.nds> [--jpn <rom.nds>]]
        dqmj1-map images <rom.nds> <out_dir>
        dqmj1-map decode <rom.nds> <module>
        dqmj1-map compare <rom.nds> <functions.txt>...
@@ -18,17 +18,36 @@ images   Write every module as it is in memory, and layout.txt, for Ghidra
 decode   Print the instructions of a module, one per line
 compare  List every difference with the functions found by Ghidra
 
+--jpn also pairs the functions of the Japanese ROM that have the same signature.
+
 Exit status: 0 on success, 1 on failure, 2 on wrong arguments.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     Help,
     Version,
-    Facts { rom: PathBuf, map: PathBuf },
-    Check { map: PathBuf, rom: Option<PathBuf> },
-    Images { rom: PathBuf, out: PathBuf },
-    Decode { rom: PathBuf, module: String },
-    Compare { rom: PathBuf, others: Vec<PathBuf> },
+    Facts {
+        rom: PathBuf,
+        map: PathBuf,
+        japan: Option<PathBuf>,
+    },
+    Check {
+        map: PathBuf,
+        rom: Option<PathBuf>,
+        japan: Option<PathBuf>,
+    },
+    Images {
+        rom: PathBuf,
+        out: PathBuf,
+    },
+    Decode {
+        rom: PathBuf,
+        module: String,
+    },
+    Compare {
+        rom: PathBuf,
+        others: Vec<PathBuf>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,6 +64,7 @@ impl std::error::Error for UsageError {}
 #[derive(Debug, Default)]
 struct Options {
     rom: Option<PathBuf>,
+    japan: Option<PathBuf>,
 }
 
 pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, UsageError> {
@@ -56,6 +76,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, UsageE
             Some("--help" | "-h") => return Ok(Command::Help),
             Some("--version" | "-V") => return Ok(Command::Version),
             Some("--rom") if options.rom.is_none() => &mut options.rom,
+            Some("--jpn") if options.japan.is_none() => &mut options.japan,
             _ if arg.as_encoded_bytes().starts_with(b"-") => {
                 return Err(UsageError(format!("unexpected option {}", arg.display())));
             }
@@ -72,6 +93,9 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, UsageE
     if options.rom.is_some() && name != "check" {
         return Err(refused("--rom does not apply to"));
     }
+    if options.japan.is_some() && name != "facts" && options.rom.is_none() {
+        return Err(refused("--jpn does not apply to this use of"));
+    }
     if !["facts", "check", "images", "decode", "compare"]
         .map(Some)
         .contains(&name.to_str())
@@ -82,15 +106,17 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, UsageE
 }
 
 fn command(name: &OsStr, words: &[OsString], options: Options) -> Option<Command> {
-    let Options { rom } = options;
+    let Options { rom, japan } = options;
     Some(match (name.to_str()?, words) {
         ("facts", [rom, map]) => Command::Facts {
             rom: rom.into(),
             map: map.into(),
+            japan,
         },
         ("check", [map]) => Command::Check {
             map: map.into(),
             rom,
+            japan,
         },
         ("images", [rom, out]) => Command::Images {
             rom: rom.into(),

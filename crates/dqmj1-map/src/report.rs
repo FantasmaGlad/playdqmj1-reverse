@@ -4,7 +4,7 @@ use std::fmt::Write;
 use crate::MapError;
 use crate::compare::{Cause, Difference};
 use crate::decode::Mode;
-use crate::facts::{Facts, Span};
+use crate::facts::{Facts, PairCounts, Span};
 use crate::image::Module;
 use crate::survey::{Evidence, Survey};
 
@@ -59,6 +59,22 @@ pub fn differences(differences: &[Difference]) -> String {
         counts.map(|((module, cause), count)| format!("{count} {module} {}", cause.name())),
     );
     lines.join("\n") + "\n"
+}
+
+pub fn pairs(counts: &[PairCounts]) -> String {
+    let lines = counts.iter().map(|counts| {
+        let PairCounts {
+            module,
+            single,
+            several,
+            contradicted,
+            absent,
+        } = counts;
+        format!(
+            "{module} jpn single={single} several={several} contradicted={contradicted} absent={absent}\n"
+        )
+    });
+    lines.collect()
 }
 
 pub fn instructions(survey: &Survey<'_>, module: &str) -> Result<String, MapError> {

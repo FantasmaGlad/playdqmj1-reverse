@@ -10,12 +10,13 @@ const FUNCTIONS: u32 = 16;
 const TABLE: u32 = BASE + FUNCTIONS * 8;
 const VARIABLE: u32 = TABLE + 16;
 const UNIQUE: &str = "00000000000000000000000000000000000000000000000000000000000000ff";
-const BENCH: &str = "The test bench compares it with the rules of the game: sample.";
+pub const BENCH: &str = "The test bench compares it with the rules of the game: sample.";
 
 #[derive(Clone, Copy)]
 enum Fact {
     Calls(u32, u32),
     Uses(u32, u32),
+    Writes(u32, u32),
     Points(u32, u32),
     Grows(u32),
     IsUnique(u32),
@@ -25,7 +26,7 @@ const fn at(index: u32) -> u32 {
     BASE + index * 8
 }
 
-fn note(address: u32, kind: &str, origin: &str, evidence: &str) -> String {
+pub fn note(address: u32, kind: &str, origin: &str, evidence: &str) -> String {
     let bench = if evidence == BENCH {
         ", \"bench\": \"sample\""
     } else {
@@ -41,6 +42,7 @@ fn note(address: u32, kind: &str, origin: &str, evidence: &str) -> String {
 fn apply(facts: &mut Facts, fact: Fact) {
     let (Fact::Calls(index, _)
     | Fact::Uses(index, _)
+    | Fact::Writes(index, _)
     | Fact::Points(index, _)
     | Fact::Grows(index)
     | Fact::IsUnique(index)) = fact;
@@ -51,6 +53,7 @@ fn apply(facts: &mut Facts, fact: Fact) {
         match fact {
             Fact::Calls(_, to) => function.calls.push(place(Module::Arm9, at(to))),
             Fact::Uses(_, address) => function.reads.push(place(Module::Arm9, address)),
+            Fact::Writes(_, address) => function.writes.push(place(Module::Arm9, address)),
             Fact::Points(_, to) => function.reads.push(place(Module::Arm9, at(to))),
             Fact::Grows(_) => function.span.size = 16,
             Fact::IsUnique(_) => UNIQUE.clone_into(&mut function.signature),
@@ -204,12 +207,37 @@ fn a_variable_proves_the_game_when_only_the_game_reaches_it() {
         &[],
         stranger,
     );
+    let writer = Fact::Writes(5, VARIABLE);
+    expect(
+        "variable-writer",
+        &subject,
+        &[own, witness, writer],
+        &[],
+        stranger,
+    );
+    let written = [Fact::Writes(1, VARIABLE), Fact::Writes(3, VARIABLE)];
+    expect("variable-written", &subject, &written, &[], "accepted");
     let data = game(
         "Uses the data at 0x02000090, among those of the game, which no function of the kit reaches.",
     );
     expect("data", &data, &[own], &[], "accepted");
     expect("data-unused", &data, &[], &[], "it does not use the data");
     expect("data-unnoted", &data, &[own, unnoted], &[], stranger);
+}
+
+#[test]
+fn an_address_is_cited_whole_and_after_its_module() {
+    let long = sdk("It reads 0x020000180.");
+    let reason = "it cites 0x020000180, which is no address";
+    expect("long", &long, &[], &[], reason);
+    let odd = sdk("It reads 0x0200000g.");
+    expect("odd", &odd, &[], &[], "0x0200000g, which is no address");
+    let short = sdk("It reads 0x10c bytes.");
+    expect("short", &short, &[], &[], "accepted");
+    let glued = sdk("It follows myoverlay0 0x02100000.");
+    expect("glued", &glued, &[], &[], "several modules hold it");
+    let named = sdk("It follows overlay0 0x02100000.");
+    expect("named", &named, &[], &[], "accepted");
 }
 
 #[test]
@@ -241,11 +269,6 @@ fn a_table_or_a_pointer_of_the_game_proves_the_game() {
     let file = game("Names a file of the cartridge, whose name is at 0x02000080.");
     expect("file", &file, &[Fact::Uses(1, TABLE)], &[], "accepted");
     expect("no-file", &file, &[], &[], "it does not use the data");
-    let script = game(
-        "arm9 0x02000018, a function of the game, calls it, and it works on the record of the event scripts, 0x10c bytes per thread at the offset 0x470.",
-    );
-    expect("script", &script, &[Fact::Calls(3, 1)], &[], "accepted");
-    expect("no-script", &script, &[], &[], "the map has no such call");
 }
 
 #[test]
@@ -316,6 +339,16 @@ fn a_function_of_the_kit_reaches_nothing_of_the_game() {
         &[],
         witness,
     );
+    let mut notes = [
+        (at(1), note(at(1), "function", "sdk", called.evidence)),
+        (
+            at(3),
+            note(at(3), "function", "unknown", "It names nothing."),
+        ),
+    ];
+    let unknown = judge("called-by-unknown", &[Fact::Calls(3, 1)], &mut notes);
+    let unknown = unknown.unwrap_or_else(|err| err.to_string());
+    assert!(unknown.contains(witness), "{unknown}");
     let variable = sdk(
         "Uses the variable at 0x02000090, as arm9 0x02000018 of the kit does. No function of the game reaches it.",
     );

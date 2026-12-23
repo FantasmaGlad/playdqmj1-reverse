@@ -95,7 +95,7 @@ The method rests on one fact of linking: a kit or a library is compiled before t
 | Origin | Evidence, from the strongest |
 | :--- | :--- |
 | `game` | It names a file of the cartridge, or the test bench compares it with the rules of the game |
-| `game` | It calls a function of the game, or a function of the game calls it to run an event script |
+| `game` | It calls a function of the game, or one of the three functions of `overlay0` that run the event scripts calls it |
 | `game` | It uses data that only functions of the game reach |
 | `game` | A table that a function of the game reads holds its address, or a function of the game takes it |
 | `game` | It lies between two functions of the game, with seven functions at most between them, as below |

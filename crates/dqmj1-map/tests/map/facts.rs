@@ -10,13 +10,13 @@ use crate::assembly::{
 use crate::support::TestResult;
 
 pub const BASE: u32 = 0x0200_0800;
-const HIGH: u32 = 0x0218_0000;
+pub const HIGH: u32 = 0x0218_0000;
 
-fn describe(images: &[(Module, u32, Vec<u8>, u32)], entries: &[(Module, u32)]) -> Vec<Facts> {
+pub fn describe(images: &[(Module, u32, Vec<u8>, u32)], entries: &[(Module, u32)]) -> Vec<Facts> {
     describe_mode(images, entries, Mode::Arm)
 }
 
-fn describe_mode(
+pub fn describe_mode(
     images: &[(Module, u32, Vec<u8>, u32)],
     entries: &[(Module, u32)],
     mode: Mode,
@@ -223,7 +223,7 @@ fn a_register_that_a_call_may_change_is_unknown_after_it() -> TestResult {
 }
 
 #[test]
-fn a_register_set_on_two_paths_is_unknown_after_them() -> TestResult {
+fn a_register_set_on_two_paths_holds_either_address_after_them() -> TestResult {
     let words = [
         literal(0, BASE, BASE + 24),
         0xE351_0000,
@@ -240,7 +240,7 @@ fn a_register_set_on_two_paths_is_unknown_after_them() -> TestResult {
     ];
     let facts = single(&words, 0)?;
     let function = facts.functions.first().ok_or("no function")?;
-    let expected = [BASE + 32, BASE + 40].map(|address| place(Module::Arm9, address));
+    let expected = [32, 36, 40, 44].map(|offset| place(Module::Arm9, BASE + offset));
     assert_eq!(function.reads, expected);
     Ok(())
 }
@@ -339,7 +339,7 @@ fn a_register_that_any_call_changes_is_unknown_after_it() -> TestResult {
 }
 
 #[test]
-fn a_literal_loaded_under_a_condition_is_not_certain() -> TestResult {
+fn a_literal_loaded_under_a_condition_adds_an_address() -> TestResult {
     let words = [
         literal(0, BASE, BASE + 16),
         0x059F_0008,
@@ -354,7 +354,7 @@ fn a_literal_loaded_under_a_condition_is_not_certain() -> TestResult {
     ];
     let facts = single(&words, 0)?;
     let function = facts.functions.first().ok_or("no function")?;
-    let expected = [BASE + 24, BASE + 32].map(|address| place(Module::Arm9, address));
+    let expected = [24, 28, 32, 36].map(|offset| place(Module::Arm9, BASE + offset));
     assert_eq!(function.reads, expected);
     Ok(())
 }

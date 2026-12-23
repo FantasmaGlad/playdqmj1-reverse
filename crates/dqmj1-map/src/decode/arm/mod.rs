@@ -133,7 +133,7 @@ fn multiply(word: u32) -> Instruction {
     let factors = bit(right) | bit(left);
     match word >> 20 & 0x1F {
         0x00 | 0x01 if low == 0 => plain().touching(factors, bit(high)),
-        0x02 | 0x03 => plain().touching(factors | bit(low), bit(high)),
+        0x02 | 0x03 => accumulating(factors, high, low),
         0x08 | 0x09 | 0x0C | 0x0D => plain().touching(factors, bit(high) | bit(low)),
         0x0A | 0x0B | 0x0E | 0x0F => {
             let both = bit(high) | bit(low);
@@ -142,6 +142,17 @@ fn multiply(word: u32) -> Instruction {
         0x10 | 0x14 if right == 0 => plain().touching(bit(high) | bit(left), bit(low)),
         _ => invalid(),
     }
+}
+
+fn accumulating(factors: u16, register: u8, base: u8) -> Instruction {
+    let other = None;
+    plain()
+        .touching(factors | bit(base), bit(register))
+        .causing(Effect::Within {
+            register,
+            base,
+            other,
+        })
 }
 
 fn miscellaneous(word: u32) -> Instruction {
@@ -180,8 +191,8 @@ fn signed_multiply(word: u32, kind: u32) -> Instruction {
     let (high, low) = (field(word, 16), field(word, 12));
     let factors = bit(field(word, 8)) | bit(field(word, 0));
     match kind {
-        0 => plain().touching(factors | bit(low), bit(high)),
-        1 if !flag(word, 5) => plain().touching(factors | bit(low), bit(high)),
+        0 => accumulating(factors, high, low),
+        1 if !flag(word, 5) => accumulating(factors, high, low),
         1 | 3 if low == 0 => plain().touching(factors, bit(high)),
         2 => {
             let both = bit(high) | bit(low);
@@ -248,6 +259,39 @@ fn computed(word: u32, operation: u32, address: u32, value: Option<u32>) -> Effe
             base,
             amount: value.cast_signed().wrapping_neg(),
         },
+        _ => derived(word, operation, register, base),
+    }
+}
+
+fn derived(word: u32, operation: u32, register: u8, base: u8) -> Effect {
+    let is_register = !flag(word, 25);
+    let whole = (is_register && word & 0xFF0 == 0).then(|| field(word, 0));
+    match (operation, whole) {
+        (2, Some(less)) => Effect::Difference {
+            register,
+            base,
+            less,
+        },
+        (3, Some(from)) => Effect::Difference {
+            register,
+            base: from,
+            less: base,
+        },
+        (4, Some(right)) => Effect::Sum {
+            register,
+            left: base,
+            right,
+        },
+        (12, other) => Effect::Within {
+            register,
+            base,
+            other,
+        },
+        (2 | 4 | 14, _) => Effect::Within {
+            register,
+            base,
+            other: None,
+        },
         _ => Effect::None,
     }
 }
@@ -268,7 +312,9 @@ fn program_write(word: u32, operation: u32, left: u8, value: Option<u32>) -> Ins
 
 fn coprocessor(word: u32) -> Instruction {
     if flag(word, 24) {
-        return plain().touching(SYSTEM_CALL_READS, SYSTEM_CALL_WRITES);
+        return plain()
+            .touching(SYSTEM_CALL_READS, SYSTEM_CALL_WRITES)
+            .causing(Effect::SystemCall);
     }
     if !flag(word, 4) {
         return plain();

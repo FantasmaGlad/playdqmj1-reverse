@@ -1,98 +1,35 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 
-use super::body::{Body, Step};
-use super::liveness::{ARGUMENTS, Needs, RESULT};
-use crate::decode::{Access, Effect, Flow, Instruction, Mode, PROGRAM, bit};
+use super::body::Body;
+use super::liveness::{ARGUMENTS, RESULT};
+use super::value::{Origin, Value};
+use crate::decode::{Effect, Flow, Instruction, PROGRAM, STACK, Writeback, bit};
 use crate::image::Image;
 
-const REGISTERS: usize = 16;
+const TRACKED: usize = 15;
 const CLOBBERED_BY_CALL: u16 = 0b0101_0000_0000_1111;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Value {
-    Unset,
-    Known { value: u32, source: Option<u32> },
-    Unknown,
-}
+pub type State = [Value; TRACKED];
 
-impl Value {
-    fn meet(self, other: Self) -> Self {
-        match (self, other) {
-            (Self::Unset, value) | (value, Self::Unset) => value,
-            (left, right) if left == right => left,
-            _ => Self::Unknown,
-        }
-    }
-
-    const fn known(self) -> Option<u32> {
-        match self {
-            Self::Known { value, .. } => Some(value),
-            _ => None,
-        }
-    }
-}
-
-impl Value {
-    const fn is_pointer(self) -> bool {
-        matches!(
-            self,
-            Self::Known {
-                source: Some(_),
-                ..
-            }
-        )
-    }
-}
-
-type State = [Value; REGISTERS];
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Reference {
-    pub site: u32,
-    pub address: u32,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct References {
-    pub calls: BTreeSet<(Reference, Mode)>,
-    pub jumps: BTreeSet<(Reference, Mode)>,
-    pub indirect: BTreeSet<u32>,
-    pub reads: BTreeSet<Reference>,
-    pub writes: BTreeSet<Reference>,
-    pub pointers: BTreeSet<Reference>,
-}
-
-pub fn references(image: &Image<'_>, body: &Body, needs: &Needs) -> References {
-    let states = settle(image, body);
-    let mut collector = Collector {
-        found: References::default(),
-        body,
-        needs,
-        sources: BTreeMap::new(),
-        used: BTreeSet::new(),
-    };
-    for (address, state) in &states {
-        if let Some(step) = body.steps.get(address) {
-            collector.visit(image, *address, step, state);
-        }
-    }
-    collector.finish()
-}
-
-fn settle(image: &Image<'_>, body: &Body) -> BTreeMap<u32, State> {
-    let mut states = BTreeMap::from([(body.entry, [Value::Unknown; REGISTERS])]);
+pub fn settle(image: &Image<'_>, body: &Body) -> BTreeMap<u32, State> {
+    let mut states = BTreeMap::from([(body.entry, at_entry())]);
     let mut pending = vec![body.entry];
     while let Some(address) = pending.pop() {
         let (Some(step), Some(state)) = (body.steps.get(&address), states.get(&address)) else {
             continue;
         };
-        let after = apply(image, address, &step.instruction, state);
+        let after = apply(image, &step.instruction, state);
         let following = step.next.then(|| address + step.instruction.size);
         for &successor in following.iter().chain(&step.jumps) {
-            let known = states.entry(successor).or_insert([Value::Unset; REGISTERS]);
-            let merged = std::array::from_fn(|index| known[index].meet(after[index]));
-            if merged != *known {
-                *known = merged;
+            let changed = match states.entry(successor) {
+                Entry::Vacant(free) => {
+                    free.insert(after.clone());
+                    true
+                }
+                Entry::Occupied(mut known) => join(known.get_mut(), &after),
+            };
+            if changed {
                 pending.push(successor);
             }
         }
@@ -100,241 +37,117 @@ fn settle(image: &Image<'_>, body: &Body) -> BTreeMap<u32, State> {
     states
 }
 
-fn get(state: &State, register: u8) -> Value {
-    state
-        .get(usize::from(register))
-        .copied()
-        .unwrap_or(Value::Unknown)
+fn at_entry() -> State {
+    let mut register = 0;
+    std::array::from_fn(|_| {
+        let origin = match register {
+            STACK => Origin::Frame,
+            _ if bit(register) & ARGUMENTS != 0 => Origin::Argument,
+            _ => Origin::Other,
+        };
+        register += 1;
+        Value::from(origin)
+    })
 }
 
-fn apply(image: &Image<'_>, address: u32, instruction: &Instruction, before: &State) -> State {
+fn join(known: &mut State, other: &State) -> bool {
+    let pairs = known.iter_mut().zip(other);
+    pairs.fold(false, |changed, (value, other)| {
+        value.join(other) || changed
+    })
+}
+
+pub fn get(state: &State, register: u8) -> Value {
+    let known = state.get(usize::from(register)).cloned();
+    known.unwrap_or_else(|| Value::from(Origin::Other))
+}
+
+fn apply(image: &Image<'_>, instruction: &Instruction, before: &State) -> State {
+    let leaves = !instruction.is_call() && instruction.flow != Flow::Next;
+    if instruction.conditional && leaves {
+        return before.clone();
+    }
     let mut written = instruction.writes;
     if instruction.is_call() {
         written |= CLOBBERED_BY_CALL;
     }
-    let mut after = *before;
+    let mut after = before.clone();
     for (register, value) in (0_u8..).zip(&mut after) {
         if written & bit(register) != 0 {
-            *value = Value::Unknown;
+            *value = Value::from(lost(register, instruction, before));
         }
     }
-    if let Some((register, value)) = produce(image, address, instruction, before)
+    if let Some((register, value)) = produce(image, instruction, before)
         && let Some(slot) = after.get_mut(usize::from(register))
     {
-        *slot = if instruction.conditional {
-            Value::Unknown
-        } else {
-            value
-        };
+        *slot = value;
+    }
+    if instruction.conditional {
+        join(&mut after, before);
     }
     after
 }
 
-fn produce(
-    image: &Image<'_>,
-    address: u32,
-    instruction: &Instruction,
-    before: &State,
-) -> Option<(u8, Value)> {
+fn lost(register: u8, instruction: &Instruction, before: &State) -> Origin {
     match instruction.effect {
-        Effect::Constant { register, value } => {
-            let source = None;
-            Some((register, Value::Known { value, source }))
+        _ if register == STACK => Origin::Frame,
+        _ if instruction.is_call() && register == RESULT => Origin::Result,
+        Effect::Memory { base, .. } if get(before, base).is_in_frame() => Origin::Stack,
+        Effect::Memory { .. } => Origin::Memory,
+        _ => Origin::Other,
+    }
+}
+
+fn produce(image: &Image<'_>, instruction: &Instruction, before: &State) -> Option<(u8, Value)> {
+    let known = |register| get(before, register);
+    match instruction.effect {
+        Effect::Constant { register, value } if instruction.reads & bit(PROGRAM) != 0 => {
+            Some((register, Value::address(value)))
         }
-        Effect::Copy { register, source } => Some((register, get(before, source))),
+        Effect::Constant { register, value } => Some((register, Value::number(value))),
+        Effect::Copy { register, source } => Some((register, known(source))),
         Effect::Offset {
             register,
             base,
             amount,
+        } => Some((register, known(base).moved_by(amount))),
+        Effect::Sum {
+            register,
+            left,
+            right,
+        } => Some((register, known(left).sum(known(right)))),
+        Effect::Difference {
+            register,
+            base,
+            less,
+        } => Some((register, known(base).difference(&known(less)))),
+        Effect::Within {
+            register,
+            base,
+            other,
         } => {
-            let Value::Known { value, source } = get(before, base) else {
-                return None;
-            };
-            let value = value.wrapping_add_signed(amount);
-            Some((register, Value::Known { value, source }))
+            let base = known(base);
+            let other = other.map(known);
+            Some((register, base.within(other.unwrap_or_default())))
         }
         Effect::Literal {
             register,
-            address: literal,
+            address,
             width: 4,
-        } => {
-            let source = Some(address);
-            let value = image.word(literal)?;
-            Some((register, Value::Known { value, source }))
-        }
+        } => image
+            .word(address)
+            .map(|value| (register, Value::address(value))),
+        Effect::Memory {
+            base, writeback, ..
+        } => written_back(known(base), writeback).map(|value| (base, value)),
         _ => None,
     }
 }
 
-struct Collector<'a> {
-    found: References,
-    body: &'a Body,
-    needs: &'a Needs,
-    sources: BTreeMap<u32, u32>,
-    used: BTreeSet<u32>,
-}
-
-impl Collector<'_> {
-    fn visit(&mut self, image: &Image<'_>, site: u32, step: &Step, state: &State) {
-        let instruction = &step.instruction;
-        if let Effect::Literal {
-            address, width: 4, ..
-        } = instruction.effect
-            && let Some(value) = image.word(address)
-        {
-            self.sources.insert(site, value);
-        }
-        if self.visit_flow(image, site, instruction, state) {
-            return;
-        }
-        match instruction.effect {
-            Effect::Memory {
-                access,
-                base,
-                offset,
-                index,
-                stored,
-                ..
-            } => {
-                let start = offset.unwrap_or(0);
-                self.access(access, site, get(state, base), start);
-                let table = index.map(|index| get(state, index));
-                if let Some(table) = table.filter(|value| value.is_pointer()) {
-                    self.access(access, site, table, 0);
-                }
-                self.escape_all(site, stored, state);
-            }
-            Effect::Copy { .. } | Effect::Literal { .. } => {}
-            Effect::Coprocessor => self.use_all(instruction.reads, state),
-            Effect::Offset { .. } if !instruction.conditional => {}
-            _ => self.escape_all(site, instruction.reads, state),
-        }
-    }
-
-    fn visit_flow(
-        &mut self,
-        image: &Image<'_>,
-        site: u32,
-        instruction: &Instruction,
-        state: &State,
-    ) -> bool {
-        let register = match instruction.flow {
-            Flow::Call { target, mode } => {
-                self.call(site, target, mode);
-                self.escape_arguments(site, state);
-                return true;
-            }
-            Flow::Jump { target } if self.body.leaves.contains(&(site, target)) => {
-                let reference = Reference {
-                    site,
-                    address: target,
-                };
-                self.found.jumps.insert((reference, self.body.mode));
-                self.escape_arguments(site, state);
-                return true;
-            }
-            Flow::JumpRegister { register } | Flow::CallRegister { register } => register,
-            Flow::JumpLoaded => PROGRAM,
-            Flow::Return => {
-                if self.needs.result {
-                    self.escape(site, get(state, RESULT));
-                }
-                return true;
-            }
-            _ => return false,
-        };
-        self.escape_arguments(site, state);
-        match self.destination(image, site, instruction, register, state) {
-            Some((target, mode)) => self.call(site, target, mode),
-            None => {
-                self.found.indirect.insert(site);
-            }
-        }
-        true
-    }
-
-    fn destination(
-        &mut self,
-        image: &Image<'_>,
-        site: u32,
-        instruction: &Instruction,
-        register: u8,
-        state: &State,
-    ) -> Option<(u32, Mode)> {
-        if let Effect::Literal { address, .. } = instruction.effect {
-            self.used.insert(site);
-            return image.word(address).map(Mode::of_pointer);
-        }
-        if register == PROGRAM {
-            let switches = self.body.mode == Mode::Thumb && instruction.effect == Effect::None;
-            return switches.then_some(((site + 4) & !3, Mode::Arm));
-        }
-        match get(state, register) {
-            Value::Known { value, source } => {
-                self.used.extend(source);
-                Some(Mode::of_pointer(value))
-            }
-            _ => None,
-        }
-    }
-
-    fn call(&mut self, site: u32, address: u32, mode: Mode) {
-        self.found.calls.insert((Reference { site, address }, mode));
-    }
-
-    fn access(&mut self, access: Access, site: u32, base: Value, offset: i32) {
-        let Value::Known { value, source } = base else {
-            return;
-        };
-        self.used.extend(source);
-        let address = value.wrapping_add_signed(offset);
-        let reference = Reference { site, address };
-        match access {
-            Access::Load => self.found.reads.insert(reference),
-            Access::Store => self.found.writes.insert(reference),
-        };
-    }
-
-    fn escape_arguments(&mut self, site: u32, state: &State) {
-        self.escape_all(site, self.needs.at(site) & ARGUMENTS, state);
-    }
-
-    fn escape_all(&mut self, site: u32, registers: u16, state: &State) {
-        for (register, &value) in (0_u8..).zip(state) {
-            if registers & bit(register) != 0 {
-                self.escape(site, value);
-            }
-        }
-    }
-
-    fn use_all(&mut self, registers: u16, state: &State) {
-        for (register, &value) in (0_u8..).zip(state) {
-            if registers & bit(register) != 0
-                && let Value::Known { source, .. } = value
-            {
-                self.used.extend(source);
-            }
-        }
-    }
-
-    fn escape(&mut self, site: u32, value: Value) {
-        if let Value::Known {
-            source: Some(source),
-            ..
-        } = value
-            && let Some(address) = value.known()
-        {
-            self.used.insert(source);
-            self.found.pointers.insert(Reference { site, address });
-        }
-    }
-
-    fn finish(mut self) -> References {
-        for (site, address) in self.sources {
-            if !self.used.contains(&site) {
-                self.found.pointers.insert(Reference { site, address });
-            }
-        }
-        self.found
+fn written_back(base: Value, writeback: Writeback) -> Option<Value> {
+    match writeback {
+        Writeback::None => None,
+        Writeback::By(amount) => Some(base.moved_by(amount)),
+        Writeback::Unknown => Some(base.moved()),
     }
 }

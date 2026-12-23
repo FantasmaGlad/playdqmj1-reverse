@@ -1,5 +1,5 @@
 use super::super::{
-    Access, Effect, Flow, Instruction, LINK, PROGRAM, STACK, bit, field, moved, stored,
+    Access, Effect, Flow, Instruction, LINK, PROGRAM, STACK, Writeback, bit, field, moved, stored,
 };
 use super::{PIPELINE, SIZE, flag, invalid, plain};
 
@@ -57,17 +57,15 @@ fn memory(
     let (before, up) = (flag(word, 24), flag(word, 23));
     let written_back = !before || flag(word, 21);
     let data = bit(register) | if width == 8 { bit(register + 1) } else { 0 };
-    if written_back && base == PROGRAM {
+    let jumps = matches!(access, Access::Load) && register == PROGRAM;
+    if (written_back && base == PROGRAM) || (jumps && width != 4) {
         return invalid();
     }
     let moved = amount.map(|amount| moved(amount, up));
     let offset = if before { moved } else { Some(0) };
     let kept = if written_back { bit(base) } else { 0 };
     let place = bit(base) | index.map_or(0, bit);
-    let (reads, writes) = match access {
-        Access::Load => (place, data | kept),
-        Access::Store => (place | data, kept),
-    };
+    let (stored, loaded) = (stored(access, data), loaded(access, data));
     let effect = if let (PROGRAM, Some(offset), Access::Load) = (base, offset, access) {
         let address = address.wrapping_add(PIPELINE).wrapping_add_signed(offset);
         Effect::Literal {
@@ -81,19 +79,34 @@ fn memory(
             base,
             offset,
             index,
-            stored: stored(access, data),
+            stored,
             width,
+            writeback: writeback(kept & !loaded, moved),
         }
     };
-    let flow = match (access, register) {
-        (Access::Load, PROGRAM) if width != 4 => return invalid(),
-        (Access::Load, PROGRAM) if base == STACK => Flow::Return,
-        (Access::Load, PROGRAM) => Flow::JumpLoaded,
-        _ => Flow::Next,
+    let flow = match base {
+        _ if !jumps => Flow::Next,
+        STACK => Flow::Return,
+        _ => Flow::JumpLoaded,
     };
     Instruction::with_flow(SIZE, flow)
-        .touching(reads, writes)
+        .touching(place | stored, kept | loaded)
         .causing(effect)
+}
+
+const fn loaded(access: Access, data: u16) -> u16 {
+    match access {
+        Access::Load => data,
+        Access::Store => 0,
+    }
+}
+
+fn writeback(kept: u16, moved: Option<i32>) -> Writeback {
+    match moved {
+        _ if kept == 0 => Writeback::None,
+        Some(amount) => Writeback::By(amount),
+        None => Writeback::Unknown,
+    }
 }
 
 pub fn block_transfer(word: u32) -> Instruction {
@@ -112,6 +125,7 @@ pub fn block_transfer(word: u32) -> Instruction {
     };
     let kept = if flag(word, 21) { bit(base) } else { 0 };
     let loads = flag(word, 20);
+    let up = flag(word, 23);
     let (access, reads, writes) = if loads {
         (Access::Load, bit(base), list | kept)
     } else {
@@ -129,6 +143,7 @@ pub fn block_transfer(word: u32) -> Instruction {
         index: None,
         stored: stored(access, list),
         width: 4,
+        writeback: writeback(kept & !loaded(access, list), Some(moved(bytes, up))),
     };
     Instruction::with_flow(SIZE, flow)
         .touching(reads, writes)

@@ -50,7 +50,31 @@ The start code of each processor copies parts of its file elsewhere. Its paramet
 
 A null module means that the module is not established: several overlays may hold the address. An overlay is named only when it alone covers the address, or when it alone starts a function there.
 
-A load or a store with an index names the address its table starts from. A pointer left in r0 to r3 counts as passed when the called function, or one that it calls, reads the register before it sets it; a pointer in r0 counts as returned when a caller uses the result. An indirect call hides its target: every pointer left in r0 to r3 then counts as read. That concerns 110 pointers, and one address of `reads` rests on it alone: `0x02089364` in the function at `0x0203563c`.
+### Tables
+
+An access at a known offset from a literal names the exact address. When the offset is unknown, it names the table: the address held by the literal. The analysis keeps the table through additions, subtractions, `mla`, `orr`, `bic`, moves, write-back, conditional instructions, branches and loops. When a base may lie in two tables, both are named. An access with an index register names the address that its base register holds. A literal below `0x01ff8000` or from `0x10000000` up is taken as a number. A literal may point inside a larger table, so a search for the functions that write a table covers its whole range, not its first address only.
+
+A table that a function only stores to is not in its `reads`. An address that the function only compares, or whose use is not established, is in `reads`: 28 addresses.
+
+### Bases that are not followed
+
+`reads` and `writes` are incomplete. A function that reaches a table through one of the bases below does not name the table. `dqmj1-map facts` counts these accesses for each module; an access whose base may come from two of these places counts in both.
+
+| Name in `facts` | Origin of the base | Loads | Stores |
+| :--- | :--- | ---: | ---: |
+| `through_argument` | A register set by the caller | 10,443 | 6,610 |
+| `through_stack` | A word reloaded from the stack, fifth argument included | 1,106 | 601 |
+| `through_memory` | A pointer loaded from memory | 6,825 | 4,003 |
+| `through_result` | The result of a call | 3,873 | 2,109 |
+| `through_other` | Any other computation, or a register the caller left | 1,023 | 589 |
+
+An access is not counted when one of its possible bases is a known table. Accesses to the stack itself are not counted. The four `swp` and `swpb` instructions, whose base is an argument, are neither recorded nor counted.
+
+### Pointers passed and returned
+
+A pointer left in r0 to r3 counts as passed when the called function, or one that it calls, reads the register before it sets it. An indirect call hides its target: every pointer left in r0 to r3 then counts as read. That concerns 122 pointers, and 68 addresses of `reads` rest on an indirect call alone.
+
+A pointer in r0 counts as returned when a caller uses the result. A function whose callers are not all known is assumed to return r0: an entry point, a function whose address is stored somewhere, one found by its place between two others, and one of several overlays that a call may reach. For the functions that only a pointer or their place leads to, 350 addresses of `reads` rest on a return alone, 124 of them addresses that the function also stores to.
 
 ## Method
 

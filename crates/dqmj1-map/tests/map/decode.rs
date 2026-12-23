@@ -1,4 +1,4 @@
-use dqmj1_map::decode::{Access, Effect, Flow, Instruction, Mode, decode};
+use dqmj1_map::decode::{Access, Effect, Flow, Instruction, Mode, Writeback, decode};
 
 const HERE: u32 = 0x0200_1000;
 
@@ -54,13 +54,14 @@ fn a_condition_keeps_the_next_instruction_reachable() {
 
 #[test]
 fn arm_effects_on_addresses() {
-    let load = |base, offset, width| Effect::Memory {
+    let load = |base, offset, width, writeback| Effect::Memory {
         access: Access::Load,
         base,
         offset,
         index: None,
         stored: 0,
         width,
+        writeback,
     };
     let cases = [
         (
@@ -87,8 +88,8 @@ fn arm_effects_on_addresses() {
                 width: 2,
             },
         ),
-        (0xE590_1004, load(0, Some(4), 4)),
-        (0xE490_1004, load(0, Some(0), 4)),
+        (0xE590_1004, load(0, Some(4), 4, Writeback::None)),
+        (0xE490_1004, load(0, Some(0), 4, Writeback::By(4))),
         (
             0xE790_1002,
             Effect::Memory {
@@ -98,14 +99,18 @@ fn arm_effects_on_addresses() {
                 index: Some(2),
                 stored: 0,
                 width: 4,
+                writeback: Writeback::None,
             },
         ),
-        (0xE5D0_1004, load(0, Some(4), 1)),
-        (0xE1C0_20D8, load(0, Some(8), 8)),
-        (0xE890_0006, load(0, Some(0), 4)),
-        (0xE910_0006, load(0, Some(-8), 4)),
-        (0xE990_0006, load(0, Some(4), 4)),
-        (0xE810_0006, load(0, Some(-4), 4)),
+        (0xE5D0_1004, load(0, Some(4), 1, Writeback::None)),
+        (0xE1C0_20D8, load(0, Some(8), 8, Writeback::None)),
+        (0xE890_0006, load(0, Some(0), 4, Writeback::None)),
+        (0xE8B0_0006, load(0, Some(0), 4, Writeback::By(8))),
+        (0xE8B0_0003, load(0, Some(0), 4, Writeback::None)),
+        (0xE930_0006, load(0, Some(-8), 4, Writeback::By(-8))),
+        (0xE910_0006, load(0, Some(-8), 4, Writeback::None)),
+        (0xE990_0006, load(0, Some(4), 4, Writeback::None)),
+        (0xE810_0006, load(0, Some(-4), 4, Writeback::None)),
         (
             0xE28F_1010,
             Effect::Constant {
@@ -259,6 +264,7 @@ fn thumb_effects_on_addresses() {
         index: None,
         stored: 0b0001,
         width: 2,
+        writeback: Writeback::None,
     };
     assert_eq!(thumb(0x8088, 0).effect, store);
 }

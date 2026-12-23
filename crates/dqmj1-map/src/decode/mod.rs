@@ -50,16 +50,24 @@ pub enum Flow {
     Invalid,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Access {
     Load,
     Store,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Writeback {
+    None,
+    By(i32),
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Effect {
     None,
     Coprocessor,
+    SystemCall,
     Constant {
         register: u8,
         value: u32,
@@ -72,6 +80,21 @@ pub enum Effect {
         register: u8,
         base: u8,
         amount: i32,
+    },
+    Sum {
+        register: u8,
+        left: u8,
+        right: u8,
+    },
+    Difference {
+        register: u8,
+        base: u8,
+        less: u8,
+    },
+    Within {
+        register: u8,
+        base: u8,
+        other: Option<u8>,
     },
     Compare {
         register: u8,
@@ -89,6 +112,7 @@ pub enum Effect {
         index: Option<u8>,
         stored: u16,
         width: u8,
+        writeback: Writeback,
     },
 }
 

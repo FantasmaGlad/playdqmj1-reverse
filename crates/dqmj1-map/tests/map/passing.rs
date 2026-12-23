@@ -1,16 +1,17 @@
 use dqmj1_map::image::Module;
 
-use crate::assembly::{CALL_R1, CLEAR_R0, POP, PUSH, RETURN, call, jump_if_equal, literal};
+use crate::assembly::{
+    CALL_R1, CLEAR_R0, LOAD_R0_FROM_R1, POP, PUSH, RETURN, STORE_R0_AT_R1, call, jump_if_equal,
+    literal,
+};
 use crate::facts::{BASE, place, single};
 use crate::support::TestResult;
 
-const STORE_R0_AT_R1: u32 = 0xE581_0000;
 const STORE_R1_AT_R2_INDEX_R0: u32 = 0xE782_1000;
 const STORE_R1_AT_R0_INDEX_R2: u32 = 0xE780_1002;
 const STORE_R2_AT_R0: u32 = 0xE580_2000;
-const LOAD_R0_FROM_R1: u32 = 0xE591_0000;
 
-fn reads_and_writes(words: &[u32]) -> TestResult<(Vec<u32>, Vec<u32>)> {
+pub fn reads_and_writes(words: &[u32]) -> TestResult<(Vec<u32>, Vec<u32>)> {
     let facts = single(words, 0)?;
     let function = facts.functions.first().ok_or("no function")?;
     let offsets = |places: &[_]| {

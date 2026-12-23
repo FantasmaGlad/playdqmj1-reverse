@@ -162,7 +162,7 @@
             "$ref": "#/$defs/place"
           },
           "uniqueItems": true,
-          "description": "Data loaded from, pointers stored, returned or passed to a function that uses them. The use by an indirect call is not established: every pointer left in r0 to r3 counts."
+          "description": "Data loaded from, pointers stored, returned or passed to a function that uses them. A table is named by its literal when the offset is unknown. Incomplete: a base received as an argument, reloaded from the stack, loaded from memory or returned by a call is not followed. An indirect call counts every pointer left in r0 to r3, and a function whose callers are not all known counts the pointer left in r0."
         },
         "writes": {
           "type": "array",
@@ -170,7 +170,7 @@
             "$ref": "#/$defs/place"
           },
           "uniqueItems": true,
-          "description": "Data stored to. A store with an index names the start of its table."
+          "description": "Data stored to. A table is named by its literal when the offset is unknown, and a store with an index names the address held by its base. Incomplete: a base received as an argument, reloaded from the stack, loaded from memory or returned by a call is not followed."
         },
         "regions": {
           "type": "object",

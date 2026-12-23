@@ -1,6 +1,6 @@
 use super::{
     Access, Effect, Flow, Instruction, LINK, Mode, PROGRAM, STACK, SYSTEM_CALL_READS,
-    SYSTEM_CALL_WRITES, bit, signed, stored,
+    SYSTEM_CALL_WRITES, Writeback, bit, signed, stored,
 };
 
 const SIZE: u32 = 2;
@@ -63,7 +63,21 @@ fn shift_or_add(half: u16) -> Instruction {
     }
     let operand = low(half, 6);
     if !flag(half, 10) {
-        return plain().touching(bit(source) | bit(operand), bit(register));
+        let effect = if flag(half, 9) {
+            Effect::Difference {
+                register,
+                base: source,
+                less: operand,
+            }
+        } else {
+            Effect::Sum {
+                register,
+                left: source,
+                right: operand,
+            }
+        };
+        let reads = bit(source) | bit(operand);
+        return plain().touching(reads, bit(register)).causing(effect);
     }
     let amount = i32::from(operand);
     let effect = Effect::Offset {
@@ -102,7 +116,20 @@ fn arithmetic(half: u16) -> Instruction {
     match half >> 6 & 0xF {
         8 | 10 | 11 => plain().touching(both, 0),
         9 | 15 => plain().touching(bit(source), bit(register)),
-        _ => plain().touching(both, bit(register)),
+        operation => {
+            let effect = match operation {
+                12 => Some(source),
+                14 => None,
+                _ => return plain().touching(both, bit(register)),
+            };
+            plain()
+                .touching(both, bit(register))
+                .causing(Effect::Within {
+                    register,
+                    base: register,
+                    other: effect,
+                })
+        }
     }
 }
 
@@ -113,7 +140,13 @@ fn high_registers(half: u16) -> Instruction {
         0 if register == PROGRAM => {
             Instruction::with_flow(SIZE, Flow::Table { index: source }).touching(bit(source), 0)
         }
-        0 => plain().touching(bit(register) | bit(source), bit(register)),
+        0 => plain()
+            .touching(bit(register) | bit(source), bit(register))
+            .causing(Effect::Sum {
+                register,
+                left: register,
+                right: source,
+            }),
         1 => plain().touching(bit(register) | bit(source), 0),
         2 if register == PROGRAM && source == LINK => {
             Instruction::with_flow(SIZE, Flow::Return).touching(bit(source), 0)
@@ -170,6 +203,7 @@ fn transfer(access: Access, base: u8, offset: Option<i32>, width: u8, data: u16)
         index: None,
         stored: stored(access, data),
         width,
+        writeback: Writeback::None,
     })
 }
 
@@ -192,6 +226,7 @@ fn register_transfer(half: u16) -> Instruction {
         index: Some(index),
         stored: stored(access, data),
         width,
+        writeback: Writeback::None,
     })
 }
 
@@ -279,13 +314,21 @@ fn block_transfer(half: u16) -> Instruction {
     let access = direction(half);
     let mut instruction = transfer(access, base, Some(0), 4, list);
     instruction.writes |= bit(base);
+    let is_loaded = matches!(access, Access::Load) && list & bit(base) != 0;
+    if let Effect::Memory { writeback, .. } = &mut instruction.effect
+        && !is_loaded
+    {
+        *writeback = Writeback::By(list.count_ones().cast_signed() * 4);
+    }
     instruction
 }
 
 fn conditional_branch(half: u16, address: u32) -> Instruction {
     match half >> 8 & 0xF {
         14 => invalid(),
-        15 => plain().touching(SYSTEM_CALL_READS, SYSTEM_CALL_WRITES),
+        15 => plain()
+            .touching(SYSTEM_CALL_READS, SYSTEM_CALL_WRITES)
+            .causing(Effect::SystemCall),
         _ => {
             let distance = signed(byte(half), 8) << 1;
             let target = address.wrapping_add(PIPELINE).wrapping_add_signed(distance);

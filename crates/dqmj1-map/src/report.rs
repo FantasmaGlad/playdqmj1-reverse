@@ -3,10 +3,11 @@ use std::fmt::Write;
 
 use crate::MapError;
 use crate::compare::{Cause, Difference};
-use crate::decode::Mode;
+use crate::decode::{Access, Mode};
 use crate::facts::{Facts, PairCounts, Span};
 use crate::image::Module;
 use crate::survey::{Evidence, Survey, Territory};
+use crate::trace::Origin;
 
 pub fn counts(survey: &Survey<'_>, facts: &[Facts]) -> String {
     let territories = survey.territories.iter();
@@ -29,9 +30,27 @@ pub fn counts(survey: &Survey<'_>, facts: &[Facts]) -> String {
             let count = functions.filter(|function| function.evidence == evidence);
             format!("{}={}", evidence.name(), count.count())
         }));
-        words.join(" ") + "\n"
+        let unfollowed =
+            [(Access::Load, "loads"), (Access::Store, "stores")].map(|(access, name)| {
+                format!(
+                    "{} {name} {}\n",
+                    facts.module,
+                    unfollowed(territory, access)
+                )
+            });
+        words.join(" ") + "\n" + &unfollowed.concat()
     });
     lines.collect()
+}
+
+fn unfollowed(territory: &Territory<'_>, access: Access) -> String {
+    let words = Origin::UNFOLLOWED.map(|origin| {
+        let functions = territory.functions.values();
+        let found = functions.flat_map(|function| &function.references.unfollowed);
+        let sites = found.filter(|found| (found.0, found.1) == (access, origin));
+        format!("through_{}={}", origin.name(), sites.count())
+    });
+    words.join(" ")
 }
 
 fn unreached(territory: &Territory<'_>) -> u32 {

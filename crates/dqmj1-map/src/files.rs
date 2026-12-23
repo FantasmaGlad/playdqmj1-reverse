@@ -46,12 +46,11 @@ pub fn facts_of(survey: &Survey<'_>) -> Vec<Facts> {
 }
 
 pub fn write_facts(map: &Path, facts: &[Facts]) -> Result<(), MapError> {
-    for module in facts.iter().filter(|facts| facts.module.is_in_contract()) {
+    for module in facts {
         let path = facts_path(map, module.module);
         write(&path, one_entry_per_line(&module.to_value()).as_bytes())?;
     }
-    let written = facts.iter().filter(|facts| facts.module.is_in_contract());
-    let status = one_entry_per_line(&status(written)?);
+    let status = one_entry_per_line(&status(facts)?);
     write(&map.join(STATUS), status.as_bytes())
 }
 

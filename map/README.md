@@ -29,9 +29,7 @@ The start code of each processor copies parts of its file elsewhere. Its paramet
 | `arm9-itcm`, `arm9-dtcm` | `0x01ff8000`, `0x027e0000` | Copied by the ARM9 at start |
 | `overlay0`, `overlay1`, `overlay2` | `0x02184b40` | Loaded in turn at the same address |
 | `arm7` | `0x02380000` | Start code of the ARM7 |
-| `arm7-wram` | `0x037f8000` | Copied by the ARM7 at start |
-
-The ARM7 also copies 95,876 bytes to `0x027e0000`. The schema has no name for this module: `dqmj1-map facts` counts it and does not write it. A place in it has a null module.
+| `arm7-wram`, `arm7-main` | `0x037f8000`, `0x027e0000` | Copied by the ARM7 at start |
 
 ## Fields of a function
 
@@ -45,7 +43,7 @@ The ARM7 also copies 95,876 bytes to `0x027e0000`. The schema has no name for th
 | `writes` | Addresses stored to |
 | `regions.jpn` | The function of the same module of the Japanese ROM with the same signature, when it is the only one in both ROMs and no call contradicts the pair |
 
-A null module means that the module is not established: several overlays may hold the address, or it lies in the module without a name above. An overlay is named only when it alone covers the address, or when it alone starts a function there.
+A null module means that the module is not established: several overlays may hold the address. An overlay is named only when it alone covers the address, or when it alone starts a function there.
 
 ## Method
 

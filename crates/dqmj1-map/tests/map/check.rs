@@ -71,7 +71,7 @@ fn notes(module: Module, entries: &[&str]) -> (Module, String) {
 
 impl Sample {
     fn new() -> Self {
-        let modules = Module::in_contract().map(|module| {
+        let modules = Module::ALL.map(|module| {
             let base = base_of(module);
             Facts {
                 module,
@@ -84,7 +84,7 @@ impl Sample {
             }
         });
         Self {
-            modules: modules.collect(),
+            modules: modules.into(),
             notes: Vec::new(),
         }
     }
@@ -153,7 +153,7 @@ fn a_consistent_map_is_accepted() -> TestResult {
     sample.write(&scratch)?;
     fs::write(scratch.join("README.md"), "The map.\n")?;
     let counts = check(scratch.path())?;
-    assert_eq!((counts.functions, counts.notes), (16, 3));
+    assert_eq!((counts.functions, counts.notes), (18, 3));
     check_against(scratch.path(), sample.modules, true)?;
     Ok(())
 }

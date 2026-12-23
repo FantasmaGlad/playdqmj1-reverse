@@ -28,9 +28,6 @@ pub fn counts(survey: &Survey<'_>, facts: &[Facts]) -> String {
             let count = functions.filter(|function| function.evidence == evidence);
             format!("{}={}", evidence.name(), count.count())
         }));
-        if !facts.module.is_in_contract() {
-            words.push("absent from the schema, not written".to_owned());
-        }
         words.join(" ") + "\n"
     });
     lines.collect()

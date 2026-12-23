@@ -49,7 +49,7 @@ pub fn check(map: &Path) -> Result<Counts, MapError> {
     require_known_files(map, &mut refusals)?;
     let mut charted = Charted::new();
     let schema = schema(FACTS_SCHEMA)?;
-    for module in Module::in_contract() {
+    for module in Module::ALL {
         let text = read_text(&facts_path(map, module))?;
         let value = document(module, FACTS, &text, &schema, &mut refusals);
         if let Some(facts) = value.as_ref().and_then(Facts::read) {
@@ -135,7 +135,7 @@ fn require_known_files(map: &Path, refusals: &mut Refusals) -> Result<(), MapErr
         let path = entry.map_err(MapError::at(map))?.path();
         let name = path.file_name().and_then(|name| name.to_str());
         let module = name.and_then(Module::named);
-        let Some(module) = module.filter(|module| module.is_in_contract()) else {
+        let Some(module) = module else {
             if !name.is_some_and(|name| BESIDE_MODULES.contains(&name)) {
                 let reason = format!("{}: not part of the map", path.display());
                 refusals.0.push(reason);
@@ -154,8 +154,7 @@ fn require_known_files(map: &Path, refusals: &mut Refusals) -> Result<(), MapErr
 
 pub fn check_against(map: &Path, facts: Vec<Facts>, paired: bool) -> Result<(), MapError> {
     let mut refusals = Refusals::default();
-    let in_contract = |facts: &Facts| facts.module.is_in_contract();
-    for mut found in facts.into_iter().filter(in_contract) {
+    for mut found in facts {
         let written = read_text(&facts_path(map, found.module))?;
         if !paired {
             keep_counterparts(&mut found, &written);

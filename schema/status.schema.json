@@ -37,7 +37,8 @@
         "overlay1",
         "overlay2",
         "arm7",
-        "arm7-wram"
+        "arm7-wram",
+        "arm7-main"
       ]
     },
     "entry": {

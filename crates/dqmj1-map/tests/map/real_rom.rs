@@ -34,7 +34,7 @@ fn two_runs_in_two_directories_write_the_same_bytes() -> TestResult {
         write_facts(&map, &facts)?;
         check(&map)?;
     }
-    for module in Module::in_contract() {
+    for module in Module::ALL {
         let read = |scratch: &Scratch| fs::read(facts_path(&scratch.join("map"), module));
         assert_eq!(read(&first)?, read(&second)?, "{module}");
     }

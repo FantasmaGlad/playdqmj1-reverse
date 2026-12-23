@@ -46,16 +46,6 @@ impl Module {
         }
     }
 
-    pub fn in_contract() -> impl Iterator<Item = Self> {
-        Self::ALL
-            .into_iter()
-            .filter(|module| module.is_in_contract())
-    }
-
-    pub const fn is_in_contract(self) -> bool {
-        !matches!(self, Self::Arm7Main)
-    }
-
     pub fn named(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|module| module.name() == name)
     }

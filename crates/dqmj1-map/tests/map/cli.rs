@@ -64,7 +64,7 @@ fn the_tool_writes_a_map_that_it_accepts() -> TestResult {
     assert!(facts.status.success(), "{facts:?}");
     let report = String::from_utf8(facts.stdout)?;
     assert!(report.contains("arm9 functions=1 code=20"), "{report}");
-    assert!(report.contains("absent from the schema"), "{report}");
+    assert!(report.contains("arm7-main functions=0"), "{report}");
     let check = run(&["check", &map, "--rom", &rom])?;
     assert!(check.status.success(), "{check:?}");
     let report = String::from_utf8(check.stdout)?;

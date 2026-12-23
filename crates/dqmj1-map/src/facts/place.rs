@@ -62,10 +62,9 @@ impl<'a> Atlas<'a> {
     }
 }
 
-fn place(territory: &Territory<'_>, address: u32) -> Place {
-    let module = territory.image.module;
+const fn place(territory: &Territory<'_>, address: u32) -> Place {
     Place {
-        module: module.is_in_contract().then_some(module),
+        module: Some(territory.image.module),
         address,
     }
 }

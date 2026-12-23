@@ -397,8 +397,20 @@ fn notes_name_real_entries_once() {
             "is not the place of a table",
         ),
         (
-            vec![NOTE.replace("first", "arm9_02000000")],
-            "takes the name of an unnamed entry",
+            vec![NOTE.replace("first", "arm9_02000004")],
+            "takes the name of another unnamed entry",
+        ),
+        (
+            vec![NOTE.replace("first", "overlay0_02000000")],
+            "takes the name of another unnamed entry",
+        ),
+        (
+            vec![NOTE.replace("first", "arm9_data_02000000")],
+            "takes the name of another unnamed entry",
+        ),
+        (
+            vec![NOTE.replace("first", "unresolved_02000000")],
+            "takes the name of another unnamed entry",
         ),
         (vec![NOTE.replace("game", "guess")], "breaks enum"),
         (vec![NOTE.replace("first", "First")], "breaks pattern"),
@@ -417,6 +429,45 @@ fn notes_name_real_entries_once() {
             reason,
         );
     }
+}
+
+#[test]
+fn a_function_keeps_its_default_name() -> TestResult {
+    let mut sample = Sample::new();
+    let note = NOTE.replace("first", "arm9_02000000");
+    sample.notes = vec![notes(Module::Arm9, &[&note])];
+    let scratch = Scratch::new("default")?;
+    sample.write(&scratch)?;
+    assert_eq!(check(scratch.path())?.notes, 1);
+    Ok(())
+}
+
+#[test]
+fn only_the_game_calls_the_game() -> TestResult {
+    let target = NOTE.replace("0x02000000", "0x02000008");
+    let mut sample = Sample::new();
+    sample.first().functions[0].calls = vec![place(Module::Arm9, 0x0200_0008)];
+    for (origin, accepted) in [
+        ("game", true),
+        ("unknown", true),
+        ("sdk", false),
+        ("library", false),
+    ] {
+        let caller = NOTE.replace("first", "caller").replace("game", origin);
+        sample.notes = vec![notes(Module::Arm9, &[&caller, &target])];
+        let scratch = Scratch::new(origin)?;
+        sample.write(&scratch)?;
+        let result = check(scratch.path());
+        if accepted {
+            assert_eq!(result?.notes, 2, "{origin}");
+        } else {
+            expect(
+                refusal(result),
+                "note on 0x02000000: not of the game, it calls arm9 0x02000008 of the game",
+            );
+        }
+    }
+    Ok(())
 }
 
 #[test]

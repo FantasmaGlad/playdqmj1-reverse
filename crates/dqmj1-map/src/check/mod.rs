@@ -102,6 +102,7 @@ fn check_notes(map: &Path, charted: &Charted, refusals: &mut Refusals) -> Result
             book.check(facts, &value, refusals);
         }
     }
+    notes::check_origins(&book, charted, refusals);
     Ok(book.len())
 }
 

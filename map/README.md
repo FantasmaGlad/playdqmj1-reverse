@@ -18,7 +18,7 @@ dqmj1-map check map --rom eur.nds --jpn jpn.nds
 dqmj1-map status map
 ```
 
-`check map` runs without a ROM, in continuous integration too. It refuses a file that breaks its schema or is not written one entry per line, an unsorted list, two spans that overlap, a byte that belongs to nothing, two modules that share memory while both are loaded, a call that does not aim at the start of a function, a Japanese counterpart with another signature or size, a name used twice, a note on an address that holds nothing, and a status that nothing proves.
+`check map` runs without a ROM, in continuous integration too. It refuses a file that breaks its schema or is not written one entry per line, an unsorted list, two spans that overlap, a byte that belongs to nothing, two modules that share memory while both are loaded, a call that does not aim at the start of a function, a Japanese counterpart with another signature or size, a name used twice, a note on an address that holds nothing, a function of the kit that calls the game, and a status that nothing proves.
 
 Without a ROM the check proves that the map is consistent, not that it is true. An invented digest or signature, a call or a write left out, a wrong mode, or two functions welded into one pass it. Only `--rom` refuses them, and only `--jpn` checks the counterparts again.
 

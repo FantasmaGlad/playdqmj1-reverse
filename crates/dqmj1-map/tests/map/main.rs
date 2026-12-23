@@ -8,5 +8,6 @@ mod facts;
 mod json;
 mod real_rom;
 mod split;
+mod status;
 mod support;
 mod survey;

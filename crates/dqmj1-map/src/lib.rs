@@ -8,6 +8,7 @@ pub mod files;
 pub mod image;
 pub mod json;
 pub mod report;
+pub mod status;
 pub mod survey;
 pub mod trace;
 

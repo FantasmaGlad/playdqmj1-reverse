@@ -55,6 +55,11 @@ fn each_schema_keyword_refuses_what_breaks_it() -> TestResult {
             "\"ab_1\"",
             "\"ab\"",
         ),
+        (
+            r#"{"pattern": "^crates/[a-z0-9_/-]+\\.rs::[A-Za-z0-9_:]+$"}"#,
+            "\"crates/sim/src/rng.rs::GameRng::next\"",
+            "\"crates/sim/src/rng/rs::next\"",
+        ),
         (r#"{"uniqueItems": true}"#, "[1, 2]", "[1, 1]"),
         (r#"{"items": {"type": "integer"}}"#, "[1]", "[1, \"a\"]"),
         (r#"{"required": ["a"]}"#, "{\"a\": 1}", "{}"),
@@ -89,6 +94,8 @@ fn a_schema_with_an_unsupported_rule_is_refused() -> TestResult {
         r#"{"maximum": 1}"#,
         r#"{"items": {"format": "date"}}"#,
         r#"{"pattern": "a+"}"#,
+        r#"{"pattern": "^a*$"}"#,
+        r#"{"pattern": "^\\d$"}"#,
         r#"{"additionalProperties": true}"#,
         r##"{"$ref": "#/$defs/absent"}"##,
     ] {

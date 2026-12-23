@@ -20,11 +20,10 @@ impl Pattern {
                 let (class, after) = rest.get(1..)?.split_once(']')?;
                 allowed = ranges(class)?;
                 rest = after;
-            } else if first.is_ascii_alphanumeric() || first == '_' {
-                allowed = vec![(first, first)];
-                rest = rest.get(1..)?;
             } else {
-                return None;
+                let (literal, after) = literal(rest)?;
+                allowed = vec![(literal, literal)];
+                rest = after;
             }
             let (least, most, after) = repetition(rest)?;
             rest = after;
@@ -65,16 +64,29 @@ fn ranges(class: &str) -> Option<Vec<(char, char)>> {
         if low == '^' || low == '\\' {
             return None;
         }
-        if characters.next_if_eq(&'-').is_some() {
-            found.push((low, characters.next()?));
-        } else {
-            found.push((low, low));
+        let ranged = characters.next_if_eq(&'-').is_some();
+        match characters.next_if(|_| ranged) {
+            Some(high) => found.push((low, high)),
+            None if ranged => found.extend([(low, low), ('-', '-')]),
+            None => found.push((low, low)),
         }
     }
     (!found.is_empty()).then_some(found)
 }
 
+fn literal(rest: &str) -> Option<(char, &str)> {
+    if let Some(escaped) = rest.strip_prefix('\\') {
+        return Some(('.', escaped.strip_prefix('.')?));
+    }
+    let first = rest.chars().next()?;
+    let plain = first.is_ascii_alphanumeric() || matches!(first, '_' | '/' | ':');
+    plain.then_some((first, rest.get(1..)?))
+}
+
 fn repetition(rest: &str) -> Option<(usize, usize, &str)> {
+    if let Some(after) = rest.strip_prefix('+') {
+        return Some((1, usize::MAX, after));
+    }
     let Some(after) = rest.strip_prefix('{') else {
         return Some((1, 1, rest));
     };

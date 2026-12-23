@@ -3,18 +3,21 @@ mod notes;
 mod spans;
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::fs;
 use std::path::Path;
 
 use crate::MapError;
 use crate::facts::Facts;
-use crate::files::{FACTS, NOTES, facts_path, notes_path, read_text};
+use crate::files::{FACTS, NOTES, STATUS, facts_path, notes_path, read_text};
 use crate::image::Module;
 use crate::json::{Schema, Value, one_entry_per_line, parse};
+use crate::status::status;
 
 const FACTS_SCHEMA: &str = include_str!("../../../../schema/facts.schema.json");
-const BESIDE_MODULES: [&str; 2] = ["README.md", ".gitattributes"];
 const NOTES_SCHEMA: &str = include_str!("../../../../schema/notes.schema.json");
+const STATUS_SCHEMA: &str = include_str!("../../../../schema/status.schema.json");
+const BESIDE_MODULES: [&str; 3] = ["README.md", ".gitattributes", STATUS];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Counts {
@@ -26,8 +29,8 @@ pub struct Counts {
 pub struct Refusals(Vec<String>);
 
 impl Refusals {
-    pub fn add(&mut self, module: Module, reason: impl AsRef<str>) {
-        self.0.push(format!("{module}: {}", reason.as_ref()));
+    pub fn add(&mut self, owner: impl fmt::Display, reason: impl AsRef<str>) {
+        self.0.push(format!("{owner}: {}", reason.as_ref()));
     }
 
     pub fn into_result(self) -> Result<(), MapError> {
@@ -64,6 +67,7 @@ pub fn check(map: &Path) -> Result<Counts, MapError> {
         functions::check(facts, &charted, &mut refusals);
     }
     let notes = check_notes(map, &charted, &mut refusals)?;
+    check_status(map, &charted, &mut refusals)?;
     refusals.into_result()?;
     let functions = charted.values().map(|facts| facts.functions.len()).sum();
     Ok(Counts { functions, notes })
@@ -85,6 +89,17 @@ fn check_notes(map: &Path, charted: &Charted, refusals: &mut Refusals) -> Result
     Ok(book.len())
 }
 
+fn check_status(map: &Path, charted: &Charted, refusals: &mut Refusals) -> Result<(), MapError> {
+    let text = read_text(&map.join(STATUS))?;
+    document("status", STATUS, &text, &schema(STATUS_SCHEMA)?, refusals);
+    let expected = one_entry_per_line(&status(charted.values())?);
+    if let Some(line) = first_difference(&text, &expected) {
+        let reason = format!("status.json line {line} differs from what the map proves");
+        refusals.add("status", reason);
+    }
+    Ok(())
+}
+
 fn schema(text: &str) -> Result<Schema, MapError> {
     let refused = |reason: String| MapError::Refused(vec![format!("schema: {reason}")]);
     let value = parse(text).map_err(|cause| refused(cause.to_string()))?;
@@ -92,7 +107,7 @@ fn schema(text: &str) -> Result<Schema, MapError> {
 }
 
 fn document(
-    module: Module,
+    owner: impl fmt::Display + Copy,
     name: &str,
     text: &str,
     schema: &Schema,
@@ -101,16 +116,16 @@ fn document(
     let value = match parse(text) {
         Ok(value) => value,
         Err(cause) => {
-            refusals.add(module, format!("{name}: {cause}"));
+            refusals.add(owner, format!("{name}: {cause}"));
             return None;
         }
     };
     let broken = schema.refusals(&value);
     for reason in &broken {
-        refusals.add(module, format!("{name}{reason}"));
+        refusals.add(owner, format!("{name}{reason}"));
     }
     if one_entry_per_line(&value) != text {
-        refusals.add(module, format!("{name} is not written one entry per line"));
+        refusals.add(owner, format!("{name} is not written one entry per line"));
     }
     broken.is_empty().then_some(value)
 }
@@ -143,13 +158,18 @@ pub fn check_against(map: &Path, facts: Vec<Facts>) -> Result<(), MapError> {
     for found in facts.into_iter().filter(in_contract) {
         let written = read_text(&facts_path(map, found.module))?;
         let expected = one_entry_per_line(&found.to_value());
-        let mut lines = written.lines().zip(expected.lines()).enumerate();
-        if let Some((index, _)) = lines.find(|(_, (left, right))| left != right) {
-            let reason = format!("facts.json line {} differs from the ROM", index + 1);
+        if let Some(line) = first_difference(&written, &expected) {
+            let reason = format!("facts.json line {line} differs from the ROM");
             refusals.add(found.module, reason);
-        } else if written != expected {
-            refusals.add(found.module, "facts.json has not the length the ROM gives");
         }
     }
     refusals.into_result()
+}
+
+fn first_difference(written: &str, expected: &str) -> Option<usize> {
+    if written == expected {
+        return None;
+    }
+    let same = written.split('\n').zip(expected.split('\n'));
+    Some(1 + same.take_while(|(left, right)| left == right).count())
 }

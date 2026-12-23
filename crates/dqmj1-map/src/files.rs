@@ -8,9 +8,11 @@ use crate::MapError;
 use crate::facts::{Facts, build};
 use crate::image::{Image, Module};
 use crate::json::one_entry_per_line;
+use crate::status::status;
 use crate::survey::{Survey, survey_rom};
 
 pub const FACTS: &str = "facts.json";
+pub const STATUS: &str = "status.json";
 pub const NOTES: &str = "notes.json";
 pub const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -48,7 +50,9 @@ pub fn write_facts(map: &Path, facts: &[Facts]) -> Result<(), MapError> {
         let path = facts_path(map, module.module);
         write(&path, one_entry_per_line(&module.to_value()).as_bytes())?;
     }
-    Ok(())
+    let written = facts.iter().filter(|facts| facts.module.is_in_contract());
+    let status = one_entry_per_line(&status(written)?);
+    write(&map.join(STATUS), status.as_bytes())
 }
 
 pub fn write_images(out: &Path, survey: &Survey<'_>) -> Result<(), MapError> {

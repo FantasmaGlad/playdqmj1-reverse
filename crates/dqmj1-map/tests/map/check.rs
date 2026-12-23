@@ -4,9 +4,8 @@ use std::fs;
 use dqmj1_map::check::{check, check_against};
 use dqmj1_map::decode::Mode;
 use dqmj1_map::facts::{Counterpart, Facts, FunctionFacts, Place, Span};
-use dqmj1_map::files::{facts_path, notes_path};
+use dqmj1_map::files::{STATUS, facts_path, notes_path, write_facts};
 use dqmj1_map::image::Module;
-use dqmj1_map::json::one_entry_per_line;
 
 use crate::support::{Scratch, TestResult, refusal, repository_map};
 
@@ -95,11 +94,7 @@ impl Sample {
     }
 
     fn write(&self, scratch: &Scratch) -> TestResult {
-        for facts in &self.modules {
-            fs::create_dir_all(scratch.join(facts.module.name()))?;
-            let text = one_entry_per_line(&facts.to_value());
-            fs::write(facts_path(scratch.path(), facts.module), text)?;
-        }
+        write_facts(scratch.path(), &self.modules)?;
         for (module, text) in &self.notes {
             fs::write(notes_path(scratch.path(), *module), text)?;
         }
@@ -435,6 +430,39 @@ fn a_misplaced_or_edited_file_is_refused() -> TestResult {
     expect(refusal(check(scratch.path())), "not UTF-8");
     fs::copy(facts_path(scratch.path(), Module::Arm7), &path)?;
     expect(refusal(check(scratch.path())), "describes another module");
+    Ok(())
+}
+
+#[test]
+fn the_status_says_no_more_than_the_map_proves() -> TestResult {
+    let scratch = Scratch::new("status")?;
+    Sample::new().write(&scratch)?;
+    let path = scratch.join(STATUS);
+    let text = fs::read_to_string(&path)?;
+    let first =
+        "    {\"module\": \"arm9\", \"address\": \"0x02000000\", \"value\": \"located\"},\n";
+    assert!(text.contains(first), "{text}");
+    let cases = [
+        (
+            text.replacen("located", "proven", 1),
+            "line 5 differs from what the map proves",
+        ),
+        (
+            text.replace(first, ""),
+            "line 5 differs from what the map proves",
+        ),
+        (text.replacen("located", "guessed", 1), "breaks enum"),
+        (
+            text.replace("\"core_revision\": \"", "\"core_revision\": \"0"),
+            "breaks pattern",
+        ),
+    ];
+    for (changed, reason) in cases {
+        fs::write(&path, changed)?;
+        expect(refusal(check(scratch.path())), reason);
+    }
+    fs::remove_file(&path)?;
+    expect(refusal(check(scratch.path())), "status.json");
     Ok(())
 }
 

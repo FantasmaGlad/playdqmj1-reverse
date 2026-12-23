@@ -5,6 +5,7 @@ One directory per module of the European ROM (`AJRP`), as the module is placed i
 | File | Written by | Schema |
 | :--- | :--- | :--- |
 | `<module>/facts.json` | `dqmj1-map facts`, never by hand | [`facts.schema.json`](../schema/facts.schema.json) |
+| `status.json` | `dqmj1-map facts`, never by hand | [`status.schema.json`](../schema/status.schema.json) |
 | `<module>/notes.json` | A person | [`notes.schema.json`](../schema/notes.schema.json) |
 
 ## Commands
@@ -16,7 +17,7 @@ dqmj1-map check map
 dqmj1-map check map --rom eur.nds
 ```
 
-`check map` runs without a ROM, in continuous integration too. It refuses a file that breaks its schema or is not written one entry per line, an unsorted list, two spans that overlap, a byte that belongs to nothing, a call that does not aim at the start of a function, a name used twice, and a note on an address that holds nothing.
+`check map` runs without a ROM, in continuous integration too. It refuses a file that breaks its schema or is not written one entry per line, an unsorted list, two spans that overlap, a byte that belongs to nothing, a call that does not aim at the start of a function, a name used twice, a note on an address that holds nothing, and a status that nothing proves.
 
 ## Modules
 
@@ -43,7 +44,7 @@ The ARM7 also copies 95,876 bytes to `0x027e0000`. The schema has no name for th
 | `reads` | Addresses loaded, passed on or stored as pointers, functions included |
 | `writes` | Addresses stored to |
 
-A null module means that several overlays may hold the address. An overlay is named only when it alone covers the address, or when it alone starts a function there.
+A null module means that the module is not established: several overlays may hold the address, or it lies in the module without a name above. An overlay is named only when it alone covers the address, or when it alone starts a function there.
 
 ## Method
 
@@ -52,6 +53,10 @@ The search follows the control flow from the entry points in the header and in t
 A jump into the middle of a function does not split it. A call that never returns is recognised by the literals or the function that follow it. An epilogue that nothing reaches belongs to the function before it.
 
 A span of `data` starts at an address that code or data refers to, and ends at the next one. Its end is not the proven size of an object. `unattributed` holds the rest: 2,040 bytes of the secure area, which contains two system calls among filler, and two-byte gaps that align Thumb functions.
+
+## Status
+
+`status.json` gives the status of each function and the revision of [playdqmj1-core](https://github.com/FantasmaGlad/playdqmj1-core) that `Cargo.lock` pins. Every function is `located`. `check` refuses a status that the map does not prove, and a revision other than the pinned one.
 
 ## Two independent checks
 

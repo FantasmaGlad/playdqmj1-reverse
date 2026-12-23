@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 pub use build::build;
 pub use place::Atlas;
 pub use signature::sign;
-pub(crate) use text::read_address;
+pub(crate) use text::{address, read_address};
 
 use crate::decode::Mode;
 use crate::image::Module;

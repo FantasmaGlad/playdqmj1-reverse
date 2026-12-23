@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  Outils qui lisent une ROM de Dragon Quest Monsters: Joker, et preuves que PlayDQMJ1 se comporte comme elle.
+  Outils qui lisent une ROM de Dragon Quest Monsters: Joker, carte de ses fonctions, et banc qui compare PlayDQMJ1 au code d'origine.
 </p>
 
 <p align="center">
@@ -27,36 +27,7 @@
   <a href="../LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue" alt="Licence : MIT"></a>
 </p>
 
-## Installer
-
-Chaque [version](https://github.com/FantasmaGlad/playdqmj1-reverse/releases) contient deux archives Linux, pour glibc 2.36 ou plus récente :
-
-| Processeur | Archive |
-| :--- | :--- |
-| `x86_64` | `playdqmj1-reverse-linux-x86_64.tar.gz` |
-| `aarch64` | `playdqmj1-reverse-linux-aarch64.tar.gz` |
-
-Ses notes donnent les commandes qui contrôlent la signature, la somme et la provenance avec la [clé des versions](https://security.dqmj1.wiki/fr/). Depuis les sources, sur tout système :
-
-```sh
-cargo install --locked --git \
-  https://github.com/FantasmaGlad/playdqmj1-reverse \
-  dqmj1-extract dqmj1-inspect
-```
-
-Cette commande écrit les seize tables que lit [playdqmj1-server](https://github.com/FantasmaGlad/playdqmj1-server), et `manifest.json` avec la taille et le SHA-256 de chacune :
-
-```sh
-dqmj1-extract tables game.nds tables
-```
-
-Elle nomme une table absente ou abîmée, et n'écrit alors rien.
-
-Chaque outil donne ses commandes avec `--help`. Aucune donnée du jeu n'est incluse : apportez votre propre ROM.
-
-## Sécurité
-
-Signaler une faille en privé : [page de signalement](https://security.dqmj1.wiki/fr/).
+Chaque [version](https://github.com/FantasmaGlad/playdqmj1-reverse/releases/latest) contient `dqmj1-extract` et `dqmj1-inspect` pour Linux avec glibc 2.36 ou plus récente, sur `x86_64` et `aarch64`. Aucune donnée du jeu n'est incluse : apportez votre propre ROM.
 
 ## Contribuer
 

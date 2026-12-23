@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  「ドラゴンクエストモンスターズ ジョーカー」の ROM を読み取るツールと、PlayDQMJ1 が元のゲームと同じ動作をすることの検証です。
+  『ドラゴンクエストモンスターズ ジョーカー』の ROM を読み取るツール、関数の構成図、PlayDQMJ1 を元のコードと比較するテストベンチです。
 </p>
 
 <p align="center">
@@ -27,36 +27,7 @@
   <a href="../LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue" alt="ライセンス：MIT"></a>
 </p>
 
-## インストール
-
-各[リリース](https://github.com/FantasmaGlad/playdqmj1-reverse/releases)には、Linux アーカイブが 2 つあります（glibc 2.36 以降）。
-
-| プロセッサ | アーカイブ |
-| :--- | :--- |
-| `x86_64` | `playdqmj1-reverse-linux-x86_64.tar.gz` |
-| `aarch64` | `playdqmj1-reverse-linux-aarch64.tar.gz` |
-
-[リリース鍵](https://security.dqmj1.wiki/ja/)で署名、チェックサム、来歴を確認するコマンドは、リリースノートにあります。ソースからは、どの OS でもビルドできます。
-
-```sh
-cargo install --locked --git \
-  https://github.com/FantasmaGlad/playdqmj1-reverse \
-  dqmj1-extract dqmj1-inspect
-```
-
-次のコマンドは、[playdqmj1-server](https://github.com/FantasmaGlad/playdqmj1-server) が読み込む16個のテーブルと、それぞれのサイズと SHA-256 を記した `manifest.json` を書き出します。
-
-```sh
-dqmj1-extract tables game.nds tables
-```
-
-テーブルが欠けているか壊れている場合は、その名前を示し、何も書き出しません。
-
-各ツールのコマンドは `--help` で確認できます。ゲームのデータは含まれていません。ご自身の ROM を用意してください。
-
-## セキュリティ
-
-脆弱性は非公開で報告してください：[報告ページ](https://security.dqmj1.wiki/ja/)
+各[リリース](https://github.com/FantasmaGlad/playdqmj1-reverse/releases/latest)には、glibc 2.36 以降の Linux（`x86_64` と `aarch64`）用の `dqmj1-extract` と `dqmj1-inspect` があります。ゲームのデータは含まれていません。ご自身の ROM を用意してください。
 
 ## 開発に参加する
 

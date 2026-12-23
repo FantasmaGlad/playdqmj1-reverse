@@ -1,4 +1,6 @@
+mod counterparts;
 mod functions;
+mod memory;
 mod notes;
 mod spans;
 
@@ -45,6 +47,29 @@ impl Refusals {
 pub type Charted = BTreeMap<Module, Facts>;
 
 pub fn check(map: &Path) -> Result<Counts, MapError> {
+    let (charted, notes) = check_facts(map)?;
+    let mut refusals = Refusals::default();
+    check_status(map, &charted, &mut refusals)?;
+    refusals.into_result()?;
+    let functions = charted.values().map(|facts| facts.functions.len()).sum();
+    Ok(Counts { functions, notes })
+}
+
+pub fn check_facts(map: &Path) -> Result<(Charted, usize), MapError> {
+    let charted = read_charted(map)?;
+    let mut refusals = Refusals::default();
+    memory::check(&charted, &mut refusals);
+    for facts in charted.values() {
+        spans::check(facts, &mut refusals);
+        functions::check(facts, &charted, &mut refusals);
+        counterparts::check(facts, &mut refusals);
+    }
+    let notes = check_notes(map, &charted, &mut refusals)?;
+    refusals.into_result()?;
+    Ok((charted, notes))
+}
+
+fn read_charted(map: &Path) -> Result<Charted, MapError> {
     let mut refusals = Refusals::default();
     require_known_files(map, &mut refusals)?;
     let mut charted = Charted::new();
@@ -61,16 +86,7 @@ pub fn check(map: &Path) -> Result<Counts, MapError> {
         }
     }
     refusals.into_result()?;
-    let mut refusals = Refusals::default();
-    for facts in charted.values() {
-        spans::check(facts, &mut refusals);
-        functions::check(facts, &charted, &mut refusals);
-    }
-    let notes = check_notes(map, &charted, &mut refusals)?;
-    check_status(map, &charted, &mut refusals)?;
-    refusals.into_result()?;
-    let functions = charted.values().map(|facts| facts.functions.len()).sum();
-    Ok(Counts { functions, notes })
+    Ok(charted)
 }
 
 fn check_notes(map: &Path, charted: &Charted, refusals: &mut Refusals) -> Result<usize, MapError> {

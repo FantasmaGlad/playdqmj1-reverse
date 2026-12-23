@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use super::pattern::Pattern;
 use super::{Value, inline};
 
+pub const MAX_REFUSALS: usize = 100;
 const REFERENCE: &str = "#/$defs/";
 const KEYWORDS: [&str; 18] = [
     "$schema",
@@ -72,6 +73,9 @@ impl Schema {
 
     fn visit(&self, node: &Value, value: &Value, path: &str, found: &mut Vec<String>) {
         for (keyword, rule) in node.as_object().unwrap_or_default() {
+            if found.len() >= MAX_REFUSALS {
+                return;
+            }
             match keyword.as_str() {
                 "$ref" => {
                     if let Some(target) = self.resolve(rule) {
@@ -80,11 +84,17 @@ impl Schema {
                 }
                 "items" => {
                     for (index, item) in value.as_list().unwrap_or_default().iter().enumerate() {
+                        if found.len() >= MAX_REFUSALS {
+                            return;
+                        }
                         self.visit(rule, item, &format!("{path}/{index}"), found);
                     }
                 }
                 "properties" => {
                     for (name, member) in value.as_object().unwrap_or_default() {
+                        if found.len() >= MAX_REFUSALS {
+                            return;
+                        }
                         if let Some(child) = rule.get(name) {
                             self.visit(child, member, &format!("{path}/{name}"), found);
                         } else if node.get("additionalProperties").is_some() {

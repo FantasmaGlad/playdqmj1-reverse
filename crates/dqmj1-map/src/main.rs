@@ -4,11 +4,14 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
-use dqmj1_map::check::{check, check_against};
+use dqmj1_map::check::{check, check_against, check_facts};
 use dqmj1_map::cli::{self, Command};
 use dqmj1_map::compare::{compare, read_functions};
 use dqmj1_map::facts::{self, Facts, call_order, pair};
-use dqmj1_map::files::{facts_of, read_text, with_survey, write_facts, write_images};
+use dqmj1_map::files::{
+    facts_of, read_text, require_no_counterparts, with_survey, write_facts, write_images,
+    write_status,
+};
 use dqmj1_map::{MapError, report};
 use playdqmj1_core::nds::Region;
 
@@ -19,6 +22,9 @@ fn run(command: &Command) -> Result<String, Box<dyn Error>> {
         Command::Help => format!("{}\n", cli::USAGE),
         Command::Version => format!("{}\n", cli::VERSION),
         Command::Facts { rom, map, japan } => {
+            if japan.is_none() {
+                require_no_counterparts(map)?;
+            }
             let (facts, report) = describe(rom, japan.as_deref())?;
             write_facts(map, &facts)?;
             report
@@ -31,6 +37,11 @@ fn run(command: &Command) -> Result<String, Box<dyn Error>> {
             }
             let (functions, notes) = (counts.functions, counts.notes);
             format!("status=OK functions={functions} notes={notes}\n")
+        }
+        Command::Status { map } => {
+            let (charted, _) = check_facts(map)?;
+            write_status(map, charted.values())?;
+            String::new()
         }
         Command::Images { rom, out } => {
             with_survey(rom, Region::Eur, |survey| write_images(out, survey))?;

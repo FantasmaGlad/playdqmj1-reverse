@@ -7,6 +7,7 @@ pub const VERSION: &str = concat!("dqmj1-map ", env!("CARGO_PKG_VERSION"));
 pub const USAGE: &str = "\
 usage: dqmj1-map facts <rom.nds> <map_dir> [--jpn <rom.nds>]
        dqmj1-map check <map_dir> [--rom <rom.nds> [--jpn <rom.nds>]]
+       dqmj1-map status <map_dir>
        dqmj1-map images <rom.nds> <out_dir>
        dqmj1-map decode <rom.nds> <module>
        dqmj1-map compare <rom.nds> <functions.txt>...
@@ -14,11 +15,13 @@ usage: dqmj1-map facts <rom.nds> <map_dir> [--jpn <rom.nds>]
 
 facts    Find the functions of the European ROM and write <map_dir>/<module>/facts.json
 check    Refuse a map that breaks its schema or its rules, --rom also compares it with the ROM
+status   Write <map_dir>/status.json again from the map alone, for a new core revision
 images   Write every module as it is in memory, and layout.txt, for Ghidra
 decode   Print the instructions of a module, one per line
 compare  List every difference with the functions found by Ghidra
 
 --jpn also pairs the functions of the Japanese ROM that have the same signature.
+Without it, facts refuses to replace a map that holds such pairs.
 
 Exit status: 0 on success, 1 on failure, 2 on wrong arguments.";
 
@@ -35,6 +38,9 @@ pub enum Command {
         map: PathBuf,
         rom: Option<PathBuf>,
         japan: Option<PathBuf>,
+    },
+    Status {
+        map: PathBuf,
     },
     Images {
         rom: PathBuf,
@@ -96,7 +102,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, UsageE
     if options.japan.is_some() && name != "facts" && options.rom.is_none() {
         return Err(refused("--jpn does not apply to this use of"));
     }
-    if !["facts", "check", "images", "decode", "compare"]
+    if !["facts", "check", "status", "images", "decode", "compare"]
         .map(Some)
         .contains(&name.to_str())
     {
@@ -118,6 +124,7 @@ fn command(name: &OsStr, words: &[OsString], options: Options) -> Option<Command
             rom,
             japan,
         },
+        ("status", [map]) => Command::Status { map: map.into() },
         ("images", [rom, out]) => Command::Images {
             rom: rom.into(),
             out: out.into(),

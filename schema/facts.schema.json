@@ -161,14 +161,16 @@
           "items": {
             "$ref": "#/$defs/place"
           },
-          "uniqueItems": true
+          "uniqueItems": true,
+          "description": "Data loaded from, pointers stored, returned or passed to a function that uses them. The use by an indirect call is not established: every pointer left in r0 to r3 counts."
         },
         "writes": {
           "type": "array",
           "items": {
             "$ref": "#/$defs/place"
           },
-          "uniqueItems": true
+          "uniqueItems": true,
+          "description": "Data stored to. A store with an index names the start of its table."
         },
         "regions": {
           "type": "object",

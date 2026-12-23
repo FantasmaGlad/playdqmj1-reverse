@@ -1,6 +1,6 @@
 use super::{Charted, Refusals};
 use crate::facts::{Facts, FunctionFacts, Place, Span};
-use crate::image::{Module, Processor};
+use crate::image::Module;
 
 pub fn check(facts: &Facts, charted: &Charted, refusals: &mut Refusals) {
     let module = facts.module;
@@ -32,24 +32,6 @@ pub fn check(facts: &Facts, charted: &Charted, refusals: &mut Refusals) {
                     refuse(format!("{name} {:#010x}: {reason}", place.address));
                 }
             }
-        }
-    }
-    check_counterparts(facts, refusals);
-}
-
-fn check_counterparts(facts: &Facts, refusals: &mut Refusals) {
-    let mut taken: Vec<(&String, u32)> = facts
-        .functions
-        .iter()
-        .flat_map(|function| &function.regions)
-        .map(|(region, found)| (region, found.address))
-        .collect();
-    taken.sort_unstable();
-    for [before, after] in taken.array_windows() {
-        if before == after {
-            let (region, address) = after;
-            let reason = format!("{region} {address:#010x} is the counterpart of two functions");
-            refusals.add(facts.module, reason);
         }
     }
 }
@@ -112,10 +94,11 @@ fn locate_unknown(
     let (count, called) = over.fold((0, 0), |(count, called), facts| {
         (count + 1, called + usize::from(starts(facts, address)))
     });
-    match (from.processor(), count) {
-        (_, 1) => Err("a single module holds it, name it"),
-        (Processor::Arm9, 0) => Err("no module holds it"),
-        _ if is_call && called == 1 => Err("a single module starts a function there, name it"),
+    match (count, called) {
+        (0, _) => Err("no module holds it"),
+        (1, _) => Err("a single module holds it, name it"),
+        (_, 0) if is_call => Err("no module starts a function there"),
+        (_, 1) if is_call => Err("a single module starts a function there, name it"),
         _ => Ok(()),
     }
 }

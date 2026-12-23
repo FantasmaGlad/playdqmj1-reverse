@@ -5,7 +5,7 @@ use dqmj1_extract::rom::{read_at_most, read_rom};
 use playdqmj1_core::nds::{Region, Rom};
 
 use crate::MapError;
-use crate::facts::{Facts, build};
+use crate::facts::{Facts, JAPAN, build};
 use crate::image::{Image, Module};
 use crate::json::one_entry_per_line;
 use crate::status::status;
@@ -14,7 +14,8 @@ use crate::survey::{Survey, survey_rom};
 pub const FACTS: &str = "facts.json";
 pub const STATUS: &str = "status.json";
 pub const NOTES: &str = "notes.json";
-pub const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_FILE_MEBIBYTES: u64 = 8;
+pub const MAX_FILE_BYTES: u64 = MAX_FILE_MEBIBYTES * 1024 * 1024;
 
 pub fn facts_path(map: &Path, module: Module) -> PathBuf {
     map.join(module.name()).join(FACTS)
@@ -50,8 +51,27 @@ pub fn write_facts(map: &Path, facts: &[Facts]) -> Result<(), MapError> {
         let path = facts_path(map, module.module);
         write(&path, one_entry_per_line(&module.to_value()).as_bytes())?;
     }
+    write_status(map, facts)
+}
+
+pub fn write_status<'a>(
+    map: &Path,
+    facts: impl IntoIterator<Item = &'a Facts>,
+) -> Result<(), MapError> {
     let status = one_entry_per_line(&status(facts)?);
     write(&map.join(STATUS), status.as_bytes())
+}
+
+pub fn require_no_counterparts(map: &Path) -> Result<(), MapError> {
+    for module in Module::ALL {
+        let path = facts_path(map, module);
+        let known = fs::exists(&path).map_err(MapError::at(&path))?;
+        if known && read_text(&path)?.contains(&format!("\"{JAPAN}\"")) {
+            let reason = "holds Japanese counterparts, give --jpn to keep them";
+            return Err(MapError::Refused(vec![format!("{module}: {reason}")]));
+        }
+    }
+    Ok(())
 }
 
 pub fn write_images(out: &Path, survey: &Survey<'_>) -> Result<(), MapError> {
@@ -89,9 +109,9 @@ fn write(path: &Path, bytes: &[u8]) -> Result<(), MapError> {
 pub fn read_text(path: &Path) -> Result<String, MapError> {
     let file = fs::File::open(path).map_err(MapError::at(path))?;
     let announced = file.metadata().map_err(MapError::at(path))?.len();
-    let refused = |reason| MapError::Refused(vec![format!("{}: {reason}", path.display())]);
+    let refused = |reason: &str| MapError::Refused(vec![format!("{}: {reason}", path.display())]);
     let bytes = read_at_most(file, announced, MAX_FILE_BYTES)
         .map_err(MapError::at(path))?
-        .ok_or_else(|| refused("larger than 64 MiB"))?;
+        .ok_or_else(|| refused(&format!("larger than {MAX_FILE_MEBIBYTES} MiB")))?;
     String::from_utf8(bytes).map_err(|_| refused("not UTF-8"))
 }

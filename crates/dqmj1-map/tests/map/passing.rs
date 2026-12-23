@@ -63,12 +63,14 @@ fn what_a_register_still_holds_is_passed_only_to_a_function_that_uses_it() -> Te
         LOAD_R0_FROM_R1,
         RETURN,
     ];
-    let cases: [(&[u32], Vec<u32>); 5] = [
+    let maybe = [0x13A0_1000, LOAD_R0_FROM_R1, RETURN];
+    let cases: [(&[u32], Vec<u32>); 6] = [
         (&[RETURN], vec![]),
         (&[CLEAR_R0, 0xE3A0_1000, LOAD_R0_FROM_R1, RETURN], vec![]),
         (&load, vec![0x40]),
         (&through, vec![0x40]),
         (&sometimes, vec![0x40]),
+        (&maybe, vec![0x40]),
     ];
     for (callee, reads) in cases {
         let mut words = vec![
@@ -88,6 +90,27 @@ fn what_a_register_still_holds_is_passed_only_to_a_function_that_uses_it() -> Te
             "{callee:x?}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn an_argument_is_followed_in_whatever_order_the_functions_lie() -> TestResult {
+    let words = [
+        PUSH,
+        literal(1, BASE + 4, BASE + 20),
+        STORE_R0_AT_R1,
+        call(BASE + 12, BASE + 32),
+        POP,
+        BASE + 48,
+        LOAD_R0_FROM_R1,
+        RETURN,
+        PUSH,
+        call(BASE + 36, BASE + 24),
+        POP,
+        1,
+        7,
+    ];
+    assert_eq!(reads_and_writes(&words)?, (vec![48], vec![48]));
     Ok(())
 }
 

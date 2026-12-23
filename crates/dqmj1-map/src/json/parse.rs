@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fmt;
 
 use super::Value;
@@ -88,6 +89,7 @@ impl Parser<'_> {
     fn object(&mut self, depth: usize) -> Result<Value, ParseError> {
         self.offset += 1;
         let mut members: Vec<(String, Value)> = Vec::new();
+        let mut names = BTreeSet::new();
         if self.accept(b'}') {
             return Ok(Value::Object(members));
         }
@@ -97,7 +99,7 @@ impl Parser<'_> {
                 return Err(self.error("a member has no name"));
             }
             let name = self.string()?;
-            if members.iter().any(|(known, _)| *known == name) {
+            if !names.insert(name.clone()) {
                 return Err(self.error("a member is given twice"));
             }
             if !self.accept(b':') {

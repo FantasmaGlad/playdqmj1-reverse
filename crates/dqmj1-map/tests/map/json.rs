@@ -1,4 +1,4 @@
-use dqmj1_map::json::{Schema, Value, one_entry_per_line, parse};
+use dqmj1_map::json::{MAX_REFUSALS, Schema, Value, one_entry_per_line, parse};
 
 use crate::support::{TestResult, refusal};
 
@@ -33,6 +33,23 @@ fn malformed_text_is_refused_with_its_line() -> TestResult {
         let found = refusal(parse(text))?;
         assert!(found.contains(reason), "{found}");
     }
+    Ok(())
+}
+
+#[test]
+fn a_document_of_many_members_or_errors_stays_cheap() -> TestResult {
+    let members: Vec<String> = (0..100_000)
+        .map(|index| format!("\"{index}\": 0"))
+        .collect();
+    let text = format!("{{{}}}", members.join(","));
+    let value = parse(&text)?;
+    assert_eq!(value.as_object().map(<[_]>::len), Some(100_000));
+    let strict = r#"{"additionalProperties": false, "properties": {}}"#;
+    let refused = Schema::new(parse(strict)?)?.refusals(&value);
+    assert_eq!(refused.len(), MAX_REFUSALS);
+    let zeros = Value::List(vec![Value::Number(0); 100_000]);
+    let texts = Schema::new(parse(r#"{"items": {"type": "string"}}"#)?)?;
+    assert_eq!(texts.refusals(&zeros).len(), MAX_REFUSALS);
     Ok(())
 }
 

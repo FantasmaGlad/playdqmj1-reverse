@@ -81,6 +81,89 @@ fn the_tool_writes_a_map_that_it_accepts() -> TestResult {
 }
 
 #[test]
+fn a_rom_of_another_region_is_refused() -> TestResult {
+    let scratch = Scratch::new("other-region")?;
+    let (rom, map) = (scratch.join("game.nds"), scratch.join("map"));
+    let mut sample = RomSample::new();
+    sample.game_code = *b"AJRJ";
+    fs::write(&rom, sample.build()?)?;
+    let output = run(&[
+        "facts",
+        &rom.display().to_string(),
+        &map.display().to_string(),
+    ])?;
+    let reason = String::from_utf8(output.stderr)?;
+    assert!(
+        reason.contains("region EUR is expected, this one is JPN"),
+        "{reason}"
+    );
+    assert!(!map.exists());
+    Ok(())
+}
+
+#[test]
+fn counterparts_are_never_lost_in_silence() -> TestResult {
+    let scratch = Scratch::new("pairs")?;
+    let (rom, japan, map) = (
+        scratch.join("eur.nds"),
+        scratch.join("jpn.nds"),
+        scratch.join("map"),
+    );
+    let mut sample = RomSample::new();
+    fs::write(&rom, sample.build()?)?;
+    sample.game_code = *b"AJRJ";
+    fs::write(&japan, sample.build()?)?;
+    let [rom, japan, map] = [rom, japan, map].map(|path| path.display().to_string());
+    assert!(
+        run(&["facts", &rom, &map, "--jpn", &japan])?
+            .status
+            .success()
+    );
+    let facts = scratch.join("map/arm9/facts.json");
+    let written = fs::read_to_string(&facts)?;
+    assert!(written.contains("\"jpn\""), "{written}");
+    let output = run(&["facts", &rom, &map])?;
+    assert_eq!(output.status.code(), Some(1));
+    let reason = String::from_utf8(output.stderr)?;
+    assert!(
+        reason.contains("arm9: holds Japanese counterparts, give --jpn"),
+        "{reason}"
+    );
+    assert_eq!(fs::read_to_string(&facts)?, written);
+    for options in [&["--jpn", &japan][..], &[]] {
+        let check = [&["check", &map, "--rom", &rom][..], options].concat();
+        assert!(run(&check)?.status.success());
+    }
+    Ok(())
+}
+
+#[test]
+fn the_status_is_written_again_without_the_rom() -> TestResult {
+    let scratch = Scratch::new("again")?;
+    let rom = scratch.join("game.nds");
+    fs::write(&rom, RomSample::new().build()?)?;
+    let (rom, map) = (
+        rom.display().to_string(),
+        scratch.join("map").display().to_string(),
+    );
+    assert!(run(&["facts", &rom, &map])?.status.success());
+    let path = scratch.join("map/status.json");
+    let expected = fs::read_to_string(&path)?;
+    for stale in [
+        expected.replace("\"core_revision\": \"", "\"core_revision\": \"0"),
+        String::new(),
+    ] {
+        fs::write(&path, stale)?;
+        assert_eq!(run(&["check", &map])?.status.code(), Some(1));
+        assert!(run(&["status", &map])?.status.success());
+        assert_eq!(fs::read_to_string(&path)?, expected);
+    }
+    fs::write(scratch.join("map/arm9/facts.json"), "{}")?;
+    assert_eq!(run(&["status", &map])?.status.code(), Some(1));
+    Ok(())
+}
+
+#[test]
 fn a_failure_has_its_exit_status() -> TestResult {
     let scratch = Scratch::new("failure")?;
     let rom = scratch.join("game.nds");

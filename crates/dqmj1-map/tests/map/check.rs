@@ -1,10 +1,11 @@
 use std::collections::BTreeMap;
 use std::fs;
 
+use dqmj1_map::MapError;
 use dqmj1_map::check::{check, check_against};
 use dqmj1_map::decode::Mode;
 use dqmj1_map::facts::{Counterpart, Facts, FunctionFacts, Place, Span};
-use dqmj1_map::files::{STATUS, facts_path, notes_path, write_facts};
+use dqmj1_map::files::{MAX_FILE_BYTES, STATUS, facts_path, notes_path, write_facts};
 use dqmj1_map::image::Module;
 
 use crate::support::{Scratch, TestResult, refusal, repository_map};
@@ -13,8 +14,8 @@ const DIGEST: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789
 const NOTE: &str = "{\"address\": \"0x02000000\", \"id\": \"first\", \"kind\": \"function\", \
     \"origin\": {\"value\": \"game\", \"evidence\": \"sample\"}, \"summary\": \"A sample.\"}";
 
-struct Sample {
-    modules: Vec<Facts>,
+pub struct Sample {
+    pub modules: Vec<Facts>,
     notes: Vec<(Module, String)>,
 }
 
@@ -70,7 +71,7 @@ fn notes(module: Module, entries: &[&str]) -> (Module, String) {
 }
 
 impl Sample {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let modules = Module::ALL.map(|module| {
             let base = base_of(module);
             Facts {
@@ -89,11 +90,11 @@ impl Sample {
         }
     }
 
-    fn first(&mut self) -> &mut Facts {
+    pub fn first(&mut self) -> &mut Facts {
         &mut self.modules[0]
     }
 
-    fn write(&self, scratch: &Scratch) -> TestResult {
+    pub fn write(&self, scratch: &Scratch) -> TestResult {
         write_facts(scratch.path(), &self.modules)?;
         for (module, text) in &self.notes {
             fs::write(notes_path(scratch.path(), *module), text)?;
@@ -102,7 +103,7 @@ impl Sample {
     }
 }
 
-fn refused(name: &str, change: impl FnOnce(&mut Sample)) -> TestResult<String> {
+pub fn refused(name: &str, change: impl FnOnce(&mut Sample)) -> TestResult<String> {
     let mut sample = Sample::new();
     change(&mut sample);
     let scratch = Scratch::new(name)?;
@@ -111,7 +112,7 @@ fn refused(name: &str, change: impl FnOnce(&mut Sample)) -> TestResult<String> {
 }
 
 #[track_caller]
-fn expect(reason: TestResult<String>, expected: &str) {
+pub fn expect(reason: TestResult<String>, expected: &str) {
     let reason = reason.map_err(|err| err.to_string());
     let found = reason
         .as_ref()
@@ -279,20 +280,60 @@ fn a_function_is_aligned_and_holds_its_indirect_calls() {
 }
 
 #[test]
-fn a_counterpart_belongs_to_one_function() {
-    let other = || Counterpart {
-        address: 0x0200_0000,
-        size: 8,
-        signature: DIGEST.to_owned(),
-    };
+fn the_sound_processor_has_no_unknown_place() {
+    for name in ["calls", "reads"] {
+        expect(
+            refused("sound", |map| {
+                let function = &mut map.modules[6].functions[0];
+                let places = vec![unknown(0x1234)];
+                match name {
+                    "calls" => function.calls = places,
+                    _ => function.reads = places,
+                }
+            }),
+            &format!("arm7: 0x02380000: {name} 0x00001234: no module holds it"),
+        );
+    }
+}
+
+#[test]
+fn an_unknown_call_aims_at_a_function_of_two_overlays() {
     expect(
-        refused("counterpart", |map| {
-            for function in &mut map.first().functions {
-                function.regions.insert("jpn".to_owned(), other());
-            }
+        refused("nowhere", |map| {
+            map.first().functions[0].calls = vec![unknown(0x0210_0004)];
         }),
-        "jpn 0x02000000 is the counterpart of two functions",
+        "calls 0x02100004: no module starts a function there",
     );
+}
+
+#[test]
+fn modules_loaded_together_are_apart_in_memory() {
+    expect(
+        refused("zeroed", |map| map.first().zeroed = 0x0070_0000),
+        "arm9: overlaps overlay0 in memory",
+    );
+    expect(
+        refused("beyond-memory", |map| map.first().zeroed = u32::MAX),
+        "arm9: the module ends beyond the address space",
+    );
+}
+
+#[test]
+fn a_large_file_is_refused_before_it_is_read() -> TestResult {
+    let scratch = Scratch::new("large")?;
+    Sample::new().write(&scratch)?;
+    let path = facts_path(scratch.path(), Module::Arm9);
+    fs::File::create(&path)?.set_len(MAX_FILE_BYTES + 1)?;
+    expect(refusal(check(scratch.path())), "larger than 8 MiB");
+    Ok(())
+}
+
+#[test]
+fn a_long_list_of_refusals_is_cut() {
+    let reasons = (0..60).map(|index| format!("reason {index}."));
+    let shown = MapError::Refused(reasons.collect()).to_string();
+    assert!(shown.starts_with("60 refusals\nreason 0."), "{shown}");
+    assert!(shown.ends_with("reason 49."), "{shown}");
 }
 
 #[test]
@@ -347,6 +388,13 @@ fn notes_name_real_entries_once() {
                     .replace("0x02000000", "0x02000018"),
             ],
             "is not the place of a variable",
+        ),
+        (
+            vec![
+                NOTE.replace("function", "table")
+                    .replace("0x02000000", "0x02000024"),
+            ],
+            "is not the place of a table",
         ),
         (
             vec![NOTE.replace("first", "arm9_02000000")],

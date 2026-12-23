@@ -3,6 +3,7 @@ mod builder;
 mod check;
 mod cli;
 mod compare;
+mod counterparts;
 mod decode;
 mod facts;
 mod json;

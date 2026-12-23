@@ -5,7 +5,7 @@ mod schema;
 
 pub use parse::{ParseError, parse};
 pub use print::{inline, one_entry_per_line};
-pub use schema::Schema;
+pub use schema::{MAX_REFUSALS, Schema};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Value {

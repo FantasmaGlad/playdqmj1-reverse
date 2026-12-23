@@ -58,6 +58,12 @@ fn only_a_signature_alone_on_both_sides_is_paired() {
     );
     let (pairs, counts) = paired(&mut ours, &theirs);
     assert_eq!(pairs, [(0, 104), (16, 100)]);
+    for function in &ours.facts[0].functions {
+        for found in function.regions.values() {
+            let expected = (function.span.size, &function.signature);
+            assert_eq!((found.size, &found.signature), expected);
+        }
+    }
     let expected = PairCounts {
         module: HERE,
         single: 2,
@@ -66,6 +72,15 @@ fn only_a_signature_alone_on_both_sides_is_paired() {
         absent: 0,
     };
     assert_eq!(counts, expected);
+}
+
+#[test]
+fn calls_of_another_number_contradict_nothing() {
+    let functions = [(0, "caller"), (4, "small"), (8, "other")];
+    let mut ours = region(&functions, &[(0, &[4])]);
+    let theirs = region(&functions, &[(0, &[8, 4])]);
+    let (pairs, counts) = paired(&mut ours, &theirs);
+    assert_eq!((pairs.len(), counts.contradicted), (3, 0));
 }
 
 #[test]

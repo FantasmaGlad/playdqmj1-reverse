@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use dqmj1_extract::tables::{ARM9_BONUS_TABLE, write_tables_path};
+use dqmj1_extract::tables::{ARM9_BONUS_TABLE, MIND_TABLES, NITROFS_TABLES, write_tables_path};
 use dqmj1_extract::unpack::{UnpackOptions, unpack_rom_path};
 use dqmj1_extract::verify::verify_rom_path;
 
@@ -54,6 +54,11 @@ fn the_tables_of_the_eur_rom_are_complete_and_identical_twice() -> TestResult {
     let report = write_tables_path(&rom, &scratch.join("a"))?;
     assert_eq!(report, write_tables_path(&rom, &scratch.join("b"))?);
     assert_eq!(report.rom_sha256, EUR_SHA256);
+    let mut names: Vec<_> = NITROFS_TABLES.into_iter().chain(MIND_TABLES).collect();
+    names.push(ARM9_BONUS_TABLE);
+    names.sort_unstable();
+    let written = report.files.iter().map(|file| file.name.as_str());
+    assert_eq!(written.collect::<Vec<_>>(), names);
     let bonuses = report
         .files
         .iter()
@@ -63,7 +68,7 @@ fn the_tables_of_the_eur_rom_are_complete_and_identical_twice() -> TestResult {
         Some((24, SKILL_BONUS_SHA256))
     );
     let tree = read_tree(&scratch.join("a"))?;
-    assert_eq!(tree.len(), 10);
+    assert_eq!(tree.len(), 17);
     assert_eq!(tree, read_tree(&scratch.join("b"))?);
     Ok(())
 }

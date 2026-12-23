@@ -2,11 +2,13 @@ use std::fmt;
 use std::path::Path;
 
 use playdqmj1_core::formats::FormatError;
+use playdqmj1_core::formats::tables::ai::AiTables;
 use playdqmj1_core::formats::tables::growth::{AbilityCurveTable, DamageItemTable, DamageTable};
 use playdqmj1_core::formats::tables::item::ItemTable;
 use playdqmj1_core::formats::tables::monster::{BattleEnemyTable, MonsterSpeciesTable};
-use playdqmj1_core::formats::tables::skill::{SkillSetTable, TokugiTable};
+use playdqmj1_core::formats::tables::skill::{SkillBonusTable, SkillSetTable, TokugiTable};
 use playdqmj1_core::nds::{Region, Rom};
+use playdqmj1_core::sim::{BattleRules, RosterRules, RosterTables, SimError};
 
 use crate::ExtractError;
 use crate::digest::sha256_hex;
@@ -14,15 +16,27 @@ use crate::output::FileSet;
 use crate::rom::read_rom;
 
 pub const MANIFEST: &str = "manifest.json";
+const DAMAGE: &str = "DamageTbl.bin";
+const TOKUGI: &str = "TokugiDataTbl.bin";
+const SPECIES: &str = "EnmyKindTbl.bin";
 pub const NITROFS_TABLES: [&str; 8] = [
-    "DamageTbl.bin",
-    "TokugiDataTbl.bin",
+    DAMAGE,
+    TOKUGI,
     "DamageItemTbl.bin",
     "ItemTbl.bin",
-    "EnmyKindTbl.bin",
+    SPECIES,
     "BtlEnmyPrm.bin",
     "AbilityTbl.bin",
     "SkillTbl.bin",
+];
+pub const MIND_TABLES: [&str; 7] = [
+    "AI_ActionTBL.bin",
+    "AI_CorrectTbl.bin",
+    "AI_IntelTBL.bin",
+    "AI_PatternTbl.bin",
+    "AI_TargetSelectAllyTbl.bin",
+    "AI_TargetSelectEnemyTbl.bin",
+    "AI_TargetSelectItemTbl.bin",
 ];
 pub const ARM9_BONUS_TABLE: &str = "SkillBonusTbl.bin";
 
@@ -101,14 +115,92 @@ fn list_tables<'a>(rom: &Rom<'a>, limit: usize) -> Result<FileSet<'a>, ExtractEr
     let mut tables = FileSet::within(limit);
     tables.add(ARM9_BONUS_TABLE.to_owned(), rom.arm9_table(bonuses)?)?;
     for name in NITROFS_TABLES {
-        let data = rom
-            .nitrofs()
-            .file_by_path(name)
-            .ok_or(ExtractError::TableMissing(name))??;
+        let data = read_table(rom, name)?;
         check(name, data)?;
         tables.add(name.to_owned(), data)?;
     }
+    let mut minds = [&[][..]; MIND_TABLES.len()];
+    for (slot, name) in minds.iter_mut().zip(MIND_TABLES) {
+        *slot = read_table(rom, name)?;
+        tables.add(name.to_owned(), slot)?;
+    }
+    check_battle(rom, minds)?;
+    check_roster(rom, rom.arm9_table(bonuses)?)?;
     Ok(tables)
+}
+
+fn read_table<'a>(rom: &Rom<'a>, name: &'static str) -> Result<&'a [u8], ExtractError> {
+    let found = rom.nitrofs().file_by_path(name);
+    Ok(found.ok_or(ExtractError::TableMissing(name))??)
+}
+
+fn parse_table<'a, T>(
+    rom: &Rom<'a>,
+    name: &'static str,
+    parse: impl FnOnce(&'a [u8]) -> Result<T, FormatError>,
+) -> Result<T, ExtractError> {
+    parse(read_table(rom, name)?).map_err(|cause| ExtractError::TableUnreadable { name, cause })
+}
+
+fn check_battle(rom: &Rom<'_>, minds: [&[u8]; MIND_TABLES.len()]) -> Result<(), ExtractError> {
+    let [action, correct, intel, pattern, ally, enemy, item] = minds;
+    let minds =
+        AiTables::parse(action, correct, intel, pattern, ally, enemy, item).map_err(|cause| {
+            ExtractError::TableUnreadable {
+                name: mind_at_fault(&cause),
+                cause,
+            }
+        })?;
+    let damage = parse_table(rom, DAMAGE, DamageTable::parse)?;
+    let tokugi = parse_table(rom, TOKUGI, TokugiTable::parse)?;
+    BattleRules::new(damage, tokugi, &minds)
+        .map(|_| ())
+        .map_err(|cause| ExtractError::TableUnplayable {
+            name: match cause {
+                SimError::IncompleteCatalog { name, .. } => file_of(name).unwrap_or(DAMAGE),
+                _ => DAMAGE,
+            },
+            cause,
+        })
+}
+
+fn check_roster(rom: &Rom<'_>, bonuses: &[u8]) -> Result<(), ExtractError> {
+    let tables = RosterTables {
+        species: parse_table(rom, SPECIES, MonsterSpeciesTable::parse)?,
+        enemies: parse_table(rom, "BtlEnmyPrm.bin", BattleEnemyTable::parse)?,
+        growth: parse_table(rom, "AbilityTbl.bin", AbilityCurveTable::parse)?,
+        skill_sets: parse_table(rom, "SkillTbl.bin", SkillSetTable::parse)?,
+        bonuses: SkillBonusTable::parse(bonuses).map_err(|cause| {
+            ExtractError::TableUnreadable {
+                name: ARM9_BONUS_TABLE,
+                cause,
+            }
+        })?,
+        items: parse_table(rom, "ItemTbl.bin", ItemTable::parse)?,
+    };
+    RosterRules::new(tables)
+        .map(|_| ())
+        .map_err(|cause| ExtractError::TableRefused {
+            name: file_of(cause.table).unwrap_or(SPECIES),
+            cause,
+        })
+}
+
+fn mind_at_fault(cause: &FormatError) -> &'static str {
+    let table = match cause {
+        FormatError::InvalidLength { table, .. } | FormatError::InvalidAlignment { table, .. } => {
+            table
+        }
+        _ => "",
+    };
+    file_of(table).unwrap_or(MIND_TABLES[0])
+}
+
+fn file_of(table: &str) -> Option<&'static str> {
+    NITROFS_TABLES
+        .into_iter()
+        .chain(MIND_TABLES)
+        .find(|file| file.strip_suffix(".bin") == Some(table))
 }
 
 fn check(name: &'static str, data: &[u8]) -> Result<(), ExtractError> {

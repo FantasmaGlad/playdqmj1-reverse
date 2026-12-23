@@ -4,12 +4,12 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
-use dqmj1_map::check::{check, check_against, check_facts};
+use dqmj1_map::check::{check, check_against, check_cartridge, check_facts};
 use dqmj1_map::cli::{self, Command};
 use dqmj1_map::compare::{compare, read_functions};
 use dqmj1_map::facts::{self, Facts, call_order, pair};
 use dqmj1_map::files::{
-    facts_of, read_text, require_no_counterparts, with_survey, write_facts, write_images,
+    facts_of, read_text, require_no_counterparts, with_rom, with_survey, write_facts, write_images,
     write_status,
 };
 use dqmj1_map::{MapError, report};
@@ -34,13 +34,13 @@ fn run(command: &Command) -> Result<String, Box<dyn Error>> {
             if let Some(rom) = rom {
                 let (facts, _) = describe(rom, japan.as_deref())?;
                 check_against(map, facts, japan.is_some())?;
+                with_rom(rom, Region::Eur, |rom| check_cartridge(map, rom))?;
             }
             let (functions, notes) = (counts.functions, counts.notes);
             format!("status=OK functions={functions} notes={notes}\n")
         }
         Command::Status { map } => {
-            let (charted, _) = check_facts(map)?;
-            write_status(map, charted.values())?;
+            write_status(map, check_facts(map)?.charted.values())?;
             String::new()
         }
         Command::Images { rom, out } => {

@@ -48,7 +48,7 @@ pub fn function_over(facts: &Facts, address: u32) -> Option<&FunctionFacts> {
     contains(function.span, address).then_some(function)
 }
 
-fn covers(facts: &Facts, address: u32) -> bool {
+pub fn covers(facts: &Facts, address: u32) -> bool {
     let end = facts.image.end().saturating_add(facts.zeroed);
     (facts.image.address..end).contains(&address)
 }

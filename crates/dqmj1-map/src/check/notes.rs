@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use super::functions::{contains, function_over};
+use super::ledger::Ledger;
 use super::{Charted, Refusals};
 use crate::facts::{Facts, read_address};
 use crate::image::Module;
@@ -8,17 +9,46 @@ use crate::json::Value;
 
 const UNRESOLVED: &str = "unresolved";
 
+#[derive(Debug)]
+pub struct Note {
+    pub module: Module,
+    pub address: u32,
+    pub id: String,
+    pub kind: String,
+    pub origin: String,
+    pub evidence: String,
+    pub summary: String,
+    pub bench: Option<String>,
+}
+
+impl Note {
+    fn read(module: Module, address: u32, note: &Value) -> Self {
+        let text = |value: Option<&Value>| {
+            let text = value.and_then(Value::as_text);
+            text.unwrap_or_default().to_owned()
+        };
+        let origin = |name| note.get("origin").and_then(|origin| origin.get(name));
+        let bench = note.get("bench").and_then(Value::as_text);
+        Self {
+            module,
+            address,
+            id: text(note.get("id")),
+            kind: text(note.get("kind")),
+            origin: text(origin("value")),
+            evidence: text(origin("evidence")),
+            summary: text(note.get("summary")),
+            bench: bench.map(str::to_owned),
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Book {
     names: BTreeMap<String, Module>,
-    origins: BTreeMap<(Module, u32), String>,
+    pub notes: Vec<Note>,
 }
 
 impl Book {
-    pub fn len(&self) -> usize {
-        self.names.len()
-    }
-
     pub fn check(&mut self, facts: &Facts, notes: &Value, refusals: &mut Refusals) {
         let module = facts.module;
         if notes.get("module").and_then(Value::as_text) != Some(module.name()) {
@@ -30,21 +60,16 @@ impl Book {
             .and_then(Value::as_list)
             .unwrap_or_default()
         {
-            let text = |name| note.get(name).and_then(Value::as_text).unwrap_or_default();
-            let (id, kind) = (text("id"), text("kind"));
             let Some(address) = note.get("address").and_then(read_address) else {
-                refusals.add(module, format!("note {id} has no address"));
+                refusals.add(module, "a note has no address");
                 continue;
             };
+            let note = Note::read(module, address, note);
+            let (id, kind) = (note.id.as_str(), note.kind.as_str());
             if before.is_some_and(|before| before >= address) {
                 refusals.add(module, format!("note {id}: {address:#010x} is not sorted"));
             }
             before = Some(address);
-            if kind == "function" {
-                let origin = note.get("origin").and_then(|origin| origin.get("value"));
-                let origin = origin.and_then(Value::as_text).unwrap_or_default();
-                self.origins.insert((module, address), origin.to_owned());
-            }
             if !is_real(facts, address, kind) {
                 refusals.add(
                     module,
@@ -63,25 +88,25 @@ impl Book {
                     format!("note {id} already names an entry of {owner}"),
                 );
             }
+            self.notes.push(note);
         }
     }
 }
 
-pub fn check_origins(book: &Book, charted: &Charted, refusals: &mut Refusals) {
-    let origin = |module, address| book.origins.get(&(module, address)).map(String::as_str);
+pub fn check_calls(charted: &Charted, ledger: &Ledger<'_>, refusals: &mut Refusals) {
     for facts in charted.values() {
         for function in &facts.functions {
             let from = function.span.address;
-            if !matches!(origin(facts.module, from), Some("sdk" | "library")) {
+            if ledger.may_call_the_game((facts.module, from)) {
                 continue;
             }
             for call in &function.calls {
                 let Some(target) = call.module else { continue };
-                if origin(target, call.address) == Some("game") {
+                if ledger.is_game((target, call.address)) {
                     refusals.add(
                         facts.module,
                         format!(
-                            "note on {from:#010x}: not of the game, it calls {target} {:#010x} of the game",
+                            "{from:#010x}: not of the game, it calls {target} {:#010x} of the game",
                             call.address
                         ),
                     );

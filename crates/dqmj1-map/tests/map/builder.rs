@@ -27,6 +27,7 @@ pub struct RomSample {
     pub arm9_entry: u32,
     pub arm7: Vec<u8>,
     pub overlays: Vec<OverlaySample>,
+    pub file: Option<&'static str>,
 }
 
 pub fn processor(base: u32, resident: &[u32], copies: &[(u32, Vec<u32>, u32)]) -> Vec<u8> {
@@ -78,6 +79,7 @@ impl RomSample {
                 &[(WRAM, vec![RETURN], 0), (DTCM, vec![RETURN], 0)],
             ),
             overlays: overlays.collect(),
+            file: None,
         }
     }
 
@@ -92,7 +94,7 @@ impl RomSample {
         put(&mut rom, (0x30, 0x3C), &self.arm7)?;
         set(&mut rom, 0x34, ARM7);
         set(&mut rom, 0x38, ARM7);
-        put(&mut rom, (0x40, 0x44), &[8, 0, 0, 0, 0, 0, 1, 0, 0])?;
+        put(&mut rom, (0x40, 0x44), &self.names()?)?;
         let mut allocations = Vec::new();
         let mut table = Vec::new();
         for (file, overlay) in (0..).zip(&self.overlays) {
@@ -110,6 +112,9 @@ impl RomSample {
                 overlay.flags,
             ]);
         }
+        if self.file.is_some() {
+            allocations.extend([u32::try_from(rom.len())?; 2]);
+        }
         put(&mut rom, (0x48, 0x4C), &bytes(&allocations))?;
         put(&mut rom, (0x50, 0x54), &bytes(&table))?;
         for (start, end) in [(0x0C0, 0x15C), (0x000, 0x15E)] {
@@ -117,6 +122,17 @@ impl RomSample {
             rom[end..end + 2].copy_from_slice(&sum.to_le_bytes());
         }
         Ok(rom)
+    }
+
+    fn names(&self) -> TestResult<Vec<u8>> {
+        let first = u8::try_from(self.overlays.len())?;
+        let mut names = vec![8, 0, 0, 0, first, 0, 1, 0];
+        if let Some(name) = self.file {
+            names.push(u8::try_from(name.len())?);
+            names.extend(name.bytes());
+        }
+        names.push(0);
+        Ok(names)
     }
 }
 

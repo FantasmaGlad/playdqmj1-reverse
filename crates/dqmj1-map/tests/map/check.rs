@@ -11,33 +11,34 @@ use dqmj1_map::image::Module;
 use crate::support::{Scratch, TestResult, refusal, repository_map};
 
 const DIGEST: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-const NOTE: &str = "{\"address\": \"0x02000000\", \"id\": \"first\", \"kind\": \"function\", \
-    \"origin\": {\"value\": \"game\", \"evidence\": \"sample\"}, \"summary\": \"A sample.\"}";
+pub const NOTE: &str = "{\"address\": \"0x02000000\", \"id\": \"first\", \"kind\": \"function\", \
+    \"origin\": {\"value\": \"game\", \"evidence\": \"The test bench compares it with the rules of the game: \
+    sample.\"}, \"summary\": \"A sample.\", \"bench\": \"sample\"}";
 
 pub struct Sample {
     pub modules: Vec<Facts>,
     notes: Vec<(Module, String)>,
 }
 
-const fn span(address: u32, size: u32) -> Span {
+pub const fn span(address: u32, size: u32) -> Span {
     Span { address, size }
 }
 
-fn place(module: Module, address: u32) -> Place {
+pub fn place(module: Module, address: u32) -> Place {
     Place {
         module: Some(module),
         address,
     }
 }
 
-const fn unknown(address: u32) -> Place {
+pub const fn unknown(address: u32) -> Place {
     Place {
         module: None,
         address,
     }
 }
 
-fn function(address: u32, size: u32) -> FunctionFacts {
+pub fn function(address: u32, size: u32) -> FunctionFacts {
     FunctionFacts {
         span: span(address, size),
         mode: Mode::Arm,
@@ -61,7 +62,7 @@ fn base_of(module: Module) -> u32 {
     }
 }
 
-fn notes(module: Module, entries: &[&str]) -> (Module, String) {
+pub fn notes(module: Module, entries: &[&str]) -> (Module, String) {
     let entries: Vec<String> = entries.iter().map(|entry| format!("    {entry}")).collect();
     let text = format!(
         "{{\n  \"schema\": 1,\n  \"module\": \"{module}\",\n  \"entries\": [\n{}\n  ]\n}}\n",
@@ -92,6 +93,10 @@ impl Sample {
 
     pub fn first(&mut self) -> &mut Facts {
         &mut self.modules[0]
+    }
+
+    pub fn annotate(&mut self, module: Module, entries: &[&str]) {
+        self.notes.push(notes(module, entries));
     }
 
     pub fn write(&self, scratch: &Scratch) -> TestResult {
@@ -418,7 +423,29 @@ fn notes_name_real_entries_once() {
             vec![NOTE.replace("\", \"id", "\",  \"id")],
             "not written one entry per line",
         ),
-        (vec![NOTE.replace("sample\"}", "\"}")], "breaks minLength"),
+        (
+            vec![NOTE.replace(
+                "The test bench compares it with the rules of the game: sample.",
+                "",
+            )],
+            "breaks minLength",
+        ),
+        (
+            vec![NOTE.to_owned(), NOTE.replace("first", "other")],
+            "is not sorted",
+        ),
+        (
+            vec![
+                NOTE.replace("first", "arm9_02000010")
+                    .replace("function", "variable")
+                    .replace("0x02000000", "0x02000010"),
+            ],
+            "takes the name of another unnamed entry",
+        ),
+        (
+            vec![NOTE.replace("first", "arm9_itcm_01ff8000")],
+            "takes the name of another unnamed entry",
+        ),
     ];
     for (entries, reason) in cases {
         let entries: Vec<&str> = entries.iter().map(String::as_str).collect();
@@ -435,38 +462,17 @@ fn notes_name_real_entries_once() {
 fn a_function_keeps_its_default_name() -> TestResult {
     let mut sample = Sample::new();
     let note = NOTE.replace("first", "arm9_02000000");
-    sample.notes = vec![notes(Module::Arm9, &[&note])];
+    let longer = NOTE
+        .replace("first", "arm9_020000080")
+        .replace("0x02000000", "0x02000008");
+    sample.annotate(Module::Arm9, &[&note, &longer]);
+    let hyphen = NOTE
+        .replace("first", "arm9_itcm_01ff8000")
+        .replace("0x02000000", "0x01ff8000");
+    sample.annotate(Module::Arm9Itcm, &[&hyphen]);
     let scratch = Scratch::new("default")?;
     sample.write(&scratch)?;
-    assert_eq!(check(scratch.path())?.notes, 1);
-    Ok(())
-}
-
-#[test]
-fn only_the_game_calls_the_game() -> TestResult {
-    let target = NOTE.replace("0x02000000", "0x02000008");
-    let mut sample = Sample::new();
-    sample.first().functions[0].calls = vec![place(Module::Arm9, 0x0200_0008)];
-    for (origin, accepted) in [
-        ("game", true),
-        ("unknown", true),
-        ("sdk", false),
-        ("library", false),
-    ] {
-        let caller = NOTE.replace("first", "caller").replace("game", origin);
-        sample.notes = vec![notes(Module::Arm9, &[&caller, &target])];
-        let scratch = Scratch::new(origin)?;
-        sample.write(&scratch)?;
-        let result = check(scratch.path());
-        if accepted {
-            assert_eq!(result?.notes, 2, "{origin}");
-        } else {
-            expect(
-                refusal(result),
-                "note on 0x02000000: not of the game, it calls arm9 0x02000008 of the game",
-            );
-        }
-    }
+    assert_eq!(check(scratch.path())?.notes, 3);
     Ok(())
 }
 

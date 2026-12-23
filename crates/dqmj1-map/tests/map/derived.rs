@@ -233,22 +233,22 @@ fn a_computed_address_that_is_passed_on_is_read() -> TestResult {
 
 #[test]
 fn a_jump_loaded_from_a_table_reads_it() -> TestResult {
-    let words = [STORE_R1_AT_R2, 0xE792_F101];
+    let words = [STORE_R1_AT_R2, 0xE1A0_4002, 0xE3A0_2000, 0xE794_F101];
     assert_eq!(found(&words)?, (vec![FIRST], vec![FIRST]));
     Ok(())
 }
 
-fn found_in_thumb(code: &[u16]) -> TestResult<(usize, usize)> {
+fn found_in_thumb(code: &[u16], offset: u32) -> TestResult<(usize, usize)> {
     let load_r2 = 0x4A07;
     let mut words = [&[load_r2], code, &[0x4770]].concat();
     words.resize(16, 0x46C0);
     let mut image = halves(&words);
-    image.extend(bytes(&[BASE + 36, 7]));
+    image.extend(bytes(&[BASE + 36, 7, 7, 7, 7]));
     let images = [(Module::Arm9, BASE, image, 0)];
     let facts = describe_mode(&images, &[(Module::Arm9, BASE)], Mode::Thumb);
     let function = facts.first().and_then(|facts| facts.functions.first());
     let function = function.ok_or("no function")?;
-    let table = place(Module::Arm9, BASE + 36);
+    let table = place(Module::Arm9, BASE + 36 + offset);
     let count = |places: &[_]| places.iter().filter(|&&found| found == table).count();
     Ok((count(&function.reads), count(&function.writes)))
 }
@@ -273,7 +273,10 @@ fn thumb_code_moves_in_the_table_too() -> TestResult {
         (&[0x6011, 0x1A88, store, clear], (0, 1)),
         (&[0x6011, 0xDF0B, clear], (1, 1)),
     ] {
-        assert_eq!(found_in_thumb(code)?, expected, "{code:x?}");
+        assert_eq!(found_in_thumb(code, 0)?, expected, "{code:x?}");
+    }
+    for (code, expected) in [([0xC20A, 0x6011], (0, 1)), ([0xCA0A, 0x6811], (1, 0))] {
+        assert_eq!(found_in_thumb(&code, 8)?, expected, "{code:x?}");
     }
     Ok(())
 }

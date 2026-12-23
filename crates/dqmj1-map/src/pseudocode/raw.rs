@@ -25,8 +25,9 @@ impl Raw {
         let mut last = None;
         for (mark, text) in blocks {
             if let Some(address) = mark.strip_prefix("function 0x") {
-                let address = u32::from_str_radix(address, 16)
-                    .map_err(|_| format!("{address} is not an address"))?;
+                let digits = address.bytes().all(|digit| digit.is_ascii_hexdigit());
+                let read = u32::from_str_radix(address, 16).ok().filter(|_| digits);
+                let address = read.ok_or_else(|| format!("{address} is not an address"))?;
                 if functions.insert(address, Ok(text)).is_some() {
                     return Err(format!("{address:#010x} is there twice"));
                 }

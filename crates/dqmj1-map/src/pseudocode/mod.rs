@@ -1,5 +1,6 @@
 mod raw;
 mod text;
+mod vocabulary;
 
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -9,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use self::raw::Raw;
 use self::text::publishable;
+use self::vocabulary::Vocabulary;
 use crate::MapError;
 use crate::check::{Refusals, check_facts};
 use crate::facts::Facts;
@@ -19,6 +21,7 @@ pub fn write_pseudocode(map: &Path, out: &Path, files: &[PathBuf]) -> Result<Str
     let checked = check_facts(map)?;
     let mut refusals = Refusals::default();
     let mut chosen = BTreeMap::new();
+    let vocabulary = Vocabulary::new()?;
     for path in files {
         let raw = match Raw::read(&read_text(path)?) {
             Ok(raw) => raw,
@@ -33,8 +36,12 @@ pub fn write_pseudocode(map: &Path, out: &Path, files: &[PathBuf]) -> Result<Str
             refusals.add(module, "not in the map");
             continue;
         };
-        let game = |address| checked.is_game(module, address);
-        let texts = choose(facts, raw, game, &mut refusals);
+        let judge = |address, found: Result<String, String>| {
+            let found = checked.is_game(module, address).then_some(found)?;
+            let text = found.map_err(|reason| format!("not decompiled, {reason}"));
+            Some(text.and_then(|text| publishable(&vocabulary, address, &text)))
+        };
+        let texts = choose(facts, raw, judge, &mut refusals);
         if chosen.insert(module, texts).is_some() {
             refusals.add(module, "two files describe it");
         }
@@ -77,7 +84,7 @@ fn require_empty(
 fn choose(
     facts: &Facts,
     mut raw: Raw,
-    is_game: impl Fn(u32) -> bool,
+    judge: impl Fn(u32, Result<String, String>) -> Option<Result<String, String>>,
     refusals: &mut Refusals,
 ) -> BTreeMap<u32, String> {
     let mut texts = BTreeMap::new();
@@ -90,11 +97,10 @@ fn choose(
             refuse(address, "the file does not hold it");
             continue;
         };
-        if !is_game(address) {
+        let Some(judged) = judge(address, found) else {
             continue;
-        }
-        let text = found.map_err(|reason| format!("not decompiled, {reason}"));
-        match text.and_then(|text| publishable(&text).map_err(str::to_owned)) {
+        };
+        match judged {
             Ok(text) => {
                 texts.insert(address, text);
             }

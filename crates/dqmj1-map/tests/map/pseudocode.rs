@@ -58,6 +58,10 @@ fn raw(module: &str, functions: &[(u32, &str)]) -> String {
     format!("@ module {module}\n{}@ end\n", functions.concat())
 }
 
+fn body(line: &str) -> String {
+    format!("void FUN_02000000(void)\n\n{{\n  {line}\n}}\n")
+}
+
 fn arm9(text: &str) -> String {
     raw("arm9", &[(0x0200_0000, text), (0x0200_0008, OTHER)])
 }
@@ -83,10 +87,11 @@ fn only_the_functions_of_the_game_are_written() -> TestResult {
 #[test]
 fn a_character_becomes_its_number() -> TestResult {
     let export = Export::new("characters")?;
-    let text = r"void f(void) { g('A','\n','\0','\\','\'','\x7f','\xff','\r','\t','\a','\b','\v','\f',' '); }";
-    export.write(&arm9(&format!("{text}\n")))??;
+    let text = r"g('A','\n','\0','\\','\'','\x7f','\xff','\r','\t','\a','\b','\v','\f',' ');";
+    export.write(&arm9(&body(&text.replace('g', "FUN_02000008"))))??;
     let written = fs::read_to_string(export.0.join("code/arm9/0x02000000.c"))?;
-    let expected = "g(0x41,0x0a,0x00,0x5c,0x27,0x7f,0xff,0x0d,0x09,0x07,0x08,0x0b,0x0c,0x20);";
+    let expected =
+        "FUN_02000008(0x41,0x0a,0x00,0x5c,0x27,0x7f,0xff,0x0d,0x09,0x07,0x08,0x0b,0x0c,0x20);";
     assert!(written.contains(expected), "{written}");
     Ok(())
 }
@@ -164,6 +169,10 @@ fn a_partial_or_foreign_file_is_refused() -> TestResult {
         (whole.replace("0x02000008", "0x"), "is not an address"),
         (whole.replace("@ end\n", ""), "its last line is not the end"),
         (
+            whole.replace("0x02000008", "0x+2000008"),
+            "+2000008 is not an address",
+        ),
+        (
             whole.replace("@ module arm9\n", ""),
             "its first line names no module",
         ),
@@ -206,5 +215,91 @@ fn an_unreadable_map_or_directory_fails_the_command() -> TestResult {
     assert!(output.status.success(), "{output:?}");
     fs::remove_file(facts_path(&export.0.join("map"), Module::Overlay0))?;
     assert_eq!(run()?.status.code(), Some(1));
+    Ok(())
+}
+
+#[test]
+fn the_words_of_the_decompiler_are_admitted() -> TestResult {
+    for (index, line) in [
+        "uVar1 = *(undefined4 *)(&DAT_02075c80 + param_1 * 0x194) + 1U;",
+        "_DAT_04000000 = _LAB_02191940 | 0xfU;",
+        "(*(code *)PTR_FUN_02077944)(s_0221b594,PTR_s_0206ddc8,&PTR_DAT_021db3d8);",
+        "ppuVar4 = (undefined **)(auStack_7a8 + local_c._0_1_);",
+        "if ((bool)in_CY && SBORROW4(in_r3,unaff_r7) != CARRY4(extraout_r1,extraout_r1_00)) goto LAB_02000004;",
+        "switch(in_stack_ffffffd0) { case 1: goto switchD_021c8f34_default; default: break; }",
+        "func_0x0218ac60(CONCAT14(in_ZR,in_lr),SUB41(_local_18,0),uRam02208cec);",
+        "do { iVar1 = iVar1 % 3 ^ ~uVar2; } while (iVar1 <= -1); return;",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let export = Export::new(&format!("words-{index}"))?;
+        export.write(&arm9(&body(line)))??;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_word_that_the_decompiler_does_not_write_is_refused() -> TestResult {
+    let export = Export::new("unknown")?;
+    for (line, word) in [
+        ("Bonjour tout le monde;", "Bonjour"),
+        ("x = &s_Press_START_0207a000;", "x"),
+        ("uVar1 = &s_Press_START_0207a000;", "s_Press_START_0207a000"),
+        ("uVar1 = &s_Press_0207a000;", "s_Press_0207a000"),
+        ("uVar1 = &PTR_s_Press_0207a000;", "PTR_s_Press_0207a000"),
+        ("uVar1 = &u_Bonjour_0207a000;", "u_Bonjour_0207a000"),
+        ("uVar1 = &DAT_0207a0001;", "DAT_0207a0001"),
+        ("uVar1 = &s_0207A000;", "s_0207A000"),
+        ("uVar1 = _0_1_;", "_0_1_"),
+        ("#define TEXT 1", "#"),
+        ("uVar1 = 1;\u{0}", "\\0"),
+        ("uVar1\r= 1;", "\\r"),
+        ("\tuVar1 = 1;", "\\t"),
+        ("uVar1 = uVar2 ? 1 : 0;", "?"),
+        ("uVar1 = 0x11111111222222223;", "0x11111111222222223"),
+        ("uVar1 = 1.5f;", "5f"),
+    ] {
+        let reason = format!("{word}\" is not in the words of the export");
+        expect(refusal(export.write(&arm9(&body(line)))?), &reason);
+    }
+    for line in [
+        "char acStack_4 [3] = {0x41,0x42,0x43};",
+        "char acStack_4 [2][2] = { {0x41,0x42},{0x43,0x44} };",
+        "uVar1 = (char []){0x41,0x42}[0];",
+        "uVar1 = (char [2]){0x41,0x42}[0];",
+        "uVar1 = uVar2 [0] {0x41};",
+        "FUN_02000008({0x41,0x42});",
+    ] {
+        let table = export.write(&arm9(&body(line)))?;
+        expect(refusal(table), "a table of values remains");
+    }
+    let prefixed = export.write(&arm9(&body("uVar1 = L'a';")))?;
+    expect(refusal(prefixed), "a text or a comment remains");
+    assert!(!export.0.join("code").exists());
+    Ok(())
+}
+
+#[test]
+fn a_file_defines_the_function_at_its_address_and_nothing_else() -> TestResult {
+    let export = Export::new("defines")?;
+    let expected = "arm9: 0x02000000: its pseudocode is not that of one function at this address";
+    let cases = [
+        OTHER.replace("other", "FUN_02000000"),
+        format!("{GAME}{}", OTHER.replace("other", "FUN_02000000")),
+        format!("{GAME}\nvoid FUN_02000008(void);\n"),
+        format!("int DAT_02000010;\n{GAME}"),
+        GAME.replace("FUN_02000000(void)", "FUN_02000000"),
+        GAME.replace("FUN_02000000(void)", "FUN_02000000 int(void)"),
+        GAME.replace("FUN_02000000(void)", "FUN_02000000(FUN_02000008)"),
+        GAME.replace("void FUN_", "void*FUN_"),
+        GAME.replace("(void)\n", "(void) int\n"),
+        GAME.replace("  return;\n}", "  return;"),
+        GAME.replace("  return;", "  {"),
+        GAME.replace("{\n  return;\n}", "  return;"),
+    ];
+    for text in cases {
+        expect(refusal(export.write(&arm9(&text))?), expected);
+    }
     Ok(())
 }

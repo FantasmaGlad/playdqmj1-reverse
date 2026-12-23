@@ -129,7 +129,7 @@ Nothing checks the summaries, `inputs`, `outputs` and `draws`, nor the registers
 
 ## Raw pseudocode
 
-`ghidra/ExportPseudocode.java` decompiles every function of the modules it is given into one local file per module. `dqmj1-map pseudocode` then writes one file per function of the game, without comments, strings or readable characters:
+`ghidra/ExportPseudocode.java` decompiles every function of the modules it is given into one local file per module. `dqmj1-map pseudocode` then writes one file per function of the game, without comments, strings or readable characters. Each word of the file is in the closed list of [`vocabulary.rs`](../crates/dqmj1-map/src/pseudocode/vocabulary.rs), which a label made from a text is not:
 
 ```bash
 analyzeHeadless . game -import images/arm9.bin \
@@ -145,7 +145,7 @@ dqmj1-map pseudocode map code \
 
 `arm9` is exported beside `overlay0`, because `arm9` `0x0200e774` ends with a jump into it. The functions of `overlay2` that nine functions of `arm9` call are then written `func_0x` followed by their address. `overlay1` and `overlay2` each need a run of their own.
 
-`pseudocode` writes nothing when it refuses an export. It refuses a directory `code/<module>` that is not empty, so that no file of a former export stays, a module without a function of the game, a file that is cut or made with another map, and a function of the game that Ghidra did not decompile, that keeps a text or that runs into code that is not loaded. A file that it cannot write ends it with the exit status 1, and the next export refuses the directory it left. `analyzeHeadless` ends with 0 when a script throws an exception, so `ExportPseudocode.java` ends with an error that gives it the exit status 1.
+`pseudocode` writes nothing when it refuses an export. It refuses a directory `code/<module>` that is not empty, so that no file of a former export stays, a module without a function of the game, a file that is cut or made with another map, and a function of the game that Ghidra did not decompile, that runs into code that is not loaded, that holds a table of values, a word or a character outside the list, or whose pseudocode is not that of one function at its address. A file that it cannot write ends it with the exit status 1, and the next export refuses the directory it left. `analyzeHeadless` ends with 0 when a script throws an exception, so `ExportPseudocode.java` ends with an error that gives it the exit status 1.
 
 ## Status
 

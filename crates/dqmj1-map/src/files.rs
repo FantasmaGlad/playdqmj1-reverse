@@ -25,10 +25,10 @@ pub fn notes_path(map: &Path, module: Module) -> PathBuf {
     map.join(module.name()).join(NOTES)
 }
 
-pub fn with_survey<T>(
+pub fn with_rom<T>(
     path: &Path,
     region: Region,
-    work: impl FnOnce(&Survey<'_>) -> Result<T, MapError>,
+    work: impl FnOnce(&Rom<'_>) -> Result<T, MapError>,
 ) -> Result<T, MapError> {
     let bytes = read_rom(path)?;
     let rom = Rom::parse(&bytes)?;
@@ -39,7 +39,15 @@ pub fn with_survey<T>(
             found,
         });
     }
-    work(&survey_rom(&rom)?)
+    work(&rom)
+}
+
+pub fn with_survey<T>(
+    path: &Path,
+    region: Region,
+    work: impl FnOnce(&Survey<'_>) -> Result<T, MapError>,
+) -> Result<T, MapError> {
+    with_rom(path, region, |rom| work(&survey_rom(rom)?))
 }
 
 pub fn facts_of(survey: &Survey<'_>) -> Vec<Facts> {
@@ -99,7 +107,7 @@ pub fn write_images(out: &Path, survey: &Survey<'_>) -> Result<(), MapError> {
     write(&out.join("layout.txt"), layout.as_bytes())
 }
 
-fn write(path: &Path, bytes: &[u8]) -> Result<(), MapError> {
+pub fn write(path: &Path, bytes: &[u8]) -> Result<(), MapError> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(MapError::at(parent))?;
     }

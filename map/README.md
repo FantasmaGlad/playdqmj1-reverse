@@ -18,9 +18,9 @@ dqmj1-map check map --rom eur.nds --jpn jpn.nds
 dqmj1-map status map
 ```
 
-`check map` runs without a ROM, in continuous integration too. It refuses a file that breaks its schema or is not written one entry per line, an unsorted list, two spans that overlap, a byte that belongs to nothing, two modules that share memory while both are loaded, a call that does not aim at the start of a function, a Japanese counterpart with another signature or size, a name used twice, a note on an address that holds nothing, and a status that nothing proves.
+`check map` runs without a ROM, in continuous integration too. It refuses a file that breaks its schema or is not written one entry per line, an unsorted list, two spans that overlap, a byte that belongs to nothing, two modules that share memory while both are loaded, a call that does not aim at the start of a function, a Japanese counterpart with another signature or size, a name used twice, a note on an address that holds nothing, a function that calls the game without being of it, a note whose evidence the map contradicts, and a status that nothing proves.
 
-Without a ROM the check proves that the map is consistent, not that it is true. An invented digest or signature, a call or a write left out, a wrong mode, or two functions welded into one pass it. Only `--rom` refuses them, and only `--jpn` checks the counterparts again.
+Without a ROM the check proves that the map is consistent, not that it is true. An invented digest or signature, a call or a write left out, a wrong mode, or two functions welded into one pass it. So does a note that names the wrong file, text or entry of a table. Only `--rom` refuses them, and only `--jpn` checks the counterparts again.
 
 `status map` writes `status.json` again from the map alone, for example after an update of `Cargo.lock`. `facts` without `--jpn` refuses to replace a map that holds counterparts.
 
@@ -85,6 +85,67 @@ A jump into the middle of a function does not split it. A prologue that the code
 A span of `data` starts at an address that code or data refers to, and ends at the next one. Its end is not the proven size of an object. `unattributed` holds the bytes outside the functions that nothing refers to: 2,040 bytes of the secure area, which contains two system calls among filler, and two-byte gaps that align Thumb functions.
 
 A function also holds bytes that its control flow does not reach: tables read by address arithmetic, epilogues after a jump, and padding. `dqmj1-map facts` counts them as `unreached`: 760 bytes in all.
+
+## Origin
+
+A note gives the origin of a function, `game`, `sdk`, `library` or `unknown`, and its evidence. A function without a note is of unknown origin. Only a function of the game receives pseudocode, so a doubt is written `unknown`.
+
+The method rests on one fact of linking: a kit or a library is compiled before the game, so none of its functions calls the game or reaches its variables by name. The map confirms it: from the two sets of starting points below, the callers of the game and the callees of the kit never meet.
+
+| Origin | Evidence, from the strongest |
+| :--- | :--- |
+| `game` | It names a file of the cartridge, or the test bench compares it with the rules of the game |
+| `game` | It calls a function of the game, or a function of the game calls it to run an event script |
+| `game` | It uses data that only functions of the game reach |
+| `game` | A table that a function of the game reads holds its address, or a function of the game takes it |
+| `game` | It lies between two functions of the game, with seven functions at most between them, as below |
+| `sdk`, `library` | It names its product or its source file, reads the file formats of the kit, or reaches a register, the system control coprocessor or a system call |
+| `sdk`, `library` | A function outside the game calls it, or shares with it a variable that the game does not reach |
+| `sdk`, `library` | It lies between two functions of the same kit, with twelve functions at most between them |
+
+A function placed by its neighbours reaches no register. It shares no data with a function that is not of the game, a function without a note included. When its body is longer than eight bytes, the image holds that body once. Two notes of `overlay0` name an exception, the table of sines at `0x02068978`: functions of unknown origin read it, and so do functions that call the game.
+
+A register alone proves nothing inside the ranges of the game, which reaches some directly. The variables of each part follow the order of its code, which separates the data of the game from those of the kit.
+
+Closed layers stay `unknown` when nothing in them names the game: the wireless and the backup memory, which resemble samples of the kit, and the display layers. So do the functions of `overlay2` that belong to one of several online libraries, without a sign of which.
+
+One function calls the game without being of it: the start code, `arm9` `0x02000800`. It comes with the kit or with the compiler, which leave the main function for the game to define. `check map` accepts this call as long as the origin of the start code is `unknown`.
+
+### Evidence that is checked
+
+The evidence of a function of the game is one of the sentences that `check map` knows, in [`proofs.rs`](../crates/dqmj1-map/src/check/proofs.rs). Any other sentence is refused for that origin.
+
+| Checked | With |
+| :--- | :--- |
+| Each address that the evidence cites is in the map, at the start of a function or outside the functions | `check map` |
+| The calls, the shared data, the order of the functions and the origin of each function that the evidence cites | `check map` |
+| No note is proven by itself through the notes that it cites | `check map` |
+| A name that ends with a number is that of the entry of the table that the summary cites | `check map` |
+| The entry of a table holds the address of the function, and a cited text names a file of the cartridge | `check map --rom` |
+| The field `core` names a file and an item of the pinned core | `cargo test` |
+| The field `bench` names a bench and a case that exist | The tests of `diff-harness` |
+
+Nothing checks the summaries, `inputs`, `outputs` and `draws`, nor the registers, the system calls, the file formats and the script record that some evidence cites. A person reads them again in the code.
+
+## Raw pseudocode
+
+`ghidra/ExportPseudocode.java` decompiles every function of the modules it is given into one local file per module. `dqmj1-map pseudocode` then writes one file per function of the game, without comments, strings or readable characters:
+
+```bash
+analyzeHeadless . game -import images/arm9.bin \
+  -loader BinaryLoader -loader-baseAddr 0x02000000 \
+  -processor ARM:LE:32:v5t -scriptPath ghidra \
+  -preScript LoadModules.java images \
+  arm9 arm9-itcm arm9-dtcm overlay0 \
+  -postScript ExportPseudocode.java \
+  map raw arm9 overlay0 &&
+dqmj1-map pseudocode map code \
+  raw/arm9.txt raw/overlay0.txt
+```
+
+`arm9` is exported beside `overlay0`, because `arm9` `0x0200e774` ends with a jump into it. The functions of `overlay2` that nine functions of `arm9` call are then written `func_0x` followed by their address. `overlay1` and `overlay2` each need a run of their own.
+
+`pseudocode` writes nothing when it refuses an export. It refuses a directory `code/<module>` that is not empty, so that no file of a former export stays, a module without a function of the game, a file that is cut or made with another map, and a function of the game that Ghidra did not decompile, that keeps a text or that runs into code that is not loaded. A file that it cannot write ends it with the exit status 1, and the next export refuses the directory it left. `analyzeHeadless` ends with 0 when a script throws an exception, so `ExportPseudocode.java` ends with an error that gives it the exit status 1.
 
 ## Status
 

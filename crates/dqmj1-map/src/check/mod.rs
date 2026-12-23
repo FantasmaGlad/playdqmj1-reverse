@@ -1,7 +1,12 @@
+mod cartridge;
+mod citation;
 mod counterparts;
+mod evidence;
 mod functions;
+mod ledger;
 mod memory;
 mod notes;
+mod proofs;
 mod spans;
 
 use std::collections::BTreeMap;
@@ -9,6 +14,11 @@ use std::fmt;
 use std::fs;
 use std::path::Path;
 
+use playdqmj1_core::nds::Rom;
+
+use self::evidence::Claims;
+use self::ledger::{Key, Ledger};
+use self::notes::Note;
 use crate::MapError;
 use crate::facts::Facts;
 use crate::files::{FACTS, NOTES, STATUS, facts_path, notes_path, read_text};
@@ -19,6 +29,8 @@ use crate::status::status;
 const FACTS_SCHEMA: &str = include_str!("../../../../schema/facts.schema.json");
 const NOTES_SCHEMA: &str = include_str!("../../../../schema/notes.schema.json");
 const STATUS_SCHEMA: &str = include_str!("../../../../schema/status.schema.json");
+const GAME: &str = "game";
+const START_CODE: Key = (Module::Arm9, 0x0200_0800);
 const BESIDE_MODULES: [&str; 3] = ["README.md", ".gitattributes", STATUS];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,16 +58,32 @@ impl Refusals {
 
 pub type Charted = BTreeMap<Module, Facts>;
 
+#[derive(Debug)]
+pub struct Checked {
+    pub charted: Charted,
+    notes: Vec<Note>,
+    claims: Claims,
+}
+
+impl Checked {
+    pub fn is_game(&self, module: Module, address: u32) -> bool {
+        let mut notes = self.notes.iter();
+        let note = notes.find(|note| (note.module, note.address) == (module, address));
+        note.is_some_and(|note| note.origin == GAME)
+    }
+}
+
 pub fn check(map: &Path) -> Result<Counts, MapError> {
-    let (charted, notes) = check_facts(map)?;
+    let Checked { charted, notes, .. } = check_facts(map)?;
     let mut refusals = Refusals::default();
     check_status(map, &charted, &mut refusals)?;
     refusals.into_result()?;
+    let notes = notes.len();
     let functions = charted.values().map(|facts| facts.functions.len()).sum();
     Ok(Counts { functions, notes })
 }
 
-pub fn check_facts(map: &Path) -> Result<(Charted, usize), MapError> {
+pub fn check_facts(map: &Path) -> Result<Checked, MapError> {
     let charted = read_charted(map)?;
     let mut refusals = Refusals::default();
     memory::check(&charted, &mut refusals);
@@ -64,9 +92,13 @@ pub fn check_facts(map: &Path) -> Result<(Charted, usize), MapError> {
         functions::check(facts, &charted, &mut refusals);
         counterparts::check(facts, &mut refusals);
     }
-    let notes = check_notes(map, &charted, &mut refusals)?;
+    let (notes, claims) = check_notes(map, &charted, &mut refusals)?;
     refusals.into_result()?;
-    Ok((charted, notes))
+    Ok(Checked {
+        charted,
+        notes,
+        claims,
+    })
 }
 
 fn read_charted(map: &Path) -> Result<Charted, MapError> {
@@ -89,7 +121,11 @@ fn read_charted(map: &Path) -> Result<Charted, MapError> {
     Ok(charted)
 }
 
-fn check_notes(map: &Path, charted: &Charted, refusals: &mut Refusals) -> Result<usize, MapError> {
+fn check_notes(
+    map: &Path,
+    charted: &Charted,
+    refusals: &mut Refusals,
+) -> Result<(Vec<Note>, Claims), MapError> {
     let schema = schema(NOTES_SCHEMA)?;
     let mut book = notes::Book::default();
     for facts in charted.values() {
@@ -102,7 +138,10 @@ fn check_notes(map: &Path, charted: &Charted, refusals: &mut Refusals) -> Result
             book.check(facts, &value, refusals);
         }
     }
-    Ok(book.len())
+    let ledger = Ledger::new(charted, &book.notes);
+    notes::check_calls(charted, &ledger, refusals);
+    let claims = evidence::check(&ledger, &book.notes, refusals);
+    Ok((book.notes, claims))
 }
 
 fn check_status(map: &Path, charted: &Charted, refusals: &mut Refusals) -> Result<(), MapError> {
@@ -181,6 +220,13 @@ pub fn check_against(map: &Path, facts: Vec<Facts>, paired: bool) -> Result<(), 
             refusals.add(found.module, reason);
         }
     }
+    refusals.into_result()
+}
+
+pub fn check_cartridge(map: &Path, rom: &Rom<'_>) -> Result<(), MapError> {
+    let mut refusals = Refusals::default();
+    let Checked { claims, .. } = check_facts(map)?;
+    cartridge::check(&claims, rom, &mut refusals)?;
     refusals.into_result()
 }
 

@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "module": "arm9-itcm",
+  "entries": [
+    {"address": "0x01ff8000", "id": "arm9_itcm_01ff8000", "kind": "function", "origin": {"value": "sdk", "evidence": "Reaches the register 0x04000000. It calls no function of the game and reaches none of its data."}, "summary": "Function of the development kit of the console."},
+    {"address": "0x01ff8058", "id": "arm9_itcm_01ff8058", "kind": "function", "origin": {"value": "sdk", "evidence": "Changes the status register of the processor."}, "summary": "Function of the development kit of the console."},
+    {"address": "0x01ff81b4", "id": "arm9_itcm_01ff81b4", "kind": "function", "origin": {"value": "sdk", "evidence": "Reaches the register 0x04000208. It calls no function of the game and reaches none of its data."}, "summary": "Function of the development kit of the console."},
+    {"address": "0x01ff81e8", "id": "arm9_itcm_01ff81e8", "kind": "function", "origin": {"value": "sdk", "evidence": "Reaches the shared memory at 0x027ffd80. It calls no function of the game and reaches none of its data."}, "summary": "Function of the development kit of the console."},
+    {"address": "0x01ff82b4", "id": "arm9_itcm_01ff82b4", "kind": "function", "origin": {"value": "sdk", "evidence": "arm9-itcm 0x01ff81e8 calls it, and no function of the kit calls the game."}, "summary": "Function of the development kit of the console."},
+    {"address": "0x01ff82c8", "id": "arm9_itcm_01ff82c8", "kind": "function", "origin": {"value": "sdk", "evidence": "Reaches the shared memory at 0x027ffc2c. It calls no function of the game and reaches none of its data."}, "summary": "Function of the development kit of the console."},
+    {"address": "0x01ff8370", "id": "arm9_itcm_01ff8370", "kind": "function", "origin": {"value": "sdk", "evidence": "Reaches the shared memory at 0x027ffe60. It calls no function of the game and reaches none of its data."}, "summary": "Function of the development kit of the console."},
+    {"address": "0x01ff8448", "id": "arm9_itcm_01ff8448", "kind": "function", "origin": {"value": "sdk", "evidence": "Reaches the register 0x04000000. It calls no function of the game and reaches none of its data."}, "summary": "Function of the development kit of the console."},
+    {"address": "0x01ff8488", "id": "arm9_itcm_01ff8488", "kind": "function", "origin": {"value": "sdk", "evidence": "Reaches the register 0x04000000. It calls no function of the game and reaches none of its data."}, "summary": "Function of the development kit of the console."},
+    {"address": "0x01ff84f8", "id": "arm9_itcm_01ff84f8", "kind": "function", "origin": {"value": "sdk", "evidence": "Reaches the register 0x04000000. It calls no function of the game and reaches none of its data."}, "summary": "Function of the development kit of the console."},
+    {"address": "0x01ff851c", "id": "arm9_itcm_01ff851c", "kind": "function", "origin": {"value": "sdk", "evidence": "Reaches the register 0x04000000. It calls no function of the game and reaches none of its data."}, "summary": "Function of the development kit of the console."}
+  ]
+}

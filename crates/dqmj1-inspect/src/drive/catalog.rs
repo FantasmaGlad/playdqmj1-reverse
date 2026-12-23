@@ -120,6 +120,7 @@ impl<'r> Catalog<'r> {
     }
 
     pub fn roster_tables(&self) -> Result<RosterTables<'_>, String> {
+        let (_, items) = self.item_tables()?;
         Ok(RosterTables {
             species: MonsterSpeciesTable::parse(self.section("EnmyKindTbl.bin")?)
                 .map_err(|error| error.to_string())?,
@@ -131,8 +132,7 @@ impl<'r> Catalog<'r> {
                 .map_err(|error| error.to_string())?,
             bonuses: SkillBonusTable::parse(self.section("bonuses")?)
                 .map_err(|error| error.to_string())?,
-            items: ItemTable::parse(self.section("ItemTbl.bin")?)
-                .map_err(|error| error.to_string())?,
+            items,
         })
     }
 

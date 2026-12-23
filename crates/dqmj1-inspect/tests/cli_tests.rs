@@ -97,5 +97,7 @@ fn a_name_of_the_rom_cannot_write_a_line_of_the_report() -> TestResult {
     assert_eq!(format_files(&rom, None).lines().count(), 2);
     assert_eq!(format_files(&rom, Some("FPK")).lines().count(), 1);
     assert_eq!(format_fpk(&rom, "a.fpk")?, "in\\nner.bin\t0x30\t1\n");
+    let absent = Err("the ROM holds no file \"b.fpk\"".to_owned());
+    assert_eq!(format_fpk(&rom, "b.fpk"), absent);
     Ok(())
 }

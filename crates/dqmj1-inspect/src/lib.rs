@@ -1,7 +1,7 @@
 use std::fmt::Write as _;
 
 use playdqmj1_core::formats::audio::Sdat;
-use playdqmj1_core::nds::{FpkArchive, NdsError, Rom};
+use playdqmj1_core::nds::{FpkArchive, Rom};
 
 pub mod cli;
 pub mod drive;
@@ -83,12 +83,12 @@ pub fn format_files(rom: &Rom<'_>, ext_filter: Option<&str>) -> String {
     out
 }
 
-pub fn format_fpk(rom: &Rom<'_>, path: &str) -> Result<String, NdsError> {
+pub fn format_fpk(rom: &Rom<'_>, path: &str) -> Result<String, String> {
     let Some(res) = rom.nitrofs().file_by_path(path) else {
-        return Err(NdsError::InvalidFileName);
+        return Err(format!("the ROM holds no file {path:?}"));
     };
-    let payload = res?;
-    let archive = FpkArchive::parse(payload)?;
+    let payload = res.map_err(|err| format!("{path:?}: {err}"))?;
+    let archive = FpkArchive::parse(payload).map_err(|err| format!("{path:?}: {err}"))?;
     let mut out = String::new();
     for entry in archive.entries() {
         let _ = writeln!(

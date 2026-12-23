@@ -36,6 +36,9 @@ pub fn serve<'r>(
             return Ok(());
         }
         if !line.ends_with('\n') {
+            if (read as u64) < MAX_REQUEST_LEN {
+                return Err("the last request has no line end".to_owned());
+            }
             return Err(format!(
                 "request without an end within {MAX_REQUEST_LEN} bytes"
             ));

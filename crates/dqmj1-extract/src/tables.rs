@@ -114,19 +114,26 @@ fn list_tables<'a>(rom: &Rom<'a>, limit: usize) -> Result<FileSet<'a>, ExtractEr
         .ok_or(ExtractError::BonusTableUnknown(profile.region))?;
     let mut tables = FileSet::within(limit);
     tables.add(ARM9_BONUS_TABLE.to_owned(), rom.arm9_table(bonuses)?)?;
+    for entry in rom.nitrofs().entries() {
+        if file_names().any(|name| name.eq_ignore_ascii_case(&entry.path)) {
+            let data = rom.nitrofs().file_by_id(usize::from(entry.file_id))?;
+            tables.add(entry.path.clone(), data)?;
+        }
+    }
     for name in NITROFS_TABLES {
-        let data = read_table(rom, name)?;
-        check(name, data)?;
-        tables.add(name.to_owned(), data)?;
+        check(name, read_table(rom, name)?)?;
     }
     let mut minds = [&[][..]; MIND_TABLES.len()];
     for (slot, name) in minds.iter_mut().zip(MIND_TABLES) {
         *slot = read_table(rom, name)?;
-        tables.add(name.to_owned(), slot)?;
     }
     check_battle(rom, minds)?;
     check_roster(rom, rom.arm9_table(bonuses)?)?;
     Ok(tables)
+}
+
+fn file_names() -> impl Iterator<Item = &'static str> {
+    NITROFS_TABLES.into_iter().chain(MIND_TABLES)
 }
 
 fn read_table<'a>(rom: &Rom<'a>, name: &'static str) -> Result<&'a [u8], ExtractError> {
@@ -197,10 +204,7 @@ fn mind_at_fault(cause: &FormatError) -> &'static str {
 }
 
 fn file_of(table: &str) -> Option<&'static str> {
-    NITROFS_TABLES
-        .into_iter()
-        .chain(MIND_TABLES)
-        .find(|file| file.strip_suffix(".bin") == Some(table))
+    file_names().find(|file| file.strip_suffix(".bin") == Some(table))
 }
 
 fn check(name: &'static str, data: &[u8]) -> Result<(), ExtractError> {

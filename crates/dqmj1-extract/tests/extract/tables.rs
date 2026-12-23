@@ -260,3 +260,31 @@ fn a_bonus_table_outside_the_program_writes_nothing() -> TestResult {
     assert!(scratch.is_empty()?);
     Ok(())
 }
+
+#[test]
+fn two_different_tables_of_one_name_write_nothing() -> TestResult {
+    for name in files() {
+        let mut altered = table(name);
+        altered[0] ^= 1;
+        for other in [name.to_owned(), name.to_uppercase()] {
+            let twice = rom_with_tables()?.file(&other, &altered);
+            let scratch = Scratch::new("two-tables")?;
+            let err = refusal(&twice, &scratch)?;
+            assert!(
+                matches!(&err, ExtractError::Conflict(path) if *path == other),
+                "{other}: {err}"
+            );
+            assert!(scratch.is_empty()?);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn the_same_table_twice_is_written_once() -> TestResult {
+    let twice = rom_with_tables()?.file("DamageTbl.bin", &table("DamageTbl.bin"));
+    let scratch = Scratch::new("same-table")?;
+    let report = write_tables_bytes(&twice.build()?, &scratch.join("tables"))?;
+    assert_eq!(report.files.len(), 16);
+    Ok(())
+}

@@ -39,12 +39,3 @@ gpg --dearmor < release.asc > release.gpg &&
 ```
 
 Each command runs only when the one before succeeds. The file is verified when the last one succeeds.
-
-## Installation
-
-```bash
-mkdir -p ~/.local/bin
-tar --extract --gzip --file "$file" --directory ~/.local/bin \
-  dqmj1-extract dqmj1-inspect
-dqmj1-extract --help
-```

@@ -2,7 +2,18 @@
 
 The rules are those of PlayDQMJ1: [FantasmaGlad/playdqmj1-client, CONTRIBUTING.md](https://github.com/FantasmaGlad/playdqmj1-client/blob/main/docs/CONTRIBUTING.md). Contributions are accepted under the [MIT license](../LICENSE). Vulnerabilities: [SECURITY.md](SECURITY.md).
 
-The checks a pull request must pass here:
+## Build
+
+```bash
+cargo install --locked --git \
+  https://github.com/FantasmaGlad/playdqmj1-reverse \
+  dqmj1-extract dqmj1-inspect
+dqmj1-extract tables game.nds tables
+```
+
+The last command writes the tables that [playdqmj1-server](https://github.com/FantasmaGlad/playdqmj1-server) reads. `--help` lists the others.
+
+## Checks
 
 ```bash
 cargo fmt --all --check
@@ -12,21 +23,37 @@ cargo deny check
 python3 -m unittest discover -s diff-harness/tests -t diff-harness
 ```
 
-The last command needs Python 3.12 or later and the packages of the harness, to install in a virtual environment:
+The last command needs Python 3.12 or later and the packages of the harness:
 
 ```bash
 python3 -m venv ../harness-venv && . ../harness-venv/bin/activate
 pip install --require-hashes -r diff-harness/requirements.txt
 ```
 
-With a European ROM of your own, `PLAYDQMJ1_ROM_EUR=/roms/game.nds cargo test --workspace --locked -- --include-ignored` runs the remaining tests. The path is absolute.
-
-The harness runs the code of the game from the same ROM and compares it with [playdqmj1-core](https://github.com/FantasmaGlad/playdqmj1-core). It exits with 0 when every bench conforms, apart from the known gaps it names. `--help` lists the benches, what they do not compare and the known gaps:
+With a European ROM of your own, given by an absolute path, the remaining tests run too, and the harness compares [playdqmj1-core](https://github.com/FantasmaGlad/playdqmj1-core) with the code of the game:
 
 ```bash
+export PLAYDQMJ1_ROM_EUR=/roms/game.nds
+cargo test --workspace --locked -- --include-ignored
 python3 diff-harness/run.py /roms/game.nds
 python3 diff-harness/run.py /roms/game.nds rules --case poison:3
 python3 diff-harness/run.py /roms/game.nds --core ../playdqmj1-core
 ```
 
 A change that narrows a known gap also updates its record in `diff-harness/harness/known.py` with the counts and digests the run prints.
+
+## Map
+
+`map/<module>/notes.json` is written by a person, `facts.json` and `status.json` by a program. No byte of the ROM enters them.
+
+```bash
+cargo install --locked --path crates/dqmj1-map
+dqmj1-map facts eur.nds map --jpn jpn.nds
+dqmj1-map status map
+dqmj1-map check map
+dqmj1-map check map --rom eur.nds --jpn jpn.nds
+```
+
+1. A note gives the origin of a function, `game`, `sdk`, `library` or `unknown`, and its evidence. A doubt is `unknown`.
+2. The evidence of a function of the game is one of the sentences of [proofs.rs](../crates/dqmj1-map/src/check/proofs.rs). `check` refuses any other, and any evidence that the map contradicts.
+3. A note says what the instructions show: its summary, inputs, outputs and random draws are read again in the code before the merge.

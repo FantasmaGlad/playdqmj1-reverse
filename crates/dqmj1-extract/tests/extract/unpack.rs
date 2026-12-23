@@ -93,3 +93,26 @@ fn the_same_file_twice_in_an_archive_is_written_once() -> TestResult {
     assert_eq!(report.files_written, 5);
     Ok(())
 }
+
+#[test]
+fn a_file_repeated_beyond_the_size_of_the_rom_is_refused() -> TestResult {
+    let mut members = vec![("same", &b""[..]); 64];
+    let data = vec![1; 0x8000];
+    members[0].1 = &data;
+    let mut archive = fpk(&members)?;
+    let first = archive[8 + 32..8 + 40].to_vec();
+    for member in 1..members.len() {
+        archive[8 + 40 * member + 32..][..8].copy_from_slice(&first);
+    }
+    let mut builder = RomBuilder::new().file("a.map", &archive);
+    let scratch = Scratch::new("repeated")?;
+    let refusal = unpack_rom_bytes(&builder.build()?, &scratch.join("out"), WITH_FPK);
+    assert!(matches!(refusal, Err(ExtractError::OutputTooLarge(_))));
+
+    builder.files = vec![("a.map".to_owned(), fpk(&[("same", &data)])?)];
+    builder.aliases = vec!["a.map".to_owned(); 64];
+    let refusal = unpack_rom_bytes(&builder.build()?, &scratch.join("out"), WITH_FPK);
+    assert!(matches!(refusal, Err(ExtractError::OutputTooLarge(_))));
+    assert!(scratch.is_empty()?);
+    Ok(())
+}

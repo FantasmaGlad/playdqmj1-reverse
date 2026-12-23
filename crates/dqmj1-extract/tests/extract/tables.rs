@@ -3,28 +3,40 @@ use std::path::Path;
 use dqmj1_extract::ExtractError;
 use dqmj1_extract::digest::sha256_hex;
 use dqmj1_extract::tables::{
-    ARM9_BONUS_TABLE, MANIFEST, NITROFS_TABLES, TablesReport, write_tables_bytes,
+    ARM9_BONUS_TABLE, MANIFEST, MIND_TABLES, NITROFS_TABLES, TablesReport, write_tables_bytes,
 };
 use playdqmj1_core::nds::{NdsError, Region, RegionProfile};
 
 use crate::support::{ARM9_RAM, RomBuilder, Scratch, TestResult, read_tree};
 
+fn files() -> impl Iterator<Item = &'static str> {
+    NITROFS_TABLES.into_iter().chain(MIND_TABLES)
+}
+
 const BONUSES: &[u8; 24] = b"twenty-four bonus bytes.";
 
-fn records(magic: &[u8], stride: usize) -> Vec<u8> {
+fn records(magic: &[u8], stride: usize, filler: u8) -> Vec<u8> {
     let mut table = [magic, &[1, 0, 0, 0]].concat();
-    table.resize(table.len() + stride, magic[0]);
+    table.resize(table.len() + stride, filler);
     table
 }
 
 fn table(name: &str) -> Vec<u8> {
     match name {
-        "TokugiDataTbl.bin" => vec![1; 40],
-        "ItemTbl.bin" => records(b"ITEM", 92),
-        "EnmyKindTbl.bin" => records(b"EKT\0", 136),
-        "BtlEnmyPrm.bin" => records(b"BEPT", 88),
+        "DamageTbl.bin" => vec![0; 256 * 8],
+        "TokugiDataTbl.bin" => vec![1; 256 * 40],
+        "ItemTbl.bin" => records(b"ITEM", 92, 12),
+        "EnmyKindTbl.bin" => records(b"EKT\0", 136, 0),
+        "BtlEnmyPrm.bin" => records(b"BEPT", 88, 11),
         "AbilityTbl.bin" => vec![2; 32 * 99],
-        "SkillTbl.bin" => records(b"SKIL", 240),
+        "SkillTbl.bin" => records(b"SKIL", 240, 0),
+        "AI_ActionTBL.bin" => vec![4; 256],
+        "AI_CorrectTbl.bin" => vec![5; 2_048],
+        "AI_IntelTBL.bin" => vec![6; 2_560],
+        "AI_PatternTbl.bin" => vec![7; 480],
+        "AI_TargetSelectAllyTbl.bin" => vec![8; 1_280],
+        "AI_TargetSelectEnemyTbl.bin" => vec![9; 768],
+        "AI_TargetSelectItemTbl.bin" => vec![10; 32],
         _ => vec![3; 8],
     }
 }
@@ -38,7 +50,7 @@ fn rom_with_tables() -> TestResult<RomBuilder> {
         .arm9
         .resize(usize::try_from(location.ram_address - ARM9_RAM)?, 0);
     builder.arm9.extend_from_slice(BONUSES);
-    for name in NITROFS_TABLES {
+    for name in files() {
         builder = builder.file(name, &table(name));
     }
     Ok(builder)
@@ -52,15 +64,15 @@ fn refusal(builder: &RomBuilder, scratch: &Scratch) -> TestResult<ExtractError> 
 }
 
 #[test]
-fn the_directory_holds_the_nine_tables_and_their_manifest() -> TestResult {
+fn the_directory_holds_the_sixteen_tables_and_their_manifest() -> TestResult {
     let scratch = Scratch::new("tables")?;
     let rom = rom_with_tables()?.build()?;
     let report = write_tables_bytes(&rom, &scratch.join("tables"))?;
     let mut tree = read_tree(&scratch.join("tables"))?;
     let manifest = String::from_utf8(tree.remove(Path::new(MANIFEST)).ok_or("manifest")?)?;
-    assert_eq!(tree.len(), 9);
+    assert_eq!(tree.len(), 16);
     assert_eq!(tree[Path::new(ARM9_BONUS_TABLE)], BONUSES);
-    for name in NITROFS_TABLES {
+    for name in files() {
         assert_eq!(tree[Path::new(name)], table(name));
     }
     assert_eq!(report.region, Region::Eur);
@@ -105,7 +117,7 @@ fn rom_with(name: &str, data: &[u8]) -> TestResult<RomBuilder> {
 
 #[test]
 fn a_table_that_its_reader_refuses_writes_nothing() -> TestResult {
-    for refused in NITROFS_TABLES {
+    for refused in files() {
         let cut = table(refused).split_last().map(|(_, cut)| cut.to_vec());
         for data in [Vec::new(), cut.ok_or("empty")?, vec![0xEE; 7]] {
             let scratch = Scratch::new("unreadable")?;
@@ -121,6 +133,61 @@ fn a_table_that_its_reader_refuses_writes_nothing() -> TestResult {
             assert!(scratch.is_empty()?);
         }
     }
+    Ok(())
+}
+
+#[test]
+fn an_aim_that_no_routine_serves_writes_nothing() -> TestResult {
+    for (refused, row) in [
+        ("AI_TargetSelectAllyTbl.bin", 5),
+        ("AI_TargetSelectEnemyTbl.bin", 3),
+    ] {
+        let scratch = Scratch::new("unserved")?;
+        let mut damaged = table(refused);
+        damaged[row * 7] = u8::MAX;
+        let err = refusal(&rom_with(refused, &damaged)?, &scratch)?;
+        assert!(
+            matches!(err, ExtractError::TableUnplayable { name, .. } if name == refused),
+            "{refused}: {err}"
+        );
+        assert!(
+            err.to_string()
+                .starts_with(&format!("{refused} of the ROM is unusable: row 7 of "))
+        );
+        assert!(scratch.is_empty()?);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_value_outside_the_rules_of_a_team_writes_nothing() -> TestResult {
+    for (refused, at) in [("EnmyKindTbl.bin", 8 + 0x0D), ("SkillTbl.bin", 8 + 0xA4)] {
+        let scratch = Scratch::new("refused")?;
+        let mut damaged = table(refused);
+        damaged[at] = 250;
+        let err = refusal(&rom_with(refused, &damaged)?, &scratch)?;
+        assert!(
+            matches!(err, ExtractError::TableRefused { name, .. } if name == refused),
+            "{refused}: {err}"
+        );
+        assert!(
+            err.to_string()
+                .starts_with(&format!("{refused} of the ROM is refused: "))
+        );
+        assert!(scratch.is_empty()?);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_damage_table_too_short_for_the_skills_writes_nothing() -> TestResult {
+    let scratch = Scratch::new("short")?;
+    let err = refusal(&rom_with("DamageTbl.bin", &[0; 8])?, &scratch)?;
+    assert!(
+        matches!(err, ExtractError::TableUnplayable { name, .. } if name == "DamageTbl.bin"),
+        "{err}"
+    );
+    assert!(scratch.is_empty()?);
     Ok(())
 }
 
@@ -166,7 +233,7 @@ fn a_region_without_a_known_bonus_table_writes_nothing() -> TestResult {
 
 #[test]
 fn a_missing_table_writes_nothing() -> TestResult {
-    for missing in NITROFS_TABLES {
+    for missing in files() {
         let scratch = Scratch::new("missing")?;
         let mut builder = rom_with_tables()?;
         builder.files.retain(|(name, _)| name != missing);

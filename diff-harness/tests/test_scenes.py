@@ -5,15 +5,15 @@ from harness.battle import scenes
 from harness.battle.model import Battle, Mode, Order, complete
 from harness.battle.scenes import parse, playable_tables, unknown_records
 from harness.core.driver import DriverFault
-from harness.report import Difference, Divergence
+from harness.report import Difference
 
 TIERS = " ".join(["1"] * 28)
 TEXT = f"""table DamageTbl.bin 0700000003000000fa00000000000000
 table DamageItemTbl.bin 0900000000000000
 table ItemTbl.bin 00000000000000005555
 scene 2 7 99 duel
-fighter 0 20 400 200 200 100 100 200 5 0 0 {TIERS} 1 9
-fighter 1 20 300 200 200 100 100 200 5 0 0 {TIERS}
+fighter 0 20 400 200 200 100 100 200 5 0 0 2 6 0 1 9 0 1 9 {TIERS} 1 9
+fighter 1 20 300 200 200 100 100 200 5 0 0 0 0 0 0 0 0 0 0 {TIERS}
 item 0 4 2
 turn 0 4 skill 1 4 0 skill 0 3 0 item 4
 """
@@ -25,7 +25,9 @@ class SceneTest(unittest.TestCase):
         self.assertEqual((scene.name, scene.mode, scene.seed), ("duel", Mode.ARENA, (7, 99)))
         battle = scene.battle()
         self.assertEqual(battle.fighters()[0].skills, (1, 9))
-        self.assertEqual(battle.fighters()[4].hp, 300)
+        self.assertEqual((battle.fighters()[0].instinct, battle.fighters()[4].hp), (2, 300))
+        self.assertEqual(battle.fighters()[0].pattern, 6)
+        self.assertEqual(battle.fighters()[0].actions, (0, 1, 9, 0, 1, 9))
         self.assertEqual(battle.items, ({4: 2}, {}))
         self.assertEqual(scene.turns, [(Order(0, 4, 1), Order(4, 0, 0), Order(3, 0, 4, "item"))])
 
@@ -50,9 +52,8 @@ class SceneTest(unittest.TestCase):
 
 
 class RecordTest(unittest.TestCase):
-    def played(self, recorded, differences=(), departed=()):
+    def played(self, recorded, differences=()):
         match = mock.MagicMock(seen={"solo": "1:0", "synced": "0:0"})
-        match.departed.return_value = list(departed)
         match.play.return_value = differences
         with mock.patch.object(scenes.observed, "describe", return_value="line"):
             scene = parse(TEXT).scenes[0]
@@ -65,12 +66,6 @@ class RecordTest(unittest.TestCase):
     def test_a_turn_that_differs_is_a_divergence(self):
         wrong = (Difference("4.hp", "1", "2"),)
         self.assertEqual(self.played(["line"], wrong), [("duel", "turn 1")])
-
-    def test_a_turn_that_departs_from_the_game_hides_no_divergence(self):
-        departed = Divergence("duel", "turn 1", (), "lowest_wit_only")
-        wrong = Difference("4.hp", "1", "2")
-        self.assertEqual(self.played(["line"], (), (departed,)), [("duel", "turn 1")])
-        self.assertEqual(self.played(["line"], (wrong,), (departed,)), [("duel", "turn 1")] * 2)
 
     def test_a_stale_longer_or_absent_record_is_a_divergence(self):
         for recorded in (["old"], ["line", "line"], None):

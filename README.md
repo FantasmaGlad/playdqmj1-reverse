@@ -44,11 +44,13 @@ cargo install --locked --git \
   dqmj1-extract dqmj1-inspect
 ```
 
-This command writes the battle tables that [playdqmj1-server](https://github.com/FantasmaGlad/playdqmj1-server) reads:
+This command writes the sixteen tables that [playdqmj1-server](https://github.com/FantasmaGlad/playdqmj1-server) reads, and `manifest.json` with the size and SHA-256 of each:
 
 ```sh
 dqmj1-extract tables game.nds tables
 ```
+
+It names a table that is missing or damaged, and then writes nothing.
 
 Each tool prints its commands with `--help`. No game data is included: bring your own ROM.
 

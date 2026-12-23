@@ -18,7 +18,7 @@ usage: dqmj1-extract verify <rom.nds>
        dqmj1-extract --help | --version
 
 verify  Read every section of the ROM, print its counts and its SHA-256
-tables  Write the battle tables read by playdqmj1-server, and manifest.json
+tables  Write the sixteen tables read by playdqmj1-server, and manifest.json
 unpack  Write every file of the ROM, --unpack-fpk adds the content of FPK archives
 
 <out_dir> must be absent or empty. It appears once every file is written.

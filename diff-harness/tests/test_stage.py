@@ -11,15 +11,17 @@ from harness.arm.addresses import (
     Combatant,
     Data,
     Memory,
+    Pointer,
     Routine,
 )
 from harness.arm.machine import RETURN, ArmFault
 from harness.battle.deeds import TURNED_FLAG
 from harness.battle.image import TABLE_POINTERS, BattleImage
-from harness.battle.model import Mode, complete
+from harness.battle.model import Mode, Order, complete
 from harness.battle.rules.cast import fighter, versus
 from harness.battle.settlement import SETTLING
-from harness.battle.stage import NoTarget, Stage
+from harness.battle.stage import TENSES_ALONE, Stage
+from harness.battle.thinking import MANUAL_TACTIC
 
 OVERLAY_SIZE = 0x95000
 SINGLE = SimpleNamespace(whole_side=False, spread=False)
@@ -50,45 +52,71 @@ def aiming_at(target, slot):
 
 
 class WitTest(unittest.TestCase):
-    WIT = 3
+    WIT, INSTINCT = 3, 1
 
-    def setUp(self):
-        pick, end = aiming_at(6, 1)
+    def begin(self, mode=Mode.ARENA):
+        answer = [(0xE3A00000 | value, *RETURN) for value in (self.WIT, self.INSTINCT)]
         self.stage = program(
-            pick, end, (Routine.WIT_OF_WISDOM, (0xE3A00000 | self.WIT, *RETURN)),
+            *aiming_at(6, 1), (Routine.WIT_OF_WISDOM, answer[0]),
+            (Routine.INSTINCT_OF_WISDOM, answer[1]),
             (Routine.CHOOSE_SKILL, RETURN), (Routine.SCORE_SKILL, RETURN),
             (Routine.PLAN_STEP, RETURN), (Routine.TURN_STEP, RETURN),
+            (Routine.OPEN_SCRIPTS, RETURN),
         )
-        self.stage.start(versus((fighter(),) * 2, (fighter(),) * 3))
+        self.opened = []
+        self.stage.machine.on_execute(Routine.OPEN_SCRIPTS, lambda: self.opened.append(True))
+        foes = (fighter(), fighter(instinct=2), fighter())
+        self.stage.start(versus((fighter(),) * 2, foes, mode))
+        self.opened.clear()
         self.seen = []
 
     def watch(self, routine, slot):
         read = self.stage.machine.r8
-        names = Combatant.WIT, Combatant.TACTIC
+        names = Combatant.WIT, Combatant.INSTINCT, Combatant.TACTIC
         self.stage.machine.on_execute(routine, lambda: self.seen.append(
             tuple(read(self.stage._combatant(slot, name)) for name in names)
         ))
 
-    def test_a_turn_is_played_at_the_wit_of_each_fighter_unless_told_otherwise(self):
-        self.watch(Routine.PLAN_STEP, 5)
-        orders = complete((), (0, 1, 4, 5, 6))
-        for dull, wit in ((False, self.WIT), (True, 0)):
-            self.seen.clear()
-            self.stage.play(orders, dull=dull)
-            self.assertEqual({seen for seen, _ in self.seen}, {wit})
+    def test_a_turn_is_played_at_the_wit_of_each_fighter(self):
+        for mode, instinct in ((Mode.ARENA, self.INSTINCT), (Mode.SOLO, 2)):
+            self.begin(mode)
+            self.watch(Routine.PLAN_STEP, 5)
+            self.stage.play(complete((), (0, 1, 4, 5, 6)))
+            self.assertEqual({seen[:2] for seen in self.seen}, {(self.WIT, instinct)})
+
+    def test_a_solo_foe_keeps_its_script_and_its_candidates(self):
+        foe = fighter(9, instinct=2, pattern=4, actions=(9, 0, 9, 0, 0, 9))
+        own = fighter(9, traits=TENSES_ALONE)
+        self.begin()
+        self.stage.start(versus((own,), (foe,), Mode.SOLO))
+        read = lambda slot, name, size: self.stage.machine.read(
+            self.stage._combatant(slot, name), size
+        )
+        self.assertEqual(read(4, Combatant.INSTINCT, 1)[0], 4 << 3 | 2)
+        self.assertEqual(tuple(read(4, Combatant.CANDIDATES, 7)), (9, 0, 9, 0, 0, 9, 9))
+        self.assertEqual(tuple(read(0, Combatant.CANDIDATES, 5)), (0, 218, 220, 9, 0))
+        self.assertEqual(self.opened, [True])
+
+    def test_a_fighter_that_thinks_starts_its_turn_undecided(self):
+        self.begin()
+        self.watch(Routine.PLAN_STEP, 1)
+        self.stage.play((Order(1, 1, 2, "mind"), *complete((), (0, 4, 5, 6))))
+        self.assertEqual({seen[2] for seen in self.seen}, {2})
+        self.stage.play(complete((), (0, 1, 4, 5, 6)))
+        self.assertEqual(self.seen[-1][2], MANUAL_TACTIC)
 
     def test_a_choice_is_aimed_with_the_mind_that_made_it(self):
+        self.begin()
         self.watch(Routine.CHOOSE_SKILL, 1)
         self.watch(Routine.PICK_TARGET, 1)
-        for dull, wit in ((False, self.WIT), (True, 0)):
-            self.seen.clear()
-            self.assertEqual(self.stage.choose(1, 2, dull=dull).target, 6)
-            self.assertEqual(self.seen, [(self.WIT, 2), (wit, 2)])
+        self.assertEqual(self.stage.choose(1, 2).target, 6)
+        self.assertEqual(self.seen, [(self.WIT, self.INSTINCT, 2)] * 2)
 
-    def test_a_score_has_no_target_and_uses_the_wit_of_the_fighter(self):
+    def test_a_score_has_no_target_and_uses_the_instinct_of_its_fighter(self):
+        self.begin()
         self.watch(Routine.SCORE_SKILL, 1)
-        self.assertIsNone(self.stage.score(1, 2, 0, 9).target)
-        self.assertEqual(self.seen, [(self.WIT, 2)])
+        self.assertIsNone(self.stage.score(1, 2, 9).target)
+        self.assertEqual(self.seen, [(self.WIT, self.INSTINCT, 2)])
 
 
 class MomentTest(unittest.TestCase):
@@ -107,16 +135,25 @@ class MomentTest(unittest.TestCase):
 
 
 class PickTest(unittest.TestCase):
-    def test_a_target_among_the_fighters_is_accepted(self):
+    def picked(self, target, side=2):
+        stage = program(*aiming_at(target, 5))
+        stage.deeds.catalog = SimpleNamespace(skill=lambda _: SimpleNamespace(side=side))
+        for slot in range(8):
+            up = slot in (1, 2, 5, 6)
+            stage.machine.w8(stage._combatant(slot, Combatant.STANDING), 0 if up else FALLEN)
+        stage.machine.w32(Pointer.AI_TARGET_ALLY, Memory.SCRATCH)
+        stage.machine.w8(Memory.SCRATCH, 138)
+        aimed = stage.aim(5, 0), stage.strays
+        self.assertEqual(stage.aimed_by, 138)
+        return aimed
+
+    def test_a_target_among_the_fighters_is_kept(self):
         for target in range(8):
-            program(*aiming_at(target, 2)).machine.call(Routine.PICK_TARGET, 2)
+            self.assertEqual(self.picked(target), (target, 0))
 
-    def test_a_target_outside_of_the_fighters_is_named(self):
-        with self.assertRaisesRegex(NoTarget, "slot 5 finds no target and aims at slot 255"):
-            program(*aiming_at(255, 5)).machine.call(Routine.PICK_TARGET, 5)
-
-    def test_the_absence_of_a_target_is_a_fault_like_the_others(self):
-        self.assertTrue(issubclass(NoTarget, ArmFault))
+    def test_an_aim_at_nobody_goes_to_the_first_standing_fighter_of_the_aimed_side(self):
+        self.assertEqual(self.picked(255), (1, 1))
+        self.assertEqual(self.picked(255, side=1), (5, 1))
 
 
 class WinnerTest(unittest.TestCase):

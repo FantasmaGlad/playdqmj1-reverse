@@ -1,5 +1,6 @@
 from harness.battle.rules import (
     ailments,
+    aims,
     blows,
     minds,
     powers,
@@ -9,9 +10,9 @@ from harness.battle.rules import (
     turns,
 )
 
-DUE_TURNS = 72_891
+DUE_TURNS = 84_284
 RULES = {
     rule.name: rule
-    for group in (ailments, stages, blows, powers, recovery, reactions, turns, minds)
+    for group in (ailments, stages, blows, powers, recovery, reactions, turns, minds, aims)
     for rule in group.RULES
 }

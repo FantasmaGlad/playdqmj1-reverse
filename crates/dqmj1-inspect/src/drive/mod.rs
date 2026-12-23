@@ -61,6 +61,7 @@ fn answer(request: &str, catalog: &mut Catalog<'_>, arena: &mut Arena) -> Result
         }
         "actions" => battle::supported_actions(catalog),
         "conditions" => Ok(battle::supported_conditions()),
+        "verdicts" => arena.verdicts(words, catalog),
         "battle" => arena.start(rest),
         "seed" => arena.seed(words),
         "keep" => arena.keep(),
@@ -68,6 +69,7 @@ fn answer(request: &str, catalog: &mut Catalog<'_>, arena: &mut Arena) -> Result
         "turn" => arena.turn(words, catalog),
         "events" => Ok(arena.events()),
         "choose" => arena.choose(words, catalog),
+        "aim" => arena.aim(words, catalog),
         "score" => arena.score(words, catalog),
         "scout" => arena.scout(words, catalog),
         "share" => scouting::share(words),

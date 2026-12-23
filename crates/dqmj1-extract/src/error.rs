@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use playdqmj1_core::formats::FormatError;
 use playdqmj1_core::nds::{NdsError, Region};
+use playdqmj1_core::sim::{RosterError, SimError};
 
 use crate::rom::MAX_ROM_BYTES;
 
@@ -21,6 +22,14 @@ pub enum ExtractError {
     TableUnreadable {
         name: &'static str,
         cause: FormatError,
+    },
+    TableUnplayable {
+        name: &'static str,
+        cause: SimError,
+    },
+    TableRefused {
+        name: &'static str,
+        cause: RosterError,
     },
     InvalidPath(String),
     Conflict(String),
@@ -57,6 +66,12 @@ impl fmt::Display for ExtractError {
             Self::TableEmpty(name) => write!(f, "{name} of the ROM is empty"),
             Self::TableUnreadable { name, cause } => {
                 write!(f, "{name} of the ROM is unreadable: {cause}")
+            }
+            Self::TableRefused { name, cause } => {
+                write!(f, "{name} of the ROM is refused: {cause}")
+            }
+            Self::TableUnplayable { name, cause } => {
+                write!(f, "{name} of the ROM is unusable: {cause}")
             }
             Self::InvalidPath(path) => write!(f, "unsafe name in the ROM: {path:?}"),
             Self::Conflict(path) => write!(f, "two different files of the ROM are named {path:?}"),

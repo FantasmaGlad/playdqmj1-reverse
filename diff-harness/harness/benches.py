@@ -7,6 +7,8 @@ from typing import NamedTuple
 
 from harness import known, primitives
 from harness.battle import campaign, formulas, scenes, scouting
+from harness.battle.match import STRAYS
+from harness.battle.minds import REQUIRED_CONDITIONS
 from harness.battle.rules import DUE_TURNS, RULES
 from harness.battle.rules.script import perform
 from harness.battle.vectors import play_vectors
@@ -149,13 +151,16 @@ def _play_roster(shop: Workshop, shard: Shard, narrate: Narrate) -> Outcome:
 def _battles_headline(counts: Counter[str]) -> str:
     skills = {name for name in counts if name.startswith("skill ")}
     conditions = [name for name in counts if name.startswith("condition ") and counts[name]]
+    routines = {name for name in counts if name.startswith("routine ")}
     logs = [int(name.split()[1]) for name in counts if name.startswith("log ")]
     names = (
-        "battles", "turns", "orders", "items", "actions", "choices", "scores", "endless",
+        "battles", "turns", "orders", "items", "actions", "choices", "scores", "aims",
+        "weighed", STRAYS, "endless",
     )
     return pairs((
         *((name, counts[name]) for name in names), ("skills", len(skills)),
-        ("conditions", len(conditions)), ("longest_log", max(logs, default=0)),
+        ("conditions", len(conditions)), ("routines", len(routines)),
+        ("longest_log", max(logs, default=0)),
     ))
 
 
@@ -182,7 +187,6 @@ FORMULAS = Bench(
         "vectors": formulas.SKILL_VECTORS, "actions": formulas.DUE_ACTIONS,
         "known": len(formulas.ACTIONS),
     },
-    known.FORMULAS,
 )
 SCOUTING = Bench(
     "scouting",
@@ -202,14 +206,13 @@ RULE_BOOK = Bench(
     lambda: (Shard("rules", name, range(0)) for name in RULES),
     _locate_rule, _play_rule, _plain("rules", "turns"), ("turns",),
     {"rules": len(RULES), "turns": DUE_TURNS},
-    known.RULE_BOOK,
 )
 SCENES = Bench(
     "scenes",
     "The scenes of the core on its synthetic tables, and the record the core tests replay.",
     lambda: iter((Shard("scenes", "", range(0)),)),
     _locate_scene, _play_scenes, _plain("scenes", "turns", "actions"),
-    ("turns",), gap=known.SCENES,
+    ("turns",),
     least={"scenes": scenes.LEAST_SCENES, "turns": scenes.LEAST_TURNS},
 )
 BATTLES = Bench(
@@ -219,6 +222,10 @@ BATTLES = Bench(
     _locate_battle, _play_battles, _battles_headline, ("turns", "choices", "scores"),
     campaign.DUE,
     known.BATTLES,
+    {
+        **{f"routine {id}": 1 for id in campaign.AIMING_ROUTINES},
+        **{f"condition {id}": 1 for id in REQUIRED_CONDITIONS},
+    },
 )
 ROSTER = Bench(
     "roster",

@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 
 from harness.battle.match import Match
-from harness.battle.model import Mode
+from harness.battle.model import RESISTANCE_COUNT, Mode
 from harness.battle.rules.cast import (
     Skill,
     afflict,
@@ -21,6 +21,7 @@ from harness.battle.rules.script import Case, Rule
 TABLE_FORMULAS = frozenset((*range(2, 26), *range(69, 77), *range(118, 130)))
 LEVEL_FORMULAS = frozenset((77, 98, 99, *range(130, 142)))
 WISDOMS = (0, 120, 400, 999)
+DEATH = 13
 
 
 def _skills(match: Match, formulas: frozenset[int]) -> list[int]:
@@ -45,6 +46,25 @@ def table_powers(match: Match) -> Iterator[Case]:
                                                                        hp=9_999),)
             for actor, target in ((0, 4), (4, 0)):
                 yield Case(versus(*pair, Mode.SOLO), ((cast(actor, skill, target),),), 1)
+
+
+def _yielding(tier: int) -> tuple[int, ...]:
+    return tuple(0 if element == DEATH else tier for element in range(RESISTANCE_COUNT))
+
+
+def _hurt_at(tier: int):
+    return lambda seen: [f"tier {tier} {_hurt_or_not(seen)[0]}"]
+
+
+def weakened_powers(match: Match) -> Iterator[Case]:
+    for weakening in (Skill.WEAKEN, Skill.WEAKEN_MORE):
+        for tier in range(8):
+            foes = (fighter(resistances=_yielding(tier), hp=9_999),) * 3
+            for skill in _skills(match, TABLE_FORMULAS):
+                own = fighter(skill, weakening, hp=9_999)
+                setup = (afflict(0, weakening, 4, "WeakenedResistance"),)
+                turn = (cast(0, skill, 4),)
+                yield Case(versus((own,), foes), (turn,), 1, setup, _hurt_at(tier))
 
 
 def level_powers(match: Match) -> Iterator[Case]:
@@ -91,6 +111,7 @@ def deep_breath(_match: Match) -> Iterator[Case]:
 
 RULES = (
     Rule("table_powers", table_powers, ("hurt", "unhurt")),
+    Rule("weakened_powers", weakened_powers, tuple(f"tier {tier} hurt" for tier in range(6))),
     Rule("level_powers", level_powers, ("hurt", "unhurt")),
     Rule("sudden_death", sudden_death, ("dead", "wounded", "spared")),
     Rule("breath_barrier", breath_barrier, ("hurt",)),

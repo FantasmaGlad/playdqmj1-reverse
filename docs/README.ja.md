@@ -44,11 +44,13 @@ cargo install --locked --git \
   dqmj1-extract dqmj1-inspect
 ```
 
-次のコマンドは、[playdqmj1-server](https://github.com/FantasmaGlad/playdqmj1-server) が読み込むバトル用のテーブルを書き出します。
+次のコマンドは、[playdqmj1-server](https://github.com/FantasmaGlad/playdqmj1-server) が読み込む16個のテーブルと、それぞれのサイズと SHA-256 を記した `manifest.json` を書き出します。
 
 ```sh
 dqmj1-extract tables game.nds tables
 ```
+
+テーブルが欠けているか壊れている場合は、その名前を示し、何も書き出しません。
 
 各ツールのコマンドは `--help` で確認できます。ゲームのデータは含まれていません。ご自身の ROM を用意してください。
 

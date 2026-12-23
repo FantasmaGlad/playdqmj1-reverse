@@ -7,6 +7,8 @@ from enum import IntEnum
 RESISTANCE_COUNT = 28
 MEMBER_SLOTS = (0, 1, 2, 4, 5, 6)
 ITEM_SLOTS = (3, 7)
+INSTINCTS, WITS = 3, 5
+SCRIPT_ACTIONS, SCRIPT_PATTERNS = 6, 7
 IDLE_SEED = (0, 0)
 ATTACK, PSYCHE_UP = 0, 220
 
@@ -37,11 +39,16 @@ class Fighter:
     traits: int = 0
     resistances: tuple[int, ...] = (1,) * RESISTANCE_COUNT
     skills: tuple[int, ...] = ()
+    instinct: int = 0
+    pattern: int = 0
+    actions: tuple[int, ...] = (0,) * SCRIPT_ACTIONS
 
     def request(self, side: int) -> str:
         numbers = (
             side, self.level, self.hp, self.mp, self.attack, self.defense, self.agility,
-            self.wisdom, self.family, self.weapon, self.traits, *self.resistances, *self.skills,
+            self.wisdom, self.family, self.weapon, self.traits, self.instinct,
+            self.pattern, *self.actions,
+            *self.resistances, *self.skills,
         )
         return f"fighter {' '.join(map(str, numbers))}"
 

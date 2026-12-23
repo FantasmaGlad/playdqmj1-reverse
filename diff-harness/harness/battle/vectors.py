@@ -5,7 +5,7 @@ from random import Random
 
 from harness.arm.machine import ArmFault
 from harness.battle.match import Match
-from harness.battle.model import Fighter
+from harness.battle.model import INSTINCTS, Fighter
 from harness.core.driver import DriverFault
 from harness.report import Difference, Divergence, Outcome, fault
 
@@ -22,14 +22,14 @@ def _attribute(random: Random, least: int = 0) -> int:
 
 
 def random_fighter(random: Random, known: tuple[int, ...] = ()) -> Fighter:
-    tier = random.randint(0, 7)
+    tier, level = random.randint(0, 7), random.randint(1, 99)
     return Fighter(
-        level=random.randint(1, 99), hp=random.choice((random.randint(1, 999), 9_999)),
+        level=level, hp=random.choice((random.randint(1, 999), 9_999)),
         mp=random.randint(200, 999), attack=_attribute(random), defense=_attribute(random, 1),
         agility=_attribute(random), wisdom=_attribute(random), family=random.randint(0, 9),
         weapon=random.choice(WEAPONS), traits=random.choice((0, random.getrandbits(27))),
         resistances=tuple(random.choice((tier, random.randint(0, 7))) for _ in range(28)),
-        skills=known,
+        skills=known, instinct=level % INSTINCTS,
     )
 
 
@@ -50,7 +50,6 @@ def play_vectors(
             outcome.divergences.append(fault(case, "vector", error))
             continue
         outcome.counts["vectors"] += 1
-        outcome.divergences += match.departed(case, "vector")
         if differences:
             outcome.divergences.append(Divergence(case, "vector", differences))
     outcome.counts.update(match.counts)

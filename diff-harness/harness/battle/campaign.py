@@ -8,21 +8,35 @@ from random import Random
 from harness.arm.machine import ArmFault
 from harness.battle.match import Match
 from harness.battle.minds import ConditionMeter
-from harness.battle.model import ITEM_SLOTS, MEMBER_SLOTS, Battle, Fighter, Mode, Order
+from harness.battle.model import (
+    INSTINCTS,
+    ITEM_SLOTS,
+    MEMBER_SLOTS,
+    SCRIPT_ACTIONS,
+    SCRIPT_PATTERNS,
+    Battle,
+    Fighter,
+    Mode,
+    Order,
+)
 from harness.battle.skills import ITEMS
 from harness.battle.stage import EndlessTurn
 from harness.core.driver import DriverFault
 from harness.report import Divergence, Outcome, fault
 
-BATTLES = 1_600
+BATTLES = 1_900
 KNOWN_LOOPS = 3
 ENDLESS = "endless"
+CONSTANT_TACTICS = (0, 2, 3)
 DUE = {
-    "battles": BATTLES, "turns": 12_484, "orders": 58_532, "items": 6_161, "actions": 51_322,
-    "choices": 11_097, "scores": 1_359, ENDLESS: KNOWN_LOOPS,
+    "battles": BATTLES, "turns": 13_070, "orders": 59_871, "items": 6_515, "actions": 51_769,
+    "choices": 12_373, "scores": 663, "aims": 156_876, "weighed": 13_073, ENDLESS: KNOWN_LOOPS,
 }
+AIMING_ROUTINES = (1, 3, *range(6, 81), *range(82, 124), *range(127, 130), *range(138, 149))
 TURNS = 12
-KNOWN_TRAITS = (0, 1, 4, 5, 6, 7, 8, 9, 10, 11, *range(13, 23), 24, 25)
+AIMS = 12
+MINDED_BATTLES, MINDED_FIGHTERS = 0.4, 0.6
+KNOWN_TRAITS = (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, *range(13, 23), 24, 25)
 NOTABLE_WEAPONS = (0, 0, 0, 96, 100, 104, 109, 114, 118, 119, 123, 124, 125, 130, 134)
 STEALING_SKILLS = frozenset((110, 111))
 REFLECTING_SKILLS = frozenset((66, 69, 147, 178, 179, 180))
@@ -44,7 +58,7 @@ def _fighter(match: Match, random: Random, solo: bool, reflecting: bool) -> Figh
     if reflecting:
         sturdy, known = True, set(sorted(known)[:23]) | REFLECTING_SKILLS
     trait_chance = random.choice((0.0, 0.05, 0.2))
-    usual_tier = random.randint(0, 7)
+    usual_tier, level = random.randint(0, 7), random.randint(1, 99)
     return Fighter(
         hp=random.randint(300, 999) if sturdy else random.randint(1, 200),
         mp=999 if reflecting else random.choice(
@@ -54,7 +68,7 @@ def _fighter(match: Match, random: Random, solo: bool, reflecting: bool) -> Figh
         defense=random.randint(1, 999),
         agility=random.randint(0, 999),
         wisdom=random.randint(0, 999),
-        level=random.randint(1, 99),
+        level=level,
         family=random.randint(0, 9),
         weapon=(
             random.choice(NOTABLE_WEAPONS) if random.random() < 0.8 else random.randint(0, 140)
@@ -62,6 +76,8 @@ def _fighter(match: Match, random: Random, solo: bool, reflecting: bool) -> Figh
         resistances=tuple(_tier(random, reflecting, usual_tier) for _ in range(28)),
         traits=sum(1 << bit for bit in KNOWN_TRAITS if random.random() < trait_chance),
         skills=tuple(sorted(known)),
+        instinct=level % INSTINCTS, pattern=random.randrange(SCRIPT_PATTERNS),
+        actions=tuple(random.choices((0, *sorted(known)), k=SCRIPT_ACTIONS)),
     )
 
 
@@ -96,12 +112,21 @@ class Commander:
         self._stocks = [Counter(stock) for stock in battle.items]
         self._known = {slot: set(own.skills) for slot, own in battle.fighters().items()}
         self._solo = battle.mode == Mode.SOLO
+        chosen = random.random() < MINDED_BATTLES
+        self._minds = {
+            slot: 0 if self._solo and slot >> 2 == 1 else random.randint(0, 3)
+            for slot in battle.fighters()
+            if chosen and random.random() < MINDED_FIGHTERS
+        }
 
     def orders(self) -> tuple[Order, ...]:
         random, stage = self._random, self._match.stage
         orders = []
         for slot in MEMBER_SLOTS:
             if not stage.is_up(slot):
+                continue
+            if slot in self._minds:
+                orders.append(Order(slot, slot, self._minds[slot], "mind"))
                 continue
             skill = self._skill(slot)
             orders.append(Order(slot, self._target(slot, skill), skill))
@@ -145,13 +170,30 @@ class Commander:
         tactic = random.randint(0, 3)
         if match.stage.is_prepared(slot):
             return ()
-        if self._solo and slot >> 2 == 1:
-            instinct = random.randint(0, 2)
+        if self._solo and slot >> 2 == 1 and random.random() < 0.5:
             skill = random.choice(match.catalog.active_skills)
             counts["scores"] += 1
-            return match.judge_skill(slot, tactic, instinct, skill)
+            return match.judge_skill(slot, tactic, skill)
         counts["choices"] += 1
         return match.judge(slot, tactic)
+
+    def question_conditions(self, counts) -> tuple:
+        random, match = self._random, self._match
+        slot = random.choice(match.stage.standing_members(0) + match.stage.standing_members(1))
+        counts["weighed"] += 1
+        return match.weigh(slot, random.choice(CONSTANT_TACTICS), self._offered(1)[0])
+
+    def _offered(self, count: int) -> list[int]:
+        return self._random.sample([
+            id for id in self._match.catalog.active_skills
+            if not (self._solo and id in STEALING_SKILLS)
+        ], count)
+
+    def question_aims(self, counts) -> tuple:
+        random, match = self._random, self._match
+        slot = random.choice(match.stage.standing_members(0) + match.stage.standing_members(1))
+        counts["aims"] += AIMS
+        return match.aim(slot, self._offered(AIMS))
 
 
 def _is_known_loop(match: Match) -> bool:
@@ -176,7 +218,8 @@ def play_battle(match: Match, number: int, narrate=lambda _: None) -> Outcome:
         place = f"turn {turn + 1}"
         try:
             differences = commander.question_a_mind(outcome.counts)
-            outcome.divergences += match.departed(str(number), f"{place} mind")
+            differences = differences or commander.question_aims(outcome.counts)
+            differences = differences or commander.question_conditions(outcome.counts)
             place += " mind" if differences else ""
             orders = () if differences else commander.orders()
             if orders:
@@ -191,7 +234,6 @@ def play_battle(match: Match, number: int, narrate=lambda _: None) -> Outcome:
         except (ArmFault, DriverFault) as error:
             outcome.divergences.append(fault(str(number), place, error))
             break
-        outcome.divergences += match.departed(str(number), place)
         outcome.counts["orders"] += len(orders)
         outcome.counts["items"] += sum(order.kind == "item" for order in orders)
         for skill in match.stage.deeds.performed if orders else ():

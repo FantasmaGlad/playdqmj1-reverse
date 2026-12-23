@@ -107,7 +107,7 @@ pub fn write_images(out: &Path, survey: &Survey<'_>) -> Result<(), MapError> {
     write(&out.join("layout.txt"), layout.as_bytes())
 }
 
-fn write(path: &Path, bytes: &[u8]) -> Result<(), MapError> {
+pub fn write(path: &Path, bytes: &[u8]) -> Result<(), MapError> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(MapError::at(parent))?;
     }

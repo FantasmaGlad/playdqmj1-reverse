@@ -11,19 +11,32 @@ usage: dqmj1-map facts <rom.nds> <map_dir> [--jpn <rom.nds>]
        dqmj1-map images <rom.nds> <out_dir>
        dqmj1-map decode <rom.nds> <module>
        dqmj1-map compare <rom.nds> <functions.txt>...
+       dqmj1-map pseudocode <map_dir> <out_dir> <module.txt>...
        dqmj1-map --help | --version
 
-facts    Find the functions of the European ROM and write <map_dir>/<module>/facts.json
-check    Refuse a map that breaks its schema or its rules, --rom also compares it with the ROM
-status   Write <map_dir>/status.json again from the map alone, for a new core revision
-images   Write every module as it is in memory, and layout.txt, for Ghidra
-decode   Print the instructions of a module, one per line
-compare  List every difference with the functions found by Ghidra
+facts       Find the functions of the European ROM and write <map_dir>/<module>/facts.json
+check       Refuse a map that breaks its schema or its rules, --rom also compares it with the ROM
+status      Write <map_dir>/status.json again from the map alone, for a new core revision
+images      Write every module as it is in memory, and layout.txt, for Ghidra
+decode      Print the instructions of a module, one per line
+compare     List every difference with the functions found by Ghidra
+pseudocode  Write <out_dir>/<module>/<address>.c for the functions of the game, from what Ghidra
+            decompiled, or refuse everything and write nothing
 
 --jpn also pairs the functions of the Japanese ROM that have the same signature.
 Without it, facts refuses to replace a map that holds such pairs.
 
 Exit status: 0 on success, 1 on failure, 2 on wrong arguments.";
+
+const COMMANDS: [&str; 7] = [
+    "facts",
+    "check",
+    "status",
+    "images",
+    "decode",
+    "compare",
+    "pseudocode",
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
@@ -53,6 +66,11 @@ pub enum Command {
     Compare {
         rom: PathBuf,
         others: Vec<PathBuf>,
+    },
+    Pseudocode {
+        map: PathBuf,
+        out: PathBuf,
+        raw: Vec<PathBuf>,
     },
 }
 
@@ -102,10 +120,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, UsageE
     if options.japan.is_some() && name != "facts" && options.rom.is_none() {
         return Err(refused("--jpn does not apply to this use of"));
     }
-    if !["facts", "check", "status", "images", "decode", "compare"]
-        .map(Some)
-        .contains(&name.to_str())
-    {
+    if !name.to_str().is_some_and(|name| COMMANDS.contains(&name)) {
         return Err(refused("unknown command"));
     }
     command(name, words, options).ok_or_else(|| refused("wrong number of arguments for"))
@@ -136,6 +151,11 @@ fn command(name: &OsStr, words: &[OsString], options: Options) -> Option<Command
         ("compare", [rom, others @ ..]) if !others.is_empty() => Command::Compare {
             rom: rom.into(),
             others: others.iter().map(PathBuf::from).collect(),
+        },
+        ("pseudocode", [map, out, raw @ ..]) if !raw.is_empty() => Command::Pseudocode {
+            map: map.into(),
+            out: out.into(),
+            raw: raw.iter().map(PathBuf::from).collect(),
         },
         _ => return None,
     })

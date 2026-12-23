@@ -111,17 +111,6 @@ Closed layers stay `unknown` when nothing in them names the game: the wireless a
 
 One function calls the game without being of it: the start code, `arm9` `0x02000800`. It comes with the kit or with the compiler, which leave the main function for the game to define. `check map` accepts this call as long as the origin of the start code is `unknown`.
 
-`ghidra/ExportPseudocode.java` writes the raw pseudocode of the functions of the game, one file each, without comments, strings or readable characters:
-
-```bash
-analyzeHeadless . game -import images/arm9.bin \
-  -loader BinaryLoader -loader-baseAddr 0x02000000 \
-  -processor ARM:LE:32:v5t -scriptPath ghidra \
-  -preScript LoadModules.java images \
-  arm9 arm9-itcm arm9-dtcm overlay1 \
-  -postScript ExportPseudocode.java map code overlay1
-```
-
 ### Evidence that is checked
 
 The evidence of a function of the game is one of the sentences that `check map` knows, in [`proofs.rs`](../crates/dqmj1-map/src/check/proofs.rs). Any other sentence is refused for that origin.
@@ -137,6 +126,26 @@ The evidence of a function of the game is one of the sentences that `check map` 
 | The field `bench` names a bench and a case that exist | The tests of `diff-harness` |
 
 Nothing checks the summaries, `inputs`, `outputs` and `draws`, nor the registers, the system calls, the file formats and the script record that some evidence cites. A person reads them again in the code.
+
+## Raw pseudocode
+
+`ghidra/ExportPseudocode.java` decompiles every function of the modules it is given into one local file per module. `dqmj1-map pseudocode` then writes one file per function of the game, without comments, strings or readable characters:
+
+```bash
+analyzeHeadless . game -import images/arm9.bin \
+  -loader BinaryLoader -loader-baseAddr 0x02000000 \
+  -processor ARM:LE:32:v5t -scriptPath ghidra \
+  -preScript LoadModules.java images \
+  arm9 arm9-itcm arm9-dtcm overlay0 \
+  -postScript ExportPseudocode.java \
+  map raw arm9 overlay0 &&
+dqmj1-map pseudocode map code \
+  raw/arm9.txt raw/overlay0.txt
+```
+
+`arm9` is exported beside `overlay0`, because `arm9` `0x0200e774` ends with a jump into it. The functions of `overlay2` that nine functions of `arm9` call are then written `func_0x` followed by their address. `overlay1` and `overlay2` each need a run of their own.
+
+`pseudocode` writes nothing when it refuses an export. It refuses a directory `code/<module>` that is not empty, so that no file of a former export stays, a module without a function of the game, a file that is cut or made with another map, and a function of the game that Ghidra did not decompile, that keeps a text or that runs into code that is not loaded. A file that it cannot write ends it with the exit status 1, and the next export refuses the directory it left. `analyzeHeadless` ends with 0 when a script throws an exception, so `ExportPseudocode.java` ends with an error that gives it the exit status 1.
 
 ## Status
 

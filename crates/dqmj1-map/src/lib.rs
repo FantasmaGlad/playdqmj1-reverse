@@ -7,6 +7,7 @@ pub mod facts;
 pub mod files;
 pub mod image;
 pub mod json;
+pub mod pseudocode;
 pub mod report;
 pub mod status;
 pub mod survey;

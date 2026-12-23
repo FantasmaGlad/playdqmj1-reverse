@@ -12,6 +12,7 @@ use dqmj1_map::files::{
     facts_of, read_text, require_no_counterparts, with_rom, with_survey, write_facts, write_images,
     write_status,
 };
+use dqmj1_map::pseudocode::write_pseudocode;
 use dqmj1_map::{MapError, report};
 use playdqmj1_core::nds::Region;
 
@@ -55,6 +56,7 @@ fn run(command: &Command) -> Result<String, Box<dyn Error>> {
             let found = read_functions(&texts.collect::<Result<Vec<_>, _>>()?)?;
             Ok(report::differences(&compare(survey, &found)))
         })?,
+        Command::Pseudocode { map, out, raw } => write_pseudocode(map, out, raw)?,
     })
 }
 

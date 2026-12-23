@@ -1,4 +1,3 @@
-import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -26,35 +25,57 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.TreeSet;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 public class ExportPseudocode extends GhidraScript {
     private static final int DECOMPILE_SECONDS = 60;
-    private static final String HEADER = "#pragma pseudocode raw\n\n";
-    private static final Pattern CHARACTER = Pattern.compile("'(\\\\x[0-9a-f]{2}|\\\\?.)'");
-    private static final Pattern TEXT = Pattern.compile("[\"'\\\\]|/\\*|//");
     private static final String USAGE = String.join("\n",
-        "usage: -postScript ExportPseudocode.java <map> <out_dir> <module>...,",
+        "usage: -postScript ExportPseudocode.java <map> <raw_dir> <module>...,",
         "after LoadModules.java",
-        "Writes <out_dir>/<module>/<address>.c for each function of these modules",
-        "that the notes of the map call game, with its functions and no others."
+        "Writes <raw_dir>/<module>.txt, with every function of the module in the map,",
+        "for dqmj1-map pseudocode. analyzeHeadless fails when this script does."
     );
 
-    private record Entry(Address address, long size, boolean thumb, boolean game) {}
+    private record Entry(Address address, long size, boolean thumb) {}
+
+    private static final class Failure extends Error {
+        Failure(Exception cause) {
+            super(cause.toString(), cause);
+        }
+    }
 
     @Override
-    protected void run() throws Exception {
-        String[] arguments = getScriptArgs();
+    protected void run() {
+        try {
+            export(getScriptArgs());
+        } catch (Exception cause) {
+            throw new Failure(cause);
+        }
+    }
+
+    private void export(String[] arguments) throws Exception {
         if (arguments.length < 3) {
             throw new IllegalArgumentException(arguments.length + " arguments\n" + USAGE);
         }
         Path map = Path.of(arguments[0]);
+        Path out = Path.of(arguments[1]);
+        List<String> modules = List.of(arguments).subList(2, arguments.length);
+        for (String module : modules) {
+            Files.deleteIfExists(out.resolve(module + ".txt"));
+        }
+        Map<String, List<Entry>> loaded = new TreeMap<>();
         Map<Address, Entry> entries = new TreeMap<>();
         for (MemoryBlock block : currentProgram.getMemory().getBlocks()) {
-            Path folder = map.resolve(block.getName());
-            if (block.isInitialized() && Files.exists(folder.resolve("facts.json"))) {
-                read(folder, entries);
+            Path facts = map.resolve(block.getName()).resolve("facts.json");
+            if (block.isInitialized() && Files.exists(facts)) {
+                List<Entry> functions = read(facts);
+                loaded.put(block.getName(), functions);
+                functions.forEach(entry -> entries.put(entry.address(), entry));
+            }
+        }
+        for (String module : modules) {
+            if (!loaded.containsKey(module)) {
+                throw new IllegalArgumentException(
+                    module + " is not loaded, or " + map + " does not describe it\n" + USAGE);
             }
         }
         align(entries);
@@ -64,45 +85,23 @@ public class ExportPseudocode extends GhidraScript {
             fixLiterals(entry);
         }
         hideTexts();
-        List<String> modules = List.of(arguments).subList(2, arguments.length);
-        List<Entry> chosen = new ArrayList<>();
-        for (Entry entry : entries.values()) {
-            if (entry.game() && modules.contains(blockOf(entry.address()))) {
-                chosen.add(entry);
-            }
+        Files.createDirectories(out);
+        for (String module : modules) {
+            String text = decompile(module, loaded.get(module));
+            Files.writeString(out.resolve(module + ".txt"), text);
         }
-        export(chosen, Path.of(arguments[1]));
     }
 
-    private String blockOf(Address address) {
-        return currentProgram.getMemory().getBlock(address).getName();
-    }
-
-    private static JsonArray list(Path file, String name) throws IOException {
-        JsonObject content = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
-        return content.getAsJsonArray(name);
-    }
-
-    private void read(Path folder, Map<Address, Entry> entries) throws IOException {
-        TreeSet<String> game = new TreeSet<>();
-        Path notes = folder.resolve("notes.json");
-        if (Files.exists(notes)) {
-            for (JsonElement element : list(notes, "entries")) {
-                JsonObject note = element.getAsJsonObject();
-                String origin = note.getAsJsonObject("origin").get("value").getAsString();
-                if (note.get("kind").getAsString().equals("function") && origin.equals("game")) {
-                    game.add(note.get("address").getAsString());
-                }
-            }
+    private List<Entry> read(Path facts) throws IOException {
+        JsonObject content = JsonParser.parseString(Files.readString(facts)).getAsJsonObject();
+        List<Entry> entries = new ArrayList<>();
+        for (JsonElement element : content.getAsJsonArray("functions")) {
+            JsonObject function = element.getAsJsonObject();
+            boolean thumb = function.get("mode").getAsString().equals("thumb");
+            Address address = toAddr(Long.decode(function.get("address").getAsString()));
+            entries.add(new Entry(address, function.get("size").getAsLong(), thumb));
         }
-        for (JsonElement element : list(folder.resolve("facts.json"), "functions")) {
-            JsonObject facts = element.getAsJsonObject();
-            String text = facts.get("address").getAsString();
-            boolean thumb = facts.get("mode").getAsString().equals("thumb");
-            Address address = toAddr(Long.decode(text));
-            long size = facts.get("size").getAsLong();
-            entries.put(address, new Entry(address, size, thumb, game.contains(text)));
-        }
+        return entries;
     }
 
     private void align(Map<Address, Entry> entries) throws Exception {
@@ -201,57 +200,26 @@ public class ExportPseudocode extends GhidraScript {
         return decompiler;
     }
 
-    private void export(List<Entry> chosen, Path out) throws Exception {
+    private String decompile(String module, List<Entry> functions) throws Exception {
+        StringBuilder text = new StringBuilder("@ module " + module + "\n");
         DecompInterface decompiler = open();
-        int written = 0;
         try {
-            for (Entry entry : chosen) {
+            for (Entry entry : functions) {
                 monitor.checkCancelled();
-                Address address = entry.address();
                 DecompileResults results = decompiler.decompileFunction(
-                    getFunctionAt(address), DECOMPILE_SECONDS, monitor);
-                String reason = results.getErrorMessage().strip().replace('\n', ' ');
+                    getFunctionAt(entry.address()), DECOMPILE_SECONDS, monitor);
+                text.append("@ function 0x").append(entry.address()).append('\n');
                 if (results.decompileCompleted()) {
-                    String text = numbered(results.getDecompiledFunction().getC());
-                    Matcher left = TEXT.matcher(text);
-                    if (!left.find()) {
-                        Path file = out.resolve(blockOf(address)).resolve("0x" + address + ".c");
-                        Files.createDirectories(file.getParent());
-                        Files.writeString(file, HEADER + text.strip() + "\n");
-                        written++;
-                        continue;
-                    }
-                    reason = "a text or a comment remains";
+                    text.append(results.getDecompiledFunction().getC().strip()).append('\n');
+                } else {
+                    String reason = results.getErrorMessage().strip().replace('\n', ' ');
+                    text.append("@ failed ").append(reason).append('\n');
                 }
-                println("not exported: " + blockOf(address) + " " + address + ": " + reason);
             }
         } finally {
             decompiler.dispose();
         }
-        println("exported " + written + " of " + chosen.size() + " functions");
-    }
-
-    private static String numbered(String text) {
-        return CHARACTER.matcher(text).replaceAll(found -> {
-            String character = found.group(1);
-            if (character.startsWith("\\x")) {
-                return "0x" + character.substring(2);
-            }
-            int last = character.charAt(character.length() - 1);
-            if (character.length() > 1) {
-                last = switch (last) {
-                    case '0' -> 0;
-                    case 'a' -> 7;
-                    case 'b' -> 8;
-                    case 't' -> 9;
-                    case 'n' -> 10;
-                    case 'v' -> 11;
-                    case 'f' -> 12;
-                    case 'r' -> 13;
-                    default -> last;
-                };
-            }
-            return String.format("0x%02x", last);
-        });
+        println("decompiled " + functions.size() + " functions of " + module);
+        return text.append("@ end\n").toString();
     }
 }

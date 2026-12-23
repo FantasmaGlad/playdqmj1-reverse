@@ -14,6 +14,7 @@ mod json;
 mod origins;
 mod pair;
 mod passing;
+mod pseudocode;
 mod real_rom;
 mod rules;
 mod split;

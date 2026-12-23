@@ -65,6 +65,14 @@ pub struct Checked {
     claims: Claims,
 }
 
+impl Checked {
+    pub fn is_game(&self, module: Module, address: u32) -> bool {
+        let mut notes = self.notes.iter();
+        let note = notes.find(|note| (note.module, note.address) == (module, address));
+        note.is_some_and(|note| note.origin == GAME)
+    }
+}
+
 pub fn check(map: &Path) -> Result<Counts, MapError> {
     let Checked { charted, notes, .. } = check_facts(map)?;
     let mut refusals = Refusals::default();

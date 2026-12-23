@@ -125,6 +125,8 @@ fn thumb_functions_and_their_tables() {
         function.body.defects
     );
     assert_eq!(function.body.end() - BASE, 36);
+    let jumps = &function.body.steps[&(BASE + 26)].jumps;
+    assert_eq!(jumps, &[BASE + 32, BASE + 34]);
 }
 
 #[test]
@@ -264,6 +266,57 @@ fn a_pointer_to_an_entry_of_a_jump_table_does_not_cut_it() {
     ];
     let expected = [(0, 12, Evidence::Entry), (12, 24, Evidence::Call)];
     assert_eq!(found(&words), expected);
+}
+
+#[test]
+fn a_function_hidden_after_a_jump_over_its_prologue_is_found() {
+    let words = [
+        PUSH,
+        call(BASE + 4, BASE + 12),
+        POP,
+        0xE92D_4010,
+        CLEAR_R4,
+        jump(BASE + 20, BASE + 32),
+        0xE92D_4010,
+        0xE3A0_4001,
+        0xE1A0_0004,
+        0xE8BD_8010,
+    ];
+    let expected = [
+        (0, 12, Evidence::Entry),
+        (12, 12, Evidence::Call),
+        (24, 16, Evidence::Sequence),
+    ];
+    assert_eq!(found(&words), expected);
+}
+
+#[test]
+fn code_that_runs_into_a_called_function_is_one_of_its_own() {
+    let swap = 0xE021_1003;
+    let words = [PUSH, call(BASE + 4, BASE + 20), POP, swap, swap, PUSH, POP];
+    let expected = [
+        (0, 12, Evidence::Entry),
+        (12, 8, Evidence::Sequence),
+        (20, 8, Evidence::Call),
+    ];
+    assert_eq!(found(&words), expected);
+}
+
+#[test]
+fn a_table_without_comparison_is_as_long_as_its_branches() {
+    let at = |index: u32| BASE + index * 4;
+    let words = [
+        TABLE_LOWER_OR_SAME,
+        jump(at(1), at(5)),
+        jump(at(2), at(4)),
+        jump(at(3), at(5)),
+        CLEAR_R0,
+        RETURN,
+    ];
+    let words = bytes(&words);
+    let body = &explore(&words).functions[&BASE].body;
+    assert_eq!(body.steps[&BASE].jumps, [at(2), at(3)]);
+    assert!(body.defects.is_empty(), "{:?}", body.defects);
 }
 
 #[test]

@@ -13,6 +13,7 @@ pub const DTCM: u32 = 0x027E_0000;
 pub const WRAM: u32 = 0x037F_8000;
 
 pub struct OverlaySample {
+    pub zeroed: u32,
     pub id: u32,
     pub code: Vec<u32>,
     pub announced: usize,
@@ -21,6 +22,7 @@ pub struct OverlaySample {
 }
 
 pub struct RomSample {
+    pub game_code: [u8; 4],
     pub arm9: Vec<u8>,
     pub arm9_entry: u32,
     pub arm7: Vec<u8>,
@@ -59,6 +61,7 @@ impl RomSample {
         let copies = [(ITCM, vec![RETURN], 0), (DTCM, vec![7, 8], 8)];
         let small = [PUSH, call(ARM7 + 4, WRAM), POP];
         let overlays = (0..3).map(|id| OverlaySample {
+            zeroed: 16,
             id,
             code: vec![PUSH, POP, OVERLAY],
             announced: 12,
@@ -66,6 +69,7 @@ impl RomSample {
             initializers: (OVERLAY + 8, OVERLAY + 12),
         });
         Self {
+            game_code: *b"AJRP",
             arm9: processor(ARM9, &resident, &copies),
             arm9_entry: entry,
             arm7: processor(
@@ -80,7 +84,7 @@ impl RomSample {
     pub fn build(&self) -> TestResult<Vec<u8>> {
         let mut rom = vec![0; HEADER_BYTES];
         rom[..9].copy_from_slice(b"DQM:JOKER");
-        rom[0x0C..0x10].copy_from_slice(b"AJRP");
+        rom[0x0C..0x10].copy_from_slice(&self.game_code);
         rom[0x10..0x12].copy_from_slice(b"GD");
         put(&mut rom, (0x20, 0x2C), &self.arm9)?;
         set(&mut rom, 0x24, self.arm9_entry);
@@ -99,7 +103,7 @@ impl RomSample {
                 overlay.id,
                 OVERLAY,
                 u32::try_from(overlay.announced)?,
-                16,
+                overlay.zeroed,
                 overlay.initializers.0,
                 overlay.initializers.1,
                 file,

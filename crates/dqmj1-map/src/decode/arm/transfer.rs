@@ -1,4 +1,6 @@
-use super::super::{Access, Effect, Flow, Instruction, LINK, PROGRAM, STACK, bit, field, moved};
+use super::super::{
+    Access, Effect, Flow, Instruction, LINK, PROGRAM, STACK, bit, field, moved, stored,
+};
 use super::{PIPELINE, SIZE, flag, invalid, plain};
 
 pub fn transfer(word: u32, address: u32) -> Instruction {
@@ -10,7 +12,7 @@ pub fn transfer(word: u32, address: u32) -> Instruction {
         Access::Store
     };
     let width = if flag(word, 22) { 1 } else { 4 };
-    let index = if by_register { bit(field(word, 0)) } else { 0 };
+    let index = by_register.then(|| field(word, 0));
     memory(word, address, access, width, amount, index)
 }
 
@@ -20,7 +22,7 @@ pub fn small_transfer(word: u32, address: u32) -> Instruction {
     if !immediate && word & 0xF00 != 0 {
         return invalid();
     }
-    let index = if immediate { 0 } else { bit(field(word, 0)) };
+    let index = (!immediate).then(|| field(word, 0));
     let (access, width) = match (flag(word, 20), word >> 5 & 3) {
         (true, 2) => (Access::Load, 1),
         (true, _) => (Access::Load, 2),
@@ -49,22 +51,22 @@ fn memory(
     access: Access,
     width: u8,
     amount: Option<u32>,
-    index: u16,
+    index: Option<u8>,
 ) -> Instruction {
     let (base, register) = (field(word, 16), field(word, 12));
     let (before, up) = (flag(word, 24), flag(word, 23));
     let written_back = !before || flag(word, 21);
-    let second = if width == 8 { bit(register + 1) } else { 0 };
-    let data = bit(register) | second;
+    let data = bit(register) | if width == 8 { bit(register + 1) } else { 0 };
     if written_back && base == PROGRAM {
         return invalid();
     }
     let moved = amount.map(|amount| moved(amount, up));
     let offset = if before { moved } else { Some(0) };
     let kept = if written_back { bit(base) } else { 0 };
+    let place = bit(base) | index.map_or(0, bit);
     let (reads, writes) = match access {
-        Access::Load => (index | bit(base), data | kept),
-        Access::Store => (index | bit(base) | data, kept),
+        Access::Load => (place, data | kept),
+        Access::Store => (place | data, kept),
     };
     let effect = if let (PROGRAM, Some(offset), Access::Load) = (base, offset, access) {
         let address = address.wrapping_add(PIPELINE).wrapping_add_signed(offset);
@@ -78,6 +80,8 @@ fn memory(
             access,
             base,
             offset,
+            index,
+            stored: stored(access, data),
             width,
         }
     };
@@ -122,6 +126,8 @@ pub fn block_transfer(word: u32) -> Instruction {
         access,
         base,
         offset: Some(offset),
+        index: None,
+        stored: stored(access, list),
         width: 4,
     };
     Instruction::with_flow(SIZE, flow)

@@ -1,18 +1,26 @@
 use dqmj1_map::decode::Mode;
-use dqmj1_map::facts::{Facts, Place, Span, build};
+use dqmj1_map::facts::{Atlas, Facts, Place, Span, build, sign};
 use dqmj1_map::image::{Image, Module};
 use dqmj1_map::survey::{Evidence, Seed, survey};
 
 use crate::assembly::{
-    CALL_R1, CLEAR_R0, LOAD_R1_FROM_R0, POP, PUSH, RETURN, STORE_R1_AT_R0, bytes, call, jump,
-    jump_if_equal, literal,
+    CALL_R1, CLEAR_R0, LOAD_R1_FROM_R0, POP, PUSH, RETURN, STORE_R1_AT_R0, bytes, call, halves,
+    jump, jump_if_equal, literal,
 };
 use crate::support::TestResult;
 
-const BASE: u32 = 0x0200_0800;
+pub const BASE: u32 = 0x0200_0800;
 const HIGH: u32 = 0x0218_0000;
 
 fn describe(images: &[(Module, u32, Vec<u8>, u32)], entries: &[(Module, u32)]) -> Vec<Facts> {
+    describe_mode(images, entries, Mode::Arm)
+}
+
+fn describe_mode(
+    images: &[(Module, u32, Vec<u8>, u32)],
+    entries: &[(Module, u32)],
+    mode: Mode,
+) -> Vec<Facts> {
     let images = images.iter().map(|(module, address, bytes, zeroed)| Image {
         module: *module,
         address: *address,
@@ -22,20 +30,20 @@ fn describe(images: &[(Module, u32, Vec<u8>, u32)], entries: &[(Module, u32)]) -
     let seeds = entries.iter().map(|&(module, address)| Seed {
         module,
         address,
-        mode: Mode::Arm,
+        mode,
         evidence: Evidence::Entry,
         origin: address,
     });
     build(&survey(images.collect(), &seeds.collect::<Vec<_>>()), &[])
 }
 
-fn single(words: &[u32], zeroed: u32) -> TestResult<Facts> {
+pub fn single(words: &[u32], zeroed: u32) -> TestResult<Facts> {
     let images = [(Module::Arm9, BASE, bytes(words), zeroed)];
     let mut facts = describe(&images, &[(Module::Arm9, BASE)]);
     facts.pop().ok_or_else(|| "no module".into())
 }
 
-const fn place(module: Module, address: u32) -> Place {
+pub const fn place(module: Module, address: u32) -> Place {
     Place {
         module: Some(module),
         address,
@@ -166,14 +174,15 @@ fn a_pointer_given_to_a_call_is_read() -> TestResult {
         0xE280_0004,
         call(BASE + 16, BASE + 28),
         POP,
-        BASE + 32,
+        BASE + 36,
+        LOAD_R1_FROM_R0,
         RETURN,
         7,
         8,
     ];
     let facts = single(&words, 0)?;
     let function = facts.functions.first().ok_or("no function")?;
-    let expected = [BASE + 32, BASE + 36].map(|address| place(Module::Arm9, address));
+    let expected = [BASE + 36, BASE + 40].map(|address| place(Module::Arm9, address));
     assert_eq!(function.reads, expected);
     Ok(())
 }
@@ -307,6 +316,126 @@ fn the_signature_ignores_addresses_and_nothing_else() -> TestResult {
     let data = BASE + 40;
     assert_eq!(sample(0, data, 77)?, sample(3, data, 77)?);
     assert_ne!(sample(0, data, 77)?, sample(0, data, 78)?);
+    Ok(())
+}
+
+#[test]
+fn a_register_that_any_call_changes_is_unknown_after_it() -> TestResult {
+    let words = [
+        PUSH,
+        literal(12, BASE + 4, BASE + 20),
+        call(BASE + 8, BASE + 24),
+        0xE59C_0004,
+        POP,
+        BASE + 28,
+        RETURN,
+        7,
+        8,
+    ];
+    let facts = single(&words, 0)?;
+    let function = facts.functions.first().ok_or("no function")?;
+    assert_eq!(function.reads, [place(Module::Arm9, BASE + 28)]);
+    Ok(())
+}
+
+#[test]
+fn a_literal_loaded_under_a_condition_is_not_certain() -> TestResult {
+    let words = [
+        literal(0, BASE, BASE + 16),
+        0x059F_0008,
+        0xE590_1004,
+        RETURN,
+        BASE + 24,
+        BASE + 32,
+        1,
+        2,
+        3,
+        4,
+    ];
+    let facts = single(&words, 0)?;
+    let function = facts.functions.first().ok_or("no function")?;
+    let expected = [BASE + 24, BASE + 32].map(|address| place(Module::Arm9, address));
+    assert_eq!(function.reads, expected);
+    Ok(())
+}
+
+#[test]
+fn a_load_of_two_words_keeps_both_in_the_function() -> TestResult {
+    let words = [0xE1CF_00D0, RETURN, 7, 8];
+    let facts = single(&words, 0)?;
+    let sizes: Vec<u32> = facts
+        .functions
+        .iter()
+        .map(|found| found.span.size)
+        .collect();
+    assert_eq!(sizes, [16]);
+    Ok(())
+}
+
+#[test]
+fn the_filler_of_the_secure_area_is_not_data() -> TestResult {
+    let start = 0x0200_0000;
+    let mut words = vec![7; 0x200];
+    let code = start + 0x800;
+    words.extend([
+        literal(0, code, code + 12),
+        LOAD_R1_FROM_R0,
+        RETURN,
+        start + 0x10,
+    ]);
+    let images = [(Module::Arm9, start, bytes(&words), 0)];
+    let facts = describe(&images, &[(Module::Arm9, code)]);
+    let facts = facts.first().ok_or("no module")?;
+    let function = facts.functions.first().ok_or("no function")?;
+    assert_eq!((function.reads.len(), facts.data.len()), (0, 0));
+    Ok(())
+}
+
+#[test]
+fn a_thumb_call_is_masked_whole() -> TestResult {
+    let sample = |padding: usize| -> TestResult<String> {
+        let target = 8 + 2 * u16::try_from(padding)?;
+        let mut code = halves(&[0xB500, 0xF000, 0xF800 | (target - 6) >> 1, 0xBD00]);
+        code.extend(halves(&vec![0; padding]));
+        code.extend(halves(&[0x4770, 0]));
+        let images = [(Module::Arm9, BASE, code, 0)];
+        let facts = describe_mode(&images, &[(Module::Arm9, BASE)], Mode::Thumb);
+        let function = facts.first().and_then(|facts| facts.functions.first());
+        Ok(function.ok_or("no function")?.signature.clone())
+    };
+    assert_eq!(sample(0)?, sample(300)?);
+    Ok(())
+}
+
+#[test]
+fn the_same_bytes_in_two_modes_have_two_signatures() -> TestResult {
+    let code = halves(&[0x4770, 0xE12F]);
+    let image = Image {
+        module: Module::Arm9,
+        address: BASE,
+        bytes: &code,
+        zeroed: 0,
+    };
+    let seed = Seed {
+        module: Module::Arm9,
+        address: BASE,
+        mode: Mode::Thumb,
+        evidence: Evidence::Entry,
+        origin: BASE,
+    };
+    let territories = survey(vec![image], &[seed]);
+    let atlas = Atlas {
+        territories: &territories,
+    };
+    let territory = territories.first().ok_or("no module")?;
+    let mut function = territory.functions.get(&BASE).ok_or("no function")?.clone();
+    let span = Span {
+        address: BASE,
+        size: 2,
+    };
+    let thumb = sign(atlas, territory, &function, span);
+    function.body.mode = Mode::Arm;
+    assert_ne!(thumb, sign(atlas, territory, &function, span));
     Ok(())
 }
 

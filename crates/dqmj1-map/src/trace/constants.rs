@@ -1,11 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::body::{Body, Step};
+use super::liveness::{ARGUMENTS, Needs, RESULT};
 use crate::decode::{Access, Effect, Flow, Instruction, Mode, PROGRAM, bit};
 use crate::image::Image;
 
 const REGISTERS: usize = 16;
-const ARGUMENTS: usize = 4;
 const CLOBBERED_BY_CALL: u16 = 0b0101_0000_0000_1111;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,6 +32,18 @@ impl Value {
     }
 }
 
+impl Value {
+    const fn is_pointer(self) -> bool {
+        matches!(
+            self,
+            Self::Known {
+                source: Some(_),
+                ..
+            }
+        )
+    }
+}
+
 type State = [Value; REGISTERS];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -50,11 +62,12 @@ pub struct References {
     pub pointers: BTreeSet<Reference>,
 }
 
-pub fn references(image: &Image<'_>, body: &Body) -> References {
+pub fn references(image: &Image<'_>, body: &Body, needs: &Needs) -> References {
     let states = settle(image, body);
     let mut collector = Collector {
         found: References::default(),
         body,
+        needs,
         sources: BTreeMap::new(),
         used: BTreeSet::new(),
     };
@@ -156,6 +169,7 @@ fn produce(
 struct Collector<'a> {
     found: References,
     body: &'a Body,
+    needs: &'a Needs,
     sources: BTreeMap<u32, u32>,
     used: BTreeSet<u32>,
 }
@@ -178,18 +192,17 @@ impl Collector<'_> {
                 access,
                 base,
                 offset,
+                index,
+                stored,
                 ..
             } => {
-                let place = get(state, base);
-                match (place, offset) {
-                    (Value::Known { value, source }, Some(offset)) => {
-                        self.used.extend(source);
-                        let address = value.wrapping_add_signed(offset);
-                        self.access(access, Reference { site, address });
-                    }
-                    _ => self.escape(site, place),
+                let start = offset.unwrap_or(0);
+                self.access(access, site, get(state, base), start);
+                let table = index.map(|index| get(state, index));
+                if let Some(table) = table.filter(|value| value.is_pointer()) {
+                    self.access(access, site, table, 0);
                 }
-                self.escape_all(site, instruction.reads & !bit(base), state);
+                self.escape_all(site, stored, state);
             }
             Effect::Copy { .. } | Effect::Literal { .. } => {}
             Effect::Coprocessor => self.use_all(instruction.reads, state),
@@ -223,7 +236,9 @@ impl Collector<'_> {
             Flow::JumpRegister { register } | Flow::CallRegister { register } => register,
             Flow::JumpLoaded => PROGRAM,
             Flow::Return => {
-                self.escape(site, get(state, 0));
+                if self.needs.result {
+                    self.escape(site, get(state, RESULT));
+                }
                 return true;
             }
             _ => return false,
@@ -267,7 +282,13 @@ impl Collector<'_> {
         self.found.calls.insert((Reference { site, address }, mode));
     }
 
-    fn access(&mut self, access: Access, reference: Reference) {
+    fn access(&mut self, access: Access, site: u32, base: Value, offset: i32) {
+        let Value::Known { value, source } = base else {
+            return;
+        };
+        self.used.extend(source);
+        let address = value.wrapping_add_signed(offset);
+        let reference = Reference { site, address };
         match access {
             Access::Load => self.found.reads.insert(reference),
             Access::Store => self.found.writes.insert(reference),
@@ -275,9 +296,7 @@ impl Collector<'_> {
     }
 
     fn escape_arguments(&mut self, site: u32, state: &State) {
-        for &value in state.iter().take(ARGUMENTS) {
-            self.escape(site, value);
-        }
+        self.escape_all(site, self.needs.at(site) & ARGUMENTS, state);
     }
 
     fn escape_all(&mut self, site: u32, registers: u16, state: &State) {

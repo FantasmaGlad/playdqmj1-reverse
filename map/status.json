@@ -9576,6 +9576,7 @@
     {"module": "arm7-wram", "address": "0x03806510", "value": "located"},
     {"module": "arm7-wram", "address": "0x03806520", "value": "located"},
     {"module": "arm7-wram", "address": "0x038066d0", "value": "located"},
+    {"module": "arm7-wram", "address": "0x038066dc", "value": "located"},
     {"module": "arm7-wram", "address": "0x03806718", "value": "located"},
     {"module": "arm7-wram", "address": "0x03806924", "value": "located"},
     {"module": "arm7-wram", "address": "0x0380692c", "value": "located"},

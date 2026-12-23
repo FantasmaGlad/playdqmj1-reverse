@@ -1,4 +1,7 @@
-use super::{Access, Effect, Flow, Instruction, LINK, Mode, PROGRAM, STACK, bit, signed};
+use super::{
+    Access, Effect, Flow, Instruction, LINK, Mode, PROGRAM, STACK, SYSTEM_CALL_READS,
+    SYSTEM_CALL_WRITES, bit, signed, stored,
+};
 
 const SIZE: u32 = 2;
 const PAIR: u32 = 4;
@@ -164,6 +167,8 @@ fn transfer(access: Access, base: u8, offset: Option<i32>, width: u8, data: u16)
         access,
         base,
         offset,
+        index: None,
+        stored: stored(access, data),
         width,
     })
 }
@@ -177,9 +182,17 @@ fn register_transfer(half: u16) -> Instruction {
         5 | 7 => (Access::Load, 2),
         _ => (Access::Load, 1),
     };
-    let mut instruction = transfer(access, low(half, 3), None, width, bit(low(half, 0)));
-    instruction.reads |= bit(low(half, 6));
-    instruction
+    let (base, index, data) = (low(half, 3), low(half, 6), bit(low(half, 0)));
+    let mut instruction = transfer(access, base, None, width, data);
+    instruction.reads |= bit(index);
+    instruction.causing(Effect::Memory {
+        access,
+        base,
+        offset: None,
+        index: Some(index),
+        stored: stored(access, data),
+        width,
+    })
 }
 
 const fn direction(half: u16) -> Access {
@@ -272,7 +285,7 @@ fn block_transfer(half: u16) -> Instruction {
 fn conditional_branch(half: u16, address: u32) -> Instruction {
     match half >> 8 & 0xF {
         14 => invalid(),
-        15 => plain(),
+        15 => plain().touching(SYSTEM_CALL_READS, SYSTEM_CALL_WRITES),
         _ => {
             let distance = signed(byte(half), 8) << 1;
             let target = address.wrapping_add(PIPELINE).wrapping_add_signed(distance);

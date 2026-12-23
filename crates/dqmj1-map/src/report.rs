@@ -6,7 +6,7 @@ use crate::compare::{Cause, Difference};
 use crate::decode::Mode;
 use crate::facts::{Facts, PairCounts, Span};
 use crate::image::Module;
-use crate::survey::{Evidence, Survey};
+use crate::survey::{Evidence, Survey, Territory};
 
 pub fn counts(survey: &Survey<'_>, facts: &[Facts]) -> String {
     let territories = survey.territories.iter();
@@ -22,6 +22,7 @@ pub fn counts(survey: &Survey<'_>, facts: &[Facts]) -> String {
             format!("code={code}"),
             format!("data={}", total(&facts.data)),
             format!("unattributed={}", total(&facts.unattributed)),
+            format!("unreached={}", unreached(territory)),
         ];
         words.extend(Evidence::ALL.map(|evidence| {
             let functions = territory.functions.values();
@@ -31,6 +32,12 @@ pub fn counts(survey: &Survey<'_>, facts: &[Facts]) -> String {
         words.join(" ") + "\n"
     });
     lines.collect()
+}
+
+fn unreached(territory: &Territory<'_>) -> u32 {
+    let functions = territory.functions.values();
+    let holes = functions.flat_map(|function| function.body.holes());
+    holes.map(|(start, end)| end - start).sum()
 }
 
 pub fn differences(differences: &[Difference]) -> String {

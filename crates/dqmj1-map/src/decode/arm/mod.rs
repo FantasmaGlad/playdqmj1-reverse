@@ -1,6 +1,9 @@
 mod transfer;
 
-use super::{Effect, Flow, Instruction, LINK, Mode, PROGRAM, bit, field, signed};
+use super::{
+    Effect, Flow, Instruction, LINK, Mode, PROGRAM, SYSTEM_CALL_READS, SYSTEM_CALL_WRITES, bit,
+    field, signed,
+};
 use transfer::{block_transfer, coprocessor_transfer, small_transfer, transfer};
 
 const SIZE: u32 = 4;
@@ -264,7 +267,10 @@ fn program_write(word: u32, operation: u32, left: u8, value: Option<u32>) -> Ins
 }
 
 fn coprocessor(word: u32) -> Instruction {
-    if flag(word, 24) || !flag(word, 4) {
+    if flag(word, 24) {
+        return plain().touching(SYSTEM_CALL_READS, SYSTEM_CALL_WRITES);
+    }
+    if !flag(word, 4) {
         return plain();
     }
     let register = field(word, 12);

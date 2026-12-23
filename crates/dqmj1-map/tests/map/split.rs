@@ -1,3 +1,4 @@
+use dqmj1_map::decode::Mode;
 use dqmj1_map::image::{Module, split};
 use dqmj1_map::survey::survey_rom;
 use playdqmj1_core::nds::Rom;
@@ -68,6 +69,35 @@ fn two_modules_never_share_their_memory() -> TestResult {
     let beyond = [(DTCM, vec![RETURN], u32::MAX)];
     let reason = refused(|rom| rom.arm7 = processor(ARM7, &[RETURN], &beyond))?;
     assert!(reason.contains("beyond the address space"), "{reason}");
+    Ok(())
+}
+
+#[test]
+fn the_zeroed_memory_of_a_module_belongs_to_it() -> TestResult {
+    let copies = [(WRAM, vec![RETURN], 0), (DTCM, vec![RETURN], WRAM - DTCM)];
+    let reason = refused(|rom| rom.arm7 = processor(ARM7, &[RETURN], &copies))?;
+    assert!(reason.contains("overlap in memory"), "{reason}");
+    Ok(())
+}
+
+#[test]
+fn an_initializer_may_be_a_thumb_function() -> TestResult {
+    let mut sample = RomSample::new();
+    sample.overlays[1].code = vec![0xBD00_B500, 0, OVERLAY + 1];
+    let rom = sample.build()?;
+    let survey = survey_rom(&Rom::parse(&rom)?)?;
+    let territory = &survey.territories[4];
+    assert!(territory.starts_at(OVERLAY, Mode::Thumb));
+    Ok(())
+}
+
+#[test]
+fn damaged_code_does_not_keep_the_search_busy() -> TestResult {
+    let mut resident = vec![0; 0x200];
+    resident.extend([0xFA00_0001, 0xEB00_0003, 0xE12F_FF10, 0xE25E_F004]);
+    let copies = [(ITCM, vec![RETURN], 0), (DTCM, vec![7, 8], 8)];
+    let reason = refused(|rom| rom.arm9 = processor(ARM9, &resident, &copies))?;
+    assert!(reason.contains("is no function"), "{reason}");
     Ok(())
 }
 

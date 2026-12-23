@@ -4,6 +4,8 @@ mod thumb;
 pub const STACK: u8 = 13;
 pub const LINK: u8 = 14;
 pub const PROGRAM: u8 = 15;
+const SYSTEM_CALL_READS: u16 = 0b1111;
+const SYSTEM_CALL_WRITES: u16 = 0b1011;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Mode {
@@ -84,6 +86,8 @@ pub enum Effect {
         access: Access,
         base: u8,
         offset: Option<i32>,
+        index: Option<u8>,
+        stored: u16,
         width: u8,
     },
 }
@@ -209,6 +213,13 @@ const fn field(word: u32, shift: u32) -> u8 {
 const fn signed(value: u32, bits: u32) -> i32 {
     let unused = u32::BITS - bits;
     (value << unused).cast_signed() >> unused
+}
+
+const fn stored(access: Access, data: u16) -> u16 {
+    match access {
+        Access::Load => 0,
+        Access::Store => data,
+    }
 }
 
 const fn moved(amount: u32, up: bool) -> i32 {

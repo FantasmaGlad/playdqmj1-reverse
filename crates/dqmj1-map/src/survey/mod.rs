@@ -1,5 +1,6 @@
 mod epilogue;
 mod gaps;
+mod needs;
 mod plausible;
 mod search;
 mod seeds;
@@ -36,6 +37,10 @@ impl Evidence {
 
     pub const fn is_declared(self) -> bool {
         matches!(self, Self::Entry | Self::Initializer)
+    }
+
+    pub const fn is_reached_by_calls_alone(self) -> bool {
+        matches!(self, Self::Call | Self::Jump)
     }
 
     pub const fn is_firm(self) -> bool {

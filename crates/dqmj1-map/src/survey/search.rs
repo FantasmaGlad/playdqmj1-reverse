@@ -1,11 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::epilogue::unreachable_epilogue;
+use super::needs::refine;
 use super::plausible::Judge;
 use super::{Evidence, Function, Gap, Seed, Territory, gaps};
 use crate::decode::Mode;
 use crate::image::{Image, Module};
-use crate::trace::{references, trace, trace_with};
+use crate::trace::{Needs, references, trace, trace_with};
 
 const THUMB_PADDING: [[u8; 2]; 3] = [[0x00, 0x00], [0x00, 0x1C], [0xC0, 0x46]];
 const MAX_LOOK_AHEAD: usize = 16;
@@ -27,6 +28,7 @@ pub fn survey<'a>(images: Vec<Image<'a>>, seeds: &[Seed]) -> Vec<Territory<'a>> 
             found = search.sequential();
         }
         if found.is_empty() && !search.extend() {
+            refine(&mut search.territories);
             return search.territories;
         }
         search.spread(found);
@@ -57,7 +59,7 @@ impl Territory<'_> {
                 let epilogues = epilogues.into_iter().flatten().copied();
                 let epilogues: Vec<u32> = epilogues.filter(|start| *start < limit).collect();
                 let body = trace_with(&self.image, address, mode, limit, &epilogues);
-                let references = references(&self.image, &body);
+                let references = references(&self.image, &body, &Needs::unknown());
                 let function = Function {
                     evidence,
                     origin,
@@ -109,11 +111,14 @@ impl Search<'_> {
                 let Some(entry) = unreachable_epilogue(territory, gap.start) else {
                     continue;
                 };
-                if let Some(function) = territory.functions.get(&entry) {
-                    let known = (function.body.mode, function.evidence, function.origin);
+                let Some(function) = territory.functions.get(&entry) else {
+                    continue;
+                };
+                let known = (function.body.mode, function.evidence, function.origin);
+                let inside = gap.start < function.body.limit;
+                let epilogues = territory.epilogues.entry(entry).or_default();
+                if inside && epilogues.insert(gap.start) {
                     reopened.insert(entry, known);
-                    let epilogues = territory.epilogues.entry(entry).or_default();
-                    epilogues.insert(gap.start);
                 }
             }
             extended |= !reopened.is_empty();
@@ -242,6 +247,7 @@ impl Search<'_> {
             let end = territory.image.end();
             for gap in gaps(territory) {
                 if gap.inside {
+                    seeds.extend(self.hidden(territory, gap));
                     continue;
                 }
                 if gap.end == end && !leads_to_code(territory, gap.start) {
@@ -265,6 +271,27 @@ impl Search<'_> {
             }
         }
         seeds
+    }
+
+    fn hidden(&self, territory: &Territory<'_>, gap: Gap) -> Option<Seed> {
+        let owner = territory.function_over(gap.start)?;
+        let (address, mode) = (gap.start, owner.body.mode);
+        let first = territory.image.instruction(mode, address);
+        if first.conditional || !first.stacks_link() || territory.interior.contains(&address) {
+            return None;
+        }
+        let body = trace(&territory.image, address, mode, owner.body.limit);
+        let judge = Judge {
+            territories: &self.territories,
+        };
+        let accepted = judge.accepts(territory, &body, owner.body.limit);
+        accepted.then_some(Seed {
+            module: territory.image.module,
+            address,
+            mode,
+            evidence: Evidence::Sequence,
+            origin: address,
+        })
     }
 
     fn propose(

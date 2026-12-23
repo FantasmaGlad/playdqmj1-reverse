@@ -58,6 +58,8 @@ fn arm_effects_on_addresses() {
         access: Access::Load,
         base,
         offset,
+        index: None,
+        stored: 0,
         width,
     };
     let cases = [
@@ -87,7 +89,17 @@ fn arm_effects_on_addresses() {
         ),
         (0xE590_1004, load(0, Some(4), 4)),
         (0xE490_1004, load(0, Some(0), 4)),
-        (0xE790_1002, load(0, None, 4)),
+        (
+            0xE790_1002,
+            Effect::Memory {
+                access: Access::Load,
+                base: 0,
+                offset: None,
+                index: Some(2),
+                stored: 0,
+                width: 4,
+            },
+        ),
         (0xE5D0_1004, load(0, Some(4), 1)),
         (0xE1C0_20D8, load(0, Some(8), 8)),
         (0xE890_0006, load(0, Some(0), 4)),
@@ -175,6 +187,8 @@ fn registers_read_and_written() {
         (0xE5A0_1004, 0b0011, 0b0001),
         (0xE1C0_20D8, 0b0001, 0b1100),
         (0xE1C0_20F8, 0b1101, 0),
+        (0xE12F_FF33, 0b1000, 0b0100_0000_0000_0000),
+        (0xEF00_0003, 0b1111, 0b1011),
     ];
     for (word, reads, writes) in cases {
         let found = arm(word);
@@ -242,6 +256,8 @@ fn thumb_effects_on_addresses() {
         access: Access::Store,
         base: 1,
         offset: Some(4),
+        index: None,
+        stored: 0b0001,
         width: 2,
     };
     assert_eq!(thumb(0x8088, 0).effect, store);

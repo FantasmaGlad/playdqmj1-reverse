@@ -112,7 +112,6 @@ fn a_base_that_is_written_back_stays_in_the_table() -> TestResult {
         (0xE482_1004, vec![FIRST, FIRST + 4]),
         (0xE5A2_1004, vec![FIRST + 4]),
         (0xE522_1004, vec![FIRST - 4]),
-        (0xE682_1003, vec![FIRST]),
         (0xE8A2_000A, vec![FIRST, FIRST + 8]),
         (0xE922_000A, vec![FIRST - 8]),
         (0xE882_000A, vec![FIRST]),
@@ -124,12 +123,54 @@ fn a_base_that_is_written_back_stays_in_the_table() -> TestResult {
     for (load, read, write) in [
         (0xE492_1004, FIRST, FIRST + 4),
         (0xE8B2_000A, FIRST, FIRST + 8),
-        (0xE692_1003, FIRST, FIRST),
         (0xE932_000A, FIRST - 8, FIRST - 8),
     ] {
         let found = found(&[load, STORE_R1_AT_R2])?;
         assert_eq!(found, (vec![read], vec![write]), "{load:#010x}");
     }
+    Ok(())
+}
+
+#[test]
+fn a_base_moved_by_a_register_forgets_its_offset() -> TestResult {
+    let add_eight_to_r2 = 0xE282_2008;
+    let stored = found(&[add_eight_to_r2, 0xE682_1003, STORE_R1_AT_R2])?;
+    assert_eq!(stored, (vec![], vec![FIRST, FIRST + 8]));
+    let loaded = found(&[add_eight_to_r2, 0xE692_1003, STORE_R1_AT_R2])?;
+    assert_eq!(loaded, (vec![FIRST + 8], vec![FIRST]));
+    Ok(())
+}
+
+#[test]
+fn the_sum_of_two_tables_may_lie_in_both() -> TestResult {
+    let words = [
+        literal(3, BASE + 4, BASE + POOL + 4),
+        0xE082_0003,
+        STORE_R1_AT_R0,
+        CLEAR_R0,
+    ];
+    assert_eq!(found(&words)?, (vec![], vec![FIRST, SECOND]));
+    Ok(())
+}
+
+#[test]
+fn an_offset_that_differs_on_two_paths_is_unknown() -> TestResult {
+    let (sixteen, thirty_two_if_not_equal) = (0xE3A0_1010, 0x13A0_1020);
+    let words = [
+        sixteen,
+        thirty_two_if_not_equal,
+        ADD_R0_R2_R1,
+        STORE_R1_AT_R0,
+        CLEAR_R0,
+    ];
+    assert_eq!(found(&words)?, (vec![], vec![FIRST]));
+    Ok(())
+}
+
+#[test]
+fn an_address_given_to_a_coprocessor_is_neither_read_nor_written() -> TestResult {
+    let clean_cache_at_r2 = 0xEE07_2F3A;
+    assert_eq!(found(&[clean_cache_at_r2])?, (vec![], vec![]));
     Ok(())
 }
 

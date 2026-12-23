@@ -65,6 +65,14 @@ fn accesses_through_a_base_that_is_not_followed_are_counted() {
 }
 
 #[test]
+fn an_access_of_two_possible_origins_is_counted_in_both() {
+    let load_r0_from_stack_if_equal = 0x059D_0004;
+    let report = counted(&[load_r0_from_stack_if_equal, STORE_R1_AT_R0, RETURN]);
+    let stores = "arm9 stores through_argument=1 through_stack=1 through_memory=0 ";
+    assert!(report.contains(stores), "{report}");
+}
+
+#[test]
 fn a_return_that_is_not_taken_reloads_nothing() {
     let copy_r4_from_r0 = 0xE1A0_4000;
     let return_if_equal = 0x08BD_8010;

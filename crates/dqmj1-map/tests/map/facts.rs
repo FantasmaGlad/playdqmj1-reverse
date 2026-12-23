@@ -5,7 +5,7 @@ use dqmj1_map::survey::{Evidence, Seed, survey};
 
 use crate::assembly::{
     CALL_R1, CLEAR_R0, LOAD_R1_FROM_R0, POP, PUSH, RETURN, STORE_R1_AT_R0, bytes, call, halves,
-    jump, jump_if_equal, literal,
+    jump, jump_if_equal, literal, literal_if_equal,
 };
 use crate::support::TestResult;
 
@@ -48,6 +48,41 @@ pub const fn place(module: Module, address: u32) -> Place {
         module: Some(module),
         address,
     }
+}
+
+#[test]
+fn a_target_that_the_caller_may_have_set_is_unknown() -> TestResult {
+    let words = [
+        PUSH,
+        literal_if_equal(1, BASE + 4, BASE + 16),
+        CALL_R1,
+        POP,
+        BASE + 20,
+        RETURN,
+    ];
+    let facts = single(&words, 0)?;
+    let function = facts.functions.first().ok_or("no function")?;
+    assert_eq!(function.calls, []);
+    assert_eq!(function.indirect_calls, [BASE + 8]);
+    Ok(())
+}
+
+#[test]
+fn the_memory_of_the_arm7_holds_tables() -> TestResult {
+    let base = 0x037F_8000;
+    let words = [
+        literal(0, base, base + 12),
+        STORE_R1_AT_R0,
+        RETURN,
+        base + 16,
+        7,
+    ];
+    let images = [(Module::Arm7Wram, base, bytes(&words), 0)];
+    let facts = describe(&images, &[(Module::Arm7Wram, base)]);
+    let function = facts.first().and_then(|facts| facts.functions.first());
+    let function = function.ok_or("no function")?;
+    assert_eq!(function.writes, [place(Module::Arm7Wram, base + 16)]);
+    Ok(())
 }
 
 #[test]

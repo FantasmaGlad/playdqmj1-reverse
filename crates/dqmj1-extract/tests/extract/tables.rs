@@ -30,7 +30,7 @@ fn table(name: &str) -> Vec<u8> {
         "BtlEnmyPrm.bin" => records(b"BEPT", 88, 11),
         "AbilityTbl.bin" => vec![2; 32 * 99],
         "SkillTbl.bin" => records(b"SKIL", 240, 0),
-        "AI_ActionTBL.bin" => vec![4; 256],
+        "AI_ActionTBL.bin" => vec![1; 256],
         "AI_CorrectTbl.bin" => vec![5; 2_048],
         "AI_IntelTBL.bin" => vec![6; 2_560],
         "AI_PatternTbl.bin" => vec![7; 480],
@@ -137,8 +137,9 @@ fn a_table_that_its_reader_refuses_writes_nothing() -> TestResult {
 }
 
 #[test]
-fn an_aim_that_no_routine_serves_writes_nothing() -> TestResult {
+fn a_row_that_the_rules_of_a_battle_refuse_writes_nothing() -> TestResult {
     for (refused, row) in [
+        ("AI_ActionTBL.bin", 1),
         ("AI_TargetSelectAllyTbl.bin", 5),
         ("AI_TargetSelectEnemyTbl.bin", 3),
     ] {

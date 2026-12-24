@@ -8,6 +8,7 @@ pub mod files;
 pub mod flow;
 pub mod image;
 pub mod json;
+pub mod layout;
 pub mod pseudocode;
 pub mod report;
 pub mod status;

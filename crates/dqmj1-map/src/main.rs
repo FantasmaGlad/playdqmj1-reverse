@@ -15,13 +15,13 @@ use dqmj1_map::files::{
 use dqmj1_map::flow::{self, Reading};
 use dqmj1_map::pseudocode::write_pseudocode;
 use dqmj1_map::survey::Survey;
-use dqmj1_map::{MapError, report};
+use dqmj1_map::{MapError, layout, report};
 use playdqmj1_core::nds::Region;
 
 const WRONG_ARGUMENTS: u8 = 2;
 
-fn run(command: &Command) -> Result<String, Box<dyn Error>> {
-    Ok(match command {
+fn run(command: &Command) -> Result<(String, bool), Box<dyn Error>> {
+    let report = match command {
         Command::Help => format!("{}\n", cli::USAGE),
         Command::Version => format!("{}\n", cli::VERSION),
         Command::Facts { rom, map, japan } => {
@@ -60,8 +60,30 @@ fn run(command: &Command) -> Result<String, Box<dyn Error>> {
             let found = read_functions(&texts.collect::<Result<Vec<_>, _>>()?)?;
             Ok(report::differences(&compare(survey, &found)))
         })?,
+        Command::Accesses {
+            map,
+            tree,
+            objects,
+            json,
+        } => return compare_types(map, tree, objects, *json),
         Command::Pseudocode { map, out, raw } => write_pseudocode(map, out, raw)?,
-    })
+    };
+    Ok((report, true))
+}
+
+fn compare_types(
+    map: &Path,
+    tree: &Path,
+    objects: &Path,
+    json: bool,
+) -> Result<(String, bool), Box<dyn Error>> {
+    let report = layout::compare(map, tree, objects)?;
+    let text = if json {
+        report.to_json()
+    } else {
+        report.to_text()
+    };
+    Ok((text, report.is_accepted()))
 }
 
 struct Found {
@@ -93,11 +115,12 @@ fn describe(rom: &Path, japan: Option<&Path>) -> Result<Found, MapError> {
     })
 }
 
-fn execute(command: &Command) -> Result<(), Box<dyn Error>> {
-    let report = run(command)?;
+fn execute(command: &Command) -> Result<bool, Box<dyn Error>> {
+    let (report, accepted) = run(command)?;
     let mut stdout = io::stdout().lock();
     stdout.write_all(report.as_bytes())?;
-    Ok(stdout.flush()?)
+    stdout.flush()?;
+    Ok(accepted)
 }
 
 fn main() -> ExitCode {
@@ -109,7 +132,8 @@ fn main() -> ExitCode {
         }
     };
     match execute(&command) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
         Err(err) => {
             eprintln!("error: {err}");
             ExitCode::FAILURE

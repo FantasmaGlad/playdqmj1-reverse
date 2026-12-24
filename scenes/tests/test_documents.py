@@ -1,0 +1,318 @@
+import contextlib
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from player import cli
+from player.built import open_built
+from player.cartridge import identify
+from player.errors import Refused
+from player.exclusion import (
+    BITS, FILES, REGISTERS, ROM, SENDING, STACK, TAIL, VALUES, load_exclusions,
+)
+from player.scene import EXCLUSIONS, MOST_FRAMES, load
+from tests import fabric
+
+LIBRARY = Path(__file__).resolve().parents[1] / "library"
+
+
+def excluded(**changes):
+    kept = {"name": "one", "module": "arm9", "address": "0x02100000", "bytes": 4,
+            "rule": FILES, "proof": "Because."}
+    return {key: value for key, value in (kept | changes).items() if value is not None}
+
+
+class Bench(unittest.TestCase):
+    workbench = fabric.Workbench
+
+    def setUp(self):
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        self.bench = self.workbench(Path(holder.name))
+
+
+class SceneTest(Bench):
+    def refused(self, document, reason):
+        with self.assertRaisesRegex(Refused, reason):
+            load(self.bench.store(document, "made-up"))
+
+    def test_a_scene_is_read_step_by_step(self):
+        scene = load(self.bench.store(fabric.scene()))
+        self.assertEqual((scene.frames, scene.checkpoints, len(scene.steps)), (15, 6, 6))
+        self.assertEqual((scene.steps[0].press, scene.steps[1].touch), (("a",), (4, 5)))
+
+    def test_check_reads_a_scene_alone(self):
+        path, out = self.bench.store(fabric.scene()), io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(cli.main(["check", str(path)]), 0)
+        told = "scene=made-up start=state frames=15 checkpoints=6 exclusions=0\n"
+        self.assertEqual(out.getvalue(), told)
+        path.write_text("{")
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(cli.main(["check", str(path)]), 1)
+
+    def test_a_faulty_scene_is_refused(self):
+        step = {"frames": 1}
+        for changes, reason in (
+            ({"schema": 2}, "schema: expected an integer"),
+            ({"schema": True}, "schema: expected an integer"),
+            ({"start": None}, "start is missing"), ({"picture": "x"}, "picture is unknown"),
+            ({"rom": "AB"}, "rom: expected a sha256"),
+            ({"name": "Two words"}, "name: expected a name"),
+            ({"start": {"kind": "boot", "sha256": "0" * 64}}, "a boot has none"),
+            ({"start": {"kind": "state"}}, "a boot has none"),
+            ({"start": {"kind": "film"}}, "expected one of"),
+            ({"steps": [{"frames": 0}]}, r"steps\[0\].frames: expected an integer from 1"),
+            ({"steps": [{"frames": 1.0}]}, "expected an integer"),
+            ({"steps": "none"}, "expected a list"),
+            ({"steps": [step | {"press": ["z"]}]}, "expected one of a, b"),
+            ({"steps": [step | {"press": ["a", "a"]}]}, "named twice"),
+            ({"steps": [step | {"touch": [256, 0]}]}, "from 0 to 255"),
+            ({"steps": [step | {"record": "view"}]}, "expected true or false"),
+            ({"steps": [{"repeat": 2, "steps": [{"repeat": 2, "steps": [step]}]}]}, "is missing"),
+            ({"steps": [{"repeat": 11, "steps": [{"frames": 3600}]}]}, f"more than {MOST_FRAMES} frames"),
+            ({"steps": [{"repeat": 1000, "steps": [step | {"record": True}] * 2}]}, "1000 checkpoints"),
+            ({"reaches": [{"module": "arm7", "address": "0x02000000"}]}, "expected one of arm9"),
+            ({"reaches": [{"module": "arm9", "address": "0x2000000"}]}, "expected an address"),
+            ({"reaches": [{"module": "arm9", "address": "0x02000000"}] * 2}, "repeated"),
+            ({"exclusions": ["unproven"]}, "expected one of"),
+            ({"exclusions": ["main-stack"] * 2}, "repeated"),
+            ({"expected": ["0" * 64]}, "6 checkpoints, 1 expected"),
+            ({"expected": ["0"]}, "sha256"),
+        ):
+            self.refused(fabric.scene(**changes), reason)
+
+    def test_an_object_stays_in_the_memory_of_its_module(self):
+        one = {"name": "x", "module": "arm9", "address": "0x023ffffe", "bytes": 4}
+        self.refused(fabric.scene(objects=[one]), "out of the memory of arm9")
+        self.refused(fabric.scene(objects=[one | {"address": "0x02000000"}] * 2), "repeated")
+
+    def test_a_scene_bears_the_name_of_its_file(self):
+        self.refused(fabric.scene("another"), "the scene is named another")
+
+    def test_a_broken_file_is_refused_with_its_line(self):
+        path = self.bench.directory / "made-up.json"
+        for text, reason in (
+            ('{\n"schema": 1\n"name": 2}', "made-up.json:3: "),
+            ('{"schema": 1, "schema": 1}', "key repeated: schema"),
+            ("[" * 100_000, "nested too deep"), (" " * (257 << 10), "more than"),
+            ("[]", "expected an object"),
+        ):
+            path.write_text(text)
+            with self.assertRaisesRegex(Refused, reason):
+                load(path)
+        path.write_bytes(b"\xff")
+        with self.assertRaisesRegex(Refused, "utf-8"):
+            load(path)
+        with self.assertRaisesRegex(Refused, "cannot be read"):
+            load(self.bench.directory / "absent.json")
+
+
+class ExclusionTest(Bench):
+    def read(self, *entries):
+        document = {"schema": 1, "exclusions": list(entries)}
+        return load_exclusions(self.bench.store(document, "exclusions"))
+
+    def test_every_rule_reads_its_own_parameter(self):
+        for rule, size, given, expected in (
+            (BITS, 4, {"mask": "0x00000200"}, 0x200), (ROM, 4, {"offset": 0x15E}, 0x15E),
+            (TAIL, 8, {}, None), (SENDING, 8, {}, None), (REGISTERS, 72, {}, None),
+            (VALUES, 2, {"values": ["0x00000000", "0x00000042"]}, (0, 0x42)),
+        ):
+            found = self.read(excluded(rule=rule, bytes=size, **given))
+            self.assertEqual(found["one"].parameter, expected, rule)
+        stack = {"rule": STACK, "module": "arm9-dtcm", "address": "0x027e0100"}
+        for pointer, expected in (("interrupts", None), ("0x0207860c", 0x0207860C)):
+            found = self.read(excluded(pointer=pointer, **stack))
+            self.assertEqual(found["one"].parameter, expected)
+
+    def test_a_faulty_exclusion_is_refused(self):
+        both = {"rule": VALUES, "values": ["0x00000000", "0x00000000"]}
+        for changes, reason in (
+            ({"proof": None}, "proof is missing"), ({"proof": " "}, "expected a text"),
+            ({"bytes": 65540}, "from 4 to 65536"), ({"rule": "any"}, "expected one of"),
+            ({"mask": "0x00000001"}, "mask goes with the rule bits"),
+            ({"rule": BITS}, "mask goes with"), ({"rule": ROM}, "offset goes with"),
+            ({"rule": BITS, "mask": "0xffffffff"}, "a mask of one bit"), (both, "repeated"),
+            ({"rule": VALUES, "values": ["0x00000000"]}, "a list of 2 to 4"),
+            ({"rule": ROM, "offset": 0x1FE}, "from 0 to 508"), ({"rule": TAIL}, "from 8 to 1024"),
+            ({"rule": FILES, "address": "0x02100002"}, "whole words"),
+            ({"rule": REGISTERS, "bytes": 76}, "from 72 to 72"),
+            ({"rule": STACK, "pointer": "interrupts"}, "covers the fast data"),
+            ({"rule": STACK, "pointer": "0x04000000", "module": "arm9-dtcm",
+              "address": "0x027e0100"}, "no memory of the ARM9"),
+        ):
+            with self.assertRaisesRegex(Refused, reason):
+                self.read(excluded(**changes))
+
+    def test_exclusions_neither_repeat_nor_overlap(self):
+        for other, reason in (
+            (excluded(address="0x02200000"), "repeated"),
+            (excluded(name="two", bytes=8, address="0x020ffffc"), "overlap"),
+            (excluded(name="two", module="overlay1", address="0x02200000", bytes=8), None),
+        ):
+            if reason is None:
+                self.assertEqual(len(self.read(excluded(), other)), 2)
+                continue
+            with self.assertRaisesRegex(Refused, reason):
+                self.read(excluded(), other)
+
+
+class LibraryTest(unittest.TestCase):
+    def test_every_scene_is_valid_and_ends_on_a_checkpoint(self):
+        scenes = [load(path) for path in sorted(LIBRARY.glob("*.json"))]
+        self.assertTrue(scenes)
+        for scene in scenes:
+            self.assertTrue(scene.steps[-1].record, scene.name)
+
+    def test_every_exclusion_serves_a_scene(self):
+        used = {one.name for path in LIBRARY.glob("*.json") for one in load(path).exclusions}
+        self.assertEqual(used, set(load_exclusions(EXCLUSIONS)))
+
+
+    def test_the_fast_data_are_compared_but_for_named_places(self):
+        aside = sorted(
+            (one.span.address, one.span.address + one.span.size)
+            for one in load_exclusions(EXCLUSIONS).values() if one.span.module == "arm9-dtcm"
+        )
+        self.assertEqual(aside, [
+            (0x027E0054, 0x027E0058), (0x027E0084, 0x027E3B7C), (0x027E3B84, 0x027E3F7C),
+        ])
+
+    def test_the_named_objects_are_the_known_ones(self):
+        found = {
+            (one.name, one.span.module, one.span.address, one.span.size)
+            for path in LIBRARY.glob("*.json") for one in load(path).objects
+        }
+        self.assertEqual(found, {
+            ("random", "arm9", 0x0209A764, 8), ("fighters", "overlay1", 0x0221D2BC, 0x1300),
+        })
+
+
+class CartridgeTest(Bench):
+    def opened(self, data):
+        self.bench.rom.write_bytes(data)
+        return identify(self.bench.rom, fabric.digest(data))
+
+    def test_the_modules_are_cut_out_of_the_rom(self):
+        found = self.opened(fabric.rom())
+        self.assertEqual(len(found.images["arm9"]), fabric.ARM9_SIZE)
+        self.assertEqual(found.images["arm9-itcm"], fabric.filler(2, fabric.FAST_SIZE))
+        self.assertEqual(found.images["overlay2"], fabric.filler(12, fabric.OVERLAY_SIZE))
+
+    def test_another_rom_is_refused(self):
+        with self.assertRaisesRegex(Refused, "expected the rom"):
+            identify(self.bench.rom, "0" * 64)
+
+    def test_a_rom_that_lies_is_refused(self):
+        table = fabric.TABLE_AT
+        for at, value, reason in (
+            (0x28, 0x02000004, "not at 0x02000000"), (0x2C, 0x7FFFFFFF, "out of the rom"),
+            (0x54, 64, "expected 3 overlays"), (0x50, 0x7FFFFFF0, "out of the rom"),
+            (table + 28, 1 << 24, "not described"), (table + 24, 9, "has no file"),
+            (table + 32, 2, "not described"), (table + 8, 0x1000, "not the size of its file"),
+            (table + 4, 0x023FFFFF, "not described"), (fabric.ARM9_AT + 0xB68, 0, "not listed"),
+            (fabric.ARM9_AT + fabric.ARM9_SIZE + 0x60, 0x02000000, "block of arm9-itcm"),
+            (fabric.ARM9_AT + fabric.ARM9_SIZE + 0x70, 0x1C, "bytes of no memory"),
+        ):
+            data = fabric.rom()
+            data[at:at + 4] = value.to_bytes(4, "little")
+            with self.assertRaisesRegex(Refused, reason):
+                self.opened(data)
+
+    def test_an_overlay_is_loaded_when_its_first_page_is_there(self):
+        found, main = self.opened(fabric.rom()), bytearray(0x400000)
+        image = found.images["overlay2"]
+        always = "arm9", "arm9-itcm"
+        for size, loaded in ((len(image), (*always, "overlay2")), (8, always)):
+            main[0x184B40:0x184B40 + len(image)] = image[:size].ljust(len(image), b"\0")
+            self.assertEqual(found.loaded({"main": bytes(main)}), loaded)
+
+    def test_an_empty_or_short_file_is_refused(self):
+        for data in (b"", b"x" * 100):
+            with self.assertRaises(Refused):
+                self.opened(data)
+
+
+class BuiltTest(Bench):
+    def opened(self, **changes):
+        original = identify(self.bench.rom, fabric.digest(fabric.rom()))
+        return open_built(self.bench.build(listing=changes), original)
+
+    def test_a_listing_that_tells_the_rom_is_admitted(self):
+        self.assertEqual([one.name for one in self.opened().functions], ["first", "second"])
+
+    def test_a_listing_that_does_not_tell_the_rom_is_refused(self):
+        _, told = fabric.built()
+        writes, functions = told["writes"], told["functions"]
+        blind = [one | {"counter": None} for one in functions]
+        extra = fabric.write("arm9", fabric.MAIN + 0x300, b"\x00")
+        for changes, reason in (
+            ({"writes": writes[1:]}, "the listing is not the rom at arm9 0x02000100"),
+            ({"writes": writes[:3] + writes[4:]}, "the listing is not the rom at overlay1"),
+            ({"writes": writes[:2] + writes[3:], "functions": blind}, "the rom at arm9-itcm"),
+            ({"writes": [*writes, extra]}, "the listing is not the rom at arm9 0x02000300"),
+            ({"writes": [*writes, writes[0]]}, "overlap"), ({"writes": []}, "expected a list of 1"),
+            ({"writes": [*writes, fabric.write("overlay1", 0x02200000, b"\x01")]}, "out of the module"),
+            ({"writes": [extra | {"bytes": "0"}]}, "expected bytes"),
+            ({"rom": "0" * 64}, "built from the rom"),
+            ({"built": "0" * 64}, "expected the rom"), ({"functions": []}, "expected a list of 1"),
+            ({"functions": functions * 2}, "listed twice"), ({"schema": 2}, "schema"),
+            ({"functions": [functions[0] | {"address": "0x02300000"}]}, "first is out of arm9"),
+            ({"functions": [functions[0] | {"counter": "0x01ff8042"}]}, "whole word"),
+            ({"functions": [functions[0] | {"counter": "0x04000000"}]}, "no memory of the ARM9"),
+            ({"functions": [functions[0] | {"counter": "0x02200000"}]}, "is in no write"),
+            ({"functions": [functions[0] | {"counter": "0x01ff8040"}]}, "does not start at zero"),
+        ):
+            with self.assertRaisesRegex(Refused, reason, msg=str(changes)[:80]):
+                self.opened(**changes)
+
+
+class WholeRomTest(Bench):
+    def opened(self, at=0, data=b"", sealed=True):
+        original = identify(self.bench.rom, fabric.digest(fabric.rom()))
+        path = self.bench.build()
+        held = bytearray(path.read_bytes())
+        held[at:at + len(data)] = data
+        path.write_bytes(fabric.seal(held) if sealed else held)
+        told = json.loads(path.with_suffix(".json").read_text()) | {"built": fabric.digest(held)}
+        path.with_suffix(".json").write_text(json.dumps(told))
+        return open_built(path, original)
+
+    def test_a_rom_that_differs_out_of_the_modules_is_refused(self):
+        moved, last = 0x200, fabric.LAST_FILE_AT + 0x200
+        footer = fabric.ARM9_AT + len(fabric.program(b"")) + fabric.FAST_SIZE + 32
+        for at, data, reason in (
+            (0x0C, b"evil", "the header differs"), (0x3FF0, b"evil", "the header differs"),
+            (0x15E, b"\0\0", "the checksum of the header"),
+            (footer, b"evil", "the end of the program"),
+            (fabric.ARM7_AT + moved + 40, b"evil", "the program of the ARM7"),
+            (fabric.NAMES_AT + moved, b"evil", "the name table"), (last + 9, b"evil", "file 3"),
+            (fabric.TITLE_AT + moved + 0x800, b"evil", "the title"),
+            (fabric.TABLE_AT + moved + 12, b"\0\5", "the overlay table"),
+            (last - 16, b"evil", "bytes of no part of the rom before file 3"),
+            (last + fabric.LAST_FILE_SIZE, b"evil", "does not end with its last file"),
+            (fabric.FILES_AT + moved + 28, (last + 0x80).to_bytes(4, "little"), "does not end with"),
+            (0x80, (last + 0x80).to_bytes(4, "little"), "does not end with"),
+            (0x3C, b"\x20", "the header differs"), (0x30, b"\0\0\0\0", "covers another part"),
+            (fabric.ARM9_AT + fabric.ARM9_SIZE + 0x60, b"evil", "the fast data differ"),
+        ):
+            with self.subTest(reason, at=at), self.assertRaisesRegex(Refused, reason):
+                self.opened(at, data, sealed=at != 0x15E)
+
+    def test_files_are_all_further_by_the_same_distance(self):
+        original = identify(self.bench.rom, fabric.digest(fabric.rom()))
+        held, told = fabric.built()
+        held = bytearray(held)
+        at, size = fabric.LAST_FILE_AT + 0x200, fabric.LAST_FILE_SIZE
+        held[at:at + size + 16] = b"\xff" * 16 + held[at:at + size]
+        table = fabric.FILES_AT + 0x200 + 24
+        ends = at + 16, at + 16 + size
+        held[table:table + 8] = b"".join(one.to_bytes(4, "little") for one in ends)
+        held[0x80:0x84] = (at + 16 + size).to_bytes(4, "little")
+        path = self.bench.build(listing={"built": fabric.digest(fabric.seal(held))})
+        path.write_bytes(held)
+        with self.assertRaisesRegex(Refused, "not all further by 512 bytes"):
+            open_built(path, original)

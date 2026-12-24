@@ -10,11 +10,14 @@ from batching.cut import Cut, cut_of
 from batching.errors import Misused, Refused
 from batching.files import as_json, write_whole
 from batching.folder import Folder
-from batching.gamemap import GameMap
+from batching.gamemap import MODULES, GameMap, address_of
 from batching.listing import Images
+from batching.model import model_of
 from batching.order import ORDERS, ordered
 from batching.prover import REPOSITORY, Prover, path_from
-from batching.tables import missing_rows, pages_table, plan_document, plan_table
+from batching.status import Reader
+from batching.tables import missing_rows, pages_table, plan_document, plan_table, status_document, status_table
+from batching.trap import Trapper, trap_document, trap_table
 from batching.tree import Tree
 
 PASSED, FAILED, MISUSED = 0, 1, 2
@@ -34,6 +37,13 @@ def _jobs(text: str) -> int:
     if not 1 <= value <= MOST_JOBS:
         raise argparse.ArgumentTypeError(f"from 1 to {MOST_JOBS}")
     return value
+
+
+def _address(text: str) -> int:
+    try:
+        return address_of(text)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("write 0x and eight lowercase digits") from error
 
 
 class Choice(argparse.Namespace):
@@ -77,7 +87,7 @@ def _parents() -> dict[str, argparse.ArgumentParser]:
 
 def parser() -> argparse.ArgumentParser:
     parts = _parents()
-    whole = argparse.ArgumentParser(prog="python3 batches/run.py", description="Cut the game into batches and prepare their folders.")
+    whole = argparse.ArgumentParser(prog="python3 batches/run.py", description="Cut the game into batches and follow their proof.")
     actions = whole.add_subparsers(dest="action", required=True, metavar="action")
     batches = actions.add_parser("batches", parents=[parts["map"]], help="cut the map into batches, lowest level first")
     batches.add_argument("--order", choices=ORDERS, default=ORDERS[0], help="battle: overlay1 and what it calls first; calls: levels alone")
@@ -88,6 +98,19 @@ def parser() -> argparse.ArgumentParser:
     batch.add_argument("--drafts", type=Path, help="folder of the drafts, code/ in the tree by default")
     batch.add_argument("--resume", action="store_true", help="compile, prove again and tell what is missing")
     batch.add_argument("--only", action="append", default=[], metavar="FUNCTION", help="with --resume, prove this one, repeat for several")
+    trap = actions.add_parser("trap", parents=[parts["map"], parts["bench"]], help="copy a proved batch with hidden faults")
+    trap.add_argument("--at", type=Path, required=True, metavar="FOLDER", help="folder of the proved batch")
+    trap.add_argument("--copy", type=Path, required=True, help="folder that the reviewer receives")
+    trap.add_argument("--answer", type=Path, required=True, help="file that says what was planted, outside the copy")
+    trap.add_argument("--seed", type=int, default=1, help="seed of the draw, 1 by default")
+    trap.add_argument("--faults", type=int, choices=(2, 3), default=3, help="faults to plant, 3 by default")
+    status = actions.add_parser("status", parents=list(parts.values()), help="read the state of every function from its evidence")
+    status.add_argument("--folders", type=Path, help="folder that holds the folders of the batches at work")
+    status.add_argument("--reach", type=Path, action="append", default=[], help="list written by the bench, repeat for several")
+    status.add_argument("--order", choices=ORDERS, default=ORDERS[0], help="order of the batches")
+    pick = actions.add_parser("pick", parents=[parts["map"], parts["tree"]], help="table of what changes between repeated bodies")
+    pick.add_argument("module", choices=MODULES)
+    pick.add_argument("address", type=_address)
     return whole
 
 
@@ -122,7 +145,38 @@ def _batch(choice: Choice) -> int:
     return FAILED if missing else PASSED
 
 
-ACTIONS = {"batches": _batches, "batch": _batch}
+def _trap(choice: Choice) -> int:
+    folder = Folder(choice.at, choice.game, choice.cut)
+    trapped = Trapper(folder, choice.prover, choice.listed, choice.seed, choice.faults, choice.within).run(choice.copy, choice.answer)
+    _print(choice, trap_document(trapped), trap_table(trapped))
+    return PASSED
+
+
+def _status(choice: Choice) -> int:
+    reader = Reader(choice.game, choice.cut, choice.prover)
+    status = reader.read(choice.source, choice.folders, ordered(choice.cut, choice.order), choice.reach)
+    _print(choice, status_document(status), status_table(status))
+    return PASSED if status.is_sound else FAILED
+
+
+def _pick(choice: Choice) -> int:
+    place = choice.module, choice.address
+    if place not in choice.cut.scope.functions:
+        raise Misused(f"{choice.module} {choice.address:#010x} is not a function of the game")
+    group = choice.cut.group(place)
+    if len(group) < 2:
+        raise Refused("the map", 0, f"{choice.module} {choice.address:#010x} is not repeated")
+    model = model_of(choice.game, choice.listed, group)
+
+    def name(at: tuple[str, int]) -> str:
+        function = choice.game.function(at)
+        return choice.source.name(at) or (function.identity if function else f"{at[0].replace('-', '_')}_{at[1]:08x}")
+
+    _print(choice, model.as_rows(), model.shown(name))
+    return PASSED
+
+
+ACTIONS = {"batches": _batches, "batch": _batch, "trap": _trap, "status": _status, "pick": _pick}
 
 
 def main(arguments: Sequence[str] | None = None) -> int:

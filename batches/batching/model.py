@@ -41,6 +41,23 @@ class Model:
             rows.append(f"{len(self.functions) - len(kept)} more in other batches")
         return rows
 
+    def as_rows(self) -> dict:
+        return {
+            "schema": 1,
+            "model": {"module": self.functions[0].module, "address": f"{self.functions[0].address:#010x}"},
+            "slots": [
+                {"name": slot.name, "kind": slot.kind, "offsets": [f"{each:#x}" for each in slot.offsets]} for slot in self.slots
+            ],
+            "functions": [
+                {
+                    "module": function.module,
+                    "address": f"{function.address:#010x}",
+                    "values": [{"module": module, "value": f"{value:#010x}"} for module, value in values],
+                }
+                for function, values in zip(self.functions, self.rows, strict=True)
+            ],
+        }
+
 
 def _value(value: tuple[str | None, int], name: Callable[[Place], str]) -> str:
     module, number = value

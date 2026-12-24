@@ -47,6 +47,19 @@ class Commands(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("already there", errors)
 
+    def test_status_and_pick_answer_in_both_forms(self) -> None:
+        code, text, _ = ran("status", *self.whole)
+        self.assertEqual(code, 0)
+        self.assertIn("1 batches are free", text)
+        self.assertEqual(json.loads(ran("status", *self.whole, "--json")[1])["modules"]["overlay1"]["located"], 3)
+        self.sample.write("tree/battle/one.c", "int one(void);\nint one(void)\n{\n\treturn 1;\n}\n")
+        code, text, _ = ran("status", *self.whole)
+        self.assertEqual(code, 1)
+        self.assertIn(f"held: overlay1 {START:#010x} one: no evidence", text)
+        pick = ["pick", "overlay1", f"{START:#010x}", *self.map, "--tree", str(self.sample.tree)]
+        self.assertIn("the bodies are the same", ran(*pick)[1])
+        self.assertEqual(len(json.loads(ran(*pick, "--json")[1])["functions"]), 2)
+
     def test_a_function_that_nobody_asked_for_is_not_called_proved(self) -> None:
         sample, rows = self.sample, [(name, START + 8 * rank) for rank, name in enumerate(("one", "two", "three"))]
         sample.plant_tree({"overlay1": rows}, {"include/game.h": "".join(f"int {name}(void);\n" for name, _ in rows)})
@@ -71,11 +84,17 @@ class Commands(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertRegex(errors, "^error: .*(Not a directory|File exists)")
 
+    def test_a_function_that_nothing_repeats_has_no_model(self) -> None:
+        code, _, errors = ran("pick", "overlay1", f"{START + 16:#010x}", *self.map, "--tree", str(self.sample.tree))
+        self.assertEqual(code, 1)
+        self.assertIn("is not repeated", errors)
+
     def test_wrong_words_give_two(self) -> None:
         at = ["--at", str(self.sample.root / "work")]
         for words in (
-            [], ["cut"], ["batches", "--order", "none"],
-            ["batch", "x", *at, *self.whole, "--within", "900"],
+            [], ["cut"], ["batches", "--order", "none"], ["pick", "overlay1", "2184b40"],
+            ["pick", "overlay1", "0x02184b44", *self.whole[:6]], ["batch", "x", *at, *self.whole, "--within", "900"],
+            ["status", *self.whole[:6], "--bench", "none.py"],
         ):
             with self.subTest(words):
                 self.assertEqual(ran(*words)[0], 2)

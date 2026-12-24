@@ -6,8 +6,12 @@ from pathlib import Path
 
 from player.cartridge import Cartridge, identify
 from player.document import Node, open_document
+from player.entry import way
 from player.errors import Refused
-from player.memory import DTCM, ITCM, MODULES, Span, region_at, span
+from player.explained import Words
+from player.function import Function
+from player.memory import DTCM, FAST_CODE, ITCM, MODULES, Span, region_at, span
+from player.moved import Moves
 from player.whole_rom import check_rest
 
 SCHEMA = 1
@@ -15,20 +19,6 @@ LARGEST_LISTING = 64 << 20
 MOST_FUNCTIONS, MOST_WRITES = 20_000, 200_000
 LARGEST_WRITE = 1 << 20
 BLOCK = 4096
-BRANCH, BRANCH_FROM_THUMB = 0xEA, bytes.fromhex("7847c046")
-
-
-@dataclass(frozen=True)
-class Function:
-    module: str
-    address: int
-    name: str
-    placed: int
-    counter: int | None
-
-    @property
-    def entry(self) -> Span:
-        return Span(self.module, self.address, 4)
 
 
 @dataclass(frozen=True)
@@ -50,13 +40,10 @@ class Built:
     cartridge: Cartridge
     functions: tuple[Function, ...]
     writes: tuple[Written, ...]
+    numbers: tuple[Span, ...] = ()
 
     def laid_anew(self) -> set[str]:
-        return {one.module for one in self.functions if not self._keeps_its_place(one)}
-
-    def _keeps_its_place(self, one: Function) -> bool:
-        entry = self.cartridge.image_at(one.entry)
-        return one.placed == one.address or entry[3] == BRANCH or entry == BRANCH_FROM_THUMB
+        return {one.module for one in self.functions if not one.keeps_its_entry}
 
 
 def _counter(node: Node) -> int | None:
@@ -80,12 +67,16 @@ def _check_counter(node: Node, counter: int, writes: tuple[Written, ...]) -> Non
 
 
 def _function(node: Node) -> Function:
-    fields = node.table({"module", "address", "name", "placed", "counter"})
+    fields = node.table({"module", "address", "name", "placed", "entry", "counter", "written"})
     module, address = fields["module"].one_of(MODULES), fields["address"].address()
     span(module, address, 4, node.where)
-    placed = fields["placed"].address()
-    region_at(placed & ~1, 2)
-    return Function(module, address, fields["name"].text(200), placed, _counter(fields["counter"]))
+    placed, entry = fields["placed"].address(), fields["entry"].address()
+    for pointer in (placed, entry):
+        region_at(pointer & ~1, 2)
+    return Function(
+        module, address, fields["name"].text(200), placed, entry, _counter(fields["counter"]),
+        fields["written"].boolean(),
+    )
 
 
 def _written(node: Node) -> Written:
@@ -105,7 +96,8 @@ def _listing(node: Node) -> Listing:
     functions = tuple(_function(one) for one in fields["functions"].items(1, MOST_FUNCTIONS))
     counters = [one.counter for one in functions if one.counter is not None]
     entries = [(one.module, one.address) for one in functions]
-    for values, what in ((counters, "counter"), (entries, "function")):
+    places = [one.placed & ~1 for one in functions]
+    for values, what in ((counters, "counter"), (entries, "function"), (places, "place")):
         if len(set(values)) != len(values):
             raise fields["functions"].refuse(f"a {what} is listed twice")
     writes = tuple(_written(one) for one in fields["writes"].items(1, MOST_WRITES))
@@ -151,7 +143,15 @@ def _check_entry(built: Cartridge, function: Function) -> None:
         raise Refused(f"{built.path}: {function.name} is out of {function.module}")
 
 
-def open_built(path: Path, original: Cartridge) -> Built:
+def _check_place(original: Cartridge, function: Function) -> None:
+    counter = function.counter
+    if counter is None or FAST_CODE.holds(counter, 4) and counter >= original.fast_code_end:
+        return
+    place = f"the counter at {counter:#010x} is in a place of the original"
+    raise Refused(f"{function.name}: {place}")
+
+
+def open_built(path: Path, original: Cartridge, atlas: Path) -> Built:
     listing = open_document(path.with_suffix(".json"), LARGEST_LISTING, _listing)
     if listing.rom != original.sha256:
         raise Refused(f"{path}: built from the rom {listing.rom}, not from {original.sha256}")
@@ -165,4 +165,12 @@ def open_built(path: Path, original: Cartridge) -> Built:
     check_rest(original.path, cartridge.path)
     for function in listing.functions:
         _check_entry(cartridge, function)
-    return Built(cartridge, listing.functions, listing.writes)
+        _check_place(original, function)
+        if way(cartridge, function, function.entry) is None:
+            where = f"{function.name} has its entry at {function.entry:#010x}"
+            raise Refused(f"{path}: {where}, which does not lead to its code")
+        if function.written and function.counter is None and not function.keeps_its_entry:
+            raise Refused(f"{path}: {function.name} has a new entry and no counter to prove it")
+    moves = Moves(original, cartridge, listing.functions, atlas)
+    moves.check()
+    return Built(cartridge, listing.functions, listing.writes, Words(moves).check())

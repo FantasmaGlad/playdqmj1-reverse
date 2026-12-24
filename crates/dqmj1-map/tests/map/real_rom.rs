@@ -1,9 +1,10 @@
 use std::fs;
 use std::path::PathBuf;
 
-use dqmj1_map::check::{check, check_against};
+use dqmj1_map::check::{check, check_against, check_reading_against};
 use dqmj1_map::facts::Facts;
-use dqmj1_map::files::{facts_of, facts_path, with_survey, write_facts};
+use dqmj1_map::files::{facts_of, facts_path, with_survey, write_facts, write_reading};
+use dqmj1_map::flow::read;
 use dqmj1_map::image::Module;
 use playdqmj1_core::nds::Region;
 
@@ -19,8 +20,11 @@ fn rom() -> TestResult<PathBuf> {
 #[test]
 #[ignore = "reads the EUR ROM named by PLAYDQMJ1_ROM_EUR"]
 fn the_published_map_comes_from_the_rom() -> TestResult {
-    let facts = with_survey(&rom()?, Region::Eur, |survey| Ok(facts_of(survey)))?;
+    let (facts, reading) = with_survey(&rom()?, Region::Eur, |survey| {
+        Ok((facts_of(survey), read(survey)))
+    })?;
     check_against(&repository_map(), facts, false)?;
+    check_reading_against(&repository_map(), &reading)?;
     Ok(())
 }
 
@@ -28,10 +32,14 @@ fn the_published_map_comes_from_the_rom() -> TestResult {
 #[ignore = "reads the EUR ROM named by PLAYDQMJ1_ROM_EUR"]
 fn two_runs_in_two_directories_write_the_same_bytes() -> TestResult {
     let (first, second) = (Scratch::new("first")?, Scratch::new("second")?);
-    for scratch in [&first, &second] {
+    let (facts, reading) = with_survey(&rom()?, Region::Eur, |survey| {
+        Ok((facts_of(survey), read(survey)))
+    })?;
+    let again = with_survey(&rom()?, Region::Eur, |survey| Ok(facts_of(survey)))?;
+    for (scratch, facts) in [(&first, facts), (&second, again)] {
         let map = scratch.join("map");
-        let facts = with_survey(&rom()?, Region::Eur, |survey| Ok(facts_of(survey)))?;
         write_facts(&map, &facts)?;
+        write_reading(&map, &reading)?;
         check(&map)?;
     }
     for module in Module::ALL {

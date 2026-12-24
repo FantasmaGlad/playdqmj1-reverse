@@ -33,6 +33,14 @@ impl Word {
     pub const fn is_unusual(self) -> bool {
         matches!(self, Self::Register(register) if register > LAST_ARGUMENT)
     }
+
+    pub fn named(name: &str) -> Option<Self> {
+        if let Some(index) = name.strip_prefix("stack") {
+            return index.parse().ok().map(Self::Stack);
+        }
+        let register = name.strip_prefix('r')?.parse().ok()?;
+        (register <= LAST_REGISTER).then_some(Self::Register(register))
+    }
 }
 
 impl fmt::Display for Word {

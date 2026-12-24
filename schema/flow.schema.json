@@ -1,0 +1,243 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "What each function of one module receives, leaves and reaches",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "module",
+    "functions"
+  ],
+  "properties": {
+    "schema": {
+      "const": 1
+    },
+    "module": {
+      "enum": [
+        "arm9",
+        "arm9-itcm",
+        "overlay0",
+        "overlay1",
+        "overlay2"
+      ]
+    },
+    "functions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/function"
+      }
+    }
+  },
+  "$defs": {
+    "address": {
+      "type": "string",
+      "pattern": "^0x[0-9a-f]{8}$"
+    },
+    "register": {
+      "type": "string",
+      "pattern": "^r[0-3]$"
+    },
+    "answer": {
+      "enum": [
+        "no",
+        "uncertain",
+        "yes"
+      ]
+    },
+    "left": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "bool",
+          "u8",
+          "s8",
+          "u16",
+          "s16",
+          "word",
+          "r0",
+          "r1",
+          "r2",
+          "r3"
+        ]
+      },
+      "description": "Every value that a return may leave: the narrowest type that holds it, or the register that brought it unchanged"
+    },
+    "function": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "address",
+        "arguments",
+        "stack_arguments",
+        "uncertain_arguments",
+        "unusual_registers",
+        "result",
+        "result_read",
+        "result_high",
+        "result_high_read",
+        "jumps",
+        "unreached"
+      ],
+      "properties": {
+        "address": {
+          "$ref": "#/$defs/address"
+        },
+        "arguments": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/register"
+          },
+          "description": "Registers read before they are set, by the function or by one that it passes them to"
+        },
+        "stack_arguments": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "description": "Words read above the stack pointer of the entry, 0 for the fifth argument"
+        },
+        "uncertain_arguments": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/uncertain"
+          }
+        },
+        "unusual_registers": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^r[4-9]$"
+              },
+              {
+                "type": "string",
+                "pattern": "^r1[0-2]$"
+              }
+            ]
+          },
+          "description": "Registers r4 to r12 read before they are set, which no C prototype gives"
+        },
+        "result": {
+          "$ref": "#/$defs/left",
+          "description": "What r0 holds at the returns, empty when the function never returns"
+        },
+        "result_read": {
+          "$ref": "#/$defs/answer",
+          "description": "Whether a caller reads r0 before it sets it"
+        },
+        "result_high": {
+          "$ref": "#/$defs/left",
+          "description": "What r1 holds at the returns, empty when no caller reads it"
+        },
+        "result_high_read": {
+          "$ref": "#/$defs/answer",
+          "description": "Whether a caller reads r1 before it sets it; an r1 that a call leaves and that only an unknown function may read counts as unread"
+        },
+        "jumps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/jump"
+          }
+        },
+        "unreached": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/island"
+          },
+          "description": "Bytes that no path from the entry reaches and that no instruction loads as a literal"
+        }
+      }
+    },
+    "uncertain": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "argument",
+        "reason"
+      ],
+      "properties": {
+        "argument": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/register"
+            },
+            {
+              "type": "string",
+              "pattern": "^stack[0-9]+$"
+            }
+          ]
+        },
+        "reason": {
+          "enum": [
+            "unknown function",
+            "stack slot",
+            "system call",
+            "several overlays"
+          ]
+        }
+      }
+    },
+    "jump": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "address",
+        "cases",
+        "first",
+        "lowest"
+      ],
+      "properties": {
+        "address": {
+          "$ref": "#/$defs/address"
+        },
+        "cases": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "first": {
+          "$ref": "#/$defs/address",
+          "description": "Address of the first entry of the table"
+        },
+        "lowest": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Value that selects the first entry"
+        }
+      }
+    },
+    "island": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "address",
+        "size",
+        "name"
+      ],
+      "properties": {
+        "address": {
+          "$ref": "#/$defs/address"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "name": {
+          "enum": [
+            "epilogue",
+            "padding",
+            "table",
+            "code",
+            "unknown"
+          ]
+        }
+      }
+    }
+  }
+}

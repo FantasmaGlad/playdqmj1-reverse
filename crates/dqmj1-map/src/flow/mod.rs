@@ -9,9 +9,14 @@ mod machine;
 mod memory;
 mod solve;
 mod state;
+mod tables;
+mod text;
+mod unreached;
 mod value;
 
 pub use build::{Answer, FunctionFlow, MODULES, ModuleFlow, Reading, read};
 pub use form::Word;
 pub use kind::Kind;
 pub use solve::Left;
+pub use tables::Table;
+pub use unreached::{Island, Nature};

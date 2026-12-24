@@ -11,7 +11,7 @@ pub use build::build;
 pub use pair::{JAPAN, PairCounts, RegionFacts, call_order, pair};
 pub use place::Atlas;
 pub use signature::sign;
-pub(crate) use text::{address, read_address};
+pub(crate) use text::{address, list, read_address, read_list, read_size};
 
 use crate::decode::Mode;
 use crate::image::Module;

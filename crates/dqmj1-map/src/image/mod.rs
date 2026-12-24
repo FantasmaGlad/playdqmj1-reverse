@@ -8,6 +8,7 @@ use std::ops::Range;
 
 use crate::decode::{Instruction, Mode, decode};
 
+pub const THUMB_PADDING: [[u8; 2]; 3] = [[0x00, 0x00], [0x00, 0x1C], [0xC0, 0x46]];
 const MAPPED: Range<u32> = 0x01FF_8000..0x1000_0000;
 
 pub fn is_mapped(address: u32) -> bool {

@@ -5,9 +5,12 @@ use dqmj1_map::MapError;
 use dqmj1_map::check::{check, check_against};
 use dqmj1_map::decode::Mode;
 use dqmj1_map::facts::{Counterpart, Facts, FunctionFacts, Place, Span};
-use dqmj1_map::files::{MAX_FILE_BYTES, STATUS, facts_path, notes_path, write_facts};
+use dqmj1_map::files::{
+    MAX_FILE_BYTES, STATUS, facts_path, notes_path, write_facts, write_reading,
+};
 use dqmj1_map::image::Module;
 
+use crate::flow::idle;
 use crate::support::{Scratch, TestResult, refusal, repository_map};
 
 const DIGEST: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -101,6 +104,7 @@ impl Sample {
 
     pub fn write(&self, scratch: &Scratch) -> TestResult {
         write_facts(scratch.path(), &self.modules)?;
+        write_reading(scratch.path(), &idle(&self.modules))?;
         for (module, text) in &self.notes {
             fs::write(notes_path(scratch.path(), *module), text)?;
         }

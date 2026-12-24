@@ -16,15 +16,15 @@ pub(crate) fn read_address(value: &Value) -> Option<u32> {
     u32::from_str_radix(digits, 16).ok()
 }
 
-fn read_size(value: &Value) -> Option<u32> {
+pub(crate) fn read_size(value: &Value) -> Option<u32> {
     u32::try_from(value.as_number()?).ok()
 }
 
-fn list<T>(items: &[T], write: impl Fn(&T) -> Value) -> Value {
+pub(crate) fn list<T>(items: &[T], write: impl Fn(&T) -> Value) -> Value {
     Value::List(items.iter().map(write).collect())
 }
 
-fn read_list<T>(value: &Value, read: impl Fn(&Value) -> Option<T>) -> Option<Vec<T>> {
+pub(crate) fn read_list<T>(value: &Value, read: impl Fn(&Value) -> Option<T>) -> Option<Vec<T>> {
     value.as_list()?.iter().map(read).collect()
 }
 

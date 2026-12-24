@@ -14,7 +14,8 @@ usage: dqmj1-map facts <rom.nds> <map_dir> [--jpn <rom.nds>]
        dqmj1-map pseudocode <map_dir> <out_dir> <module.txt>...
        dqmj1-map --help | --version
 
-facts       Find the functions of the European ROM and write <map_dir>/<module>/facts.json
+facts       Find the functions of the European ROM and write <map_dir>/<module>/facts.json, then
+            flow.json for the ARM9: what each function receives, leaves and never reaches
 check       Refuse a map that breaks its schema or its rules, --rom also compares it with the ROM
 status      Write <map_dir>/status.json again from the map alone, for a new core revision
 images      Write every module as it is in memory, and layout.txt, for Ghidra

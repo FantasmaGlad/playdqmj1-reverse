@@ -10,10 +10,15 @@ from typing import Any
 
 from bench.checks import remarks_on
 from bench.errors import Misused, Refused
+from bench.files import as_json, write_whole
 from bench.gamemap import MODULES
 from bench.judge import EQUAL, MODES
+from bench.mutants import Mutants
 from bench.prove import Prover
+from bench.reach import survey
+from bench.record import Recorder
 from bench.session import REPOSITORY, Session, path_from
+from bench.shrink import Shrinker
 
 PASSED, FAILED, MISUSED = 0, 1, 2
 MOST_JOBS = 16
@@ -71,14 +76,29 @@ def parser() -> argparse.ArgumentParser:
     _add_budget(prove, MODES)
     prove.add_argument("--fresh", action="store_true", help="prove again what is already proved")
     prove.add_argument("--within", type=float, default=240.0, help="seconds after which the command stops, 240 by default")
+    prove.add_argument("--vectors", type=Path, help="folder outside every repository that receives the kept cases")
     actions.add_parser("check", parents=[chosen], help="compare the prototypes with the map, without running anything")
+    mutants = actions.add_parser("mutants", parents=[chosen], help="plant faults in the C and see whether they are refused")
+    mutants.add_argument("--count", type=_positive, default=10, help="faults judged per function, 10 by default")
+    mutants.add_argument("--seed", type=_positive, help="seed of the draw")
+    mutants.add_argument("--within", type=float, default=240.0, help="seconds after which the command stops, 240 by default")
+    mutants.add_argument("--fresh", action="store_true", help="plant again")
+    shrink = actions.add_parser("shrink", parents=[chosen], help="find a difference and make it as small as possible")
+    _add_budget(shrink, MODES[:1])
+    actions.add_parser("record", parents=[chosen], help="write proof/<module>.json from the results at hand")
+    reach = actions.add_parser("reach", parents=[shared], help="find the functions that the inputs cannot run")
+    reach.add_argument("module", choices=MODULES)
+    reach.add_argument("--out", type=Path, required=True, help="file that receives the list")
     return whole
 
 
 def _line(report: dict[str, Any]) -> str:
     head = f"{report['name']:28} {report['mode']:9} {report['verdict']:9}"
-    extra = " ".join(f"{name}={count}" for name, count in report["counts"].items())
-    told = f"{report['cases']} cases {report['reached']}/{report['outcomes']} outcomes cuts {report['cuts']} carries {report['carries']} {report['seconds']}s {extra}"
+    if report["mode"] == "mutants":
+        told = f"{report['planted']} planted, {report['refused']} refused, {report['equivalent']} equivalent of {report['sites']} places"
+    else:
+        extra = " ".join(f"{name}={count}" for name, count in report["counts"].items())
+        told = f"{report['cases']} cases {report['reached']}/{report['outcomes']} outcomes cuts {report['cuts']} carries {report['carries']} {report['seconds']}s {extra}"
     held = " (held)" if report.get("held") else ""
     return "\n".join([f"{head} {told}{held}", *(f"    {reason}" for reason in report["reasons"])])
 
@@ -102,14 +122,44 @@ def _reported(reports: Iterable[dict[str, Any]], as_document: bool) -> int:
 def _check(session: Session) -> int:
     remarks = list(remarks_on(session.bench, session.names))
     refused = sum(remark.is_refusal for remark in remarks)
+    stale = Recorder(session).stale()
     if session.choice.json:
         rows = [{"kind": each.kind, "name": each.name, "text": each.text, "refused": each.is_refusal} for each in remarks]
-        print(json.dumps({"schema": 1, "functions": len(session.names), "remarks": rows}, indent=2))
+        print(json.dumps({"schema": 1, "functions": len(session.names), "remarks": rows, "stale": stale}, indent=2))
     else:
         for remark in remarks:
             print(f"{'error' if remark.is_refusal else 'note'}: {remark}")
-        print(f"{len(session.names)} functions, {refused} refusals")
-    return FAILED if refused else PASSED
+        for each in stale:
+            print(f"error: STALE {each}")
+        print(f"{len(session.names)} functions, {refused} refusals, {len(stale)} stale proofs")
+    return FAILED if refused or stale else PASSED
+
+
+def _shrink(session: Session) -> int:
+    if len(session.names) != 1:
+        raise Misused("name one function")
+    told = Shrinker(session).run(session.names[0])
+    print(json.dumps({"schema": 1, "lines": told}, indent=2) if session.choice.json else "\n".join(told or ["no difference"]))
+    return FAILED if told else PASSED
+
+
+def _record(session: Session) -> int:
+    recorder = Recorder(session)
+    written = recorder.run()
+    if session.choice.json:
+        print(json.dumps({"schema": 1, "written": written, "missing": recorder.missing}, indent=2))
+    else:
+        print("\n".join([*written, *(f"error: {each}" for each in recorder.missing)]))
+    return FAILED if recorder.missing else PASSED
+
+
+def _reach(session: Session) -> int:
+    found = survey(session, session.choice.module)
+    write_whole(session.choice.out, as_json(found))
+    counts = {name: len(found[name]) for name in ("never_valid", "rarely_valid", "stack_filled")}
+    told = {"module": found["module"], "functions": found["functions"], **counts}
+    print(json.dumps(told, indent=2) if session.choice.json else " ".join(f"{name}={count}" for name, count in told.items()))
+    return PASSED
 
 
 def _act(choice: argparse.Namespace) -> int:
@@ -117,7 +167,12 @@ def _act(choice: argparse.Namespace) -> int:
     if choice.action == "prove":
         choice.mode = choice.mode or list(MODES)
         return _reported(Prover(session).run(), choice.json)
-    return _check(session)
+    if choice.action == "mutants":
+        return _reported(Mutants(session).run(), choice.json)
+    if choice.action == "shrink":
+        choice.mode = choice.mode or [MODES[0]]
+        return _shrink(session)
+    return {"check": _check, "record": _record, "reach": _reach}[choice.action](session)
 
 
 def main(arguments: Sequence[str] | None = None) -> int:

@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 
+use dqmj1_extract::tables::MIND_TABLES;
 use playdqmj1_core::formats::tables::ai::AiTables;
 use playdqmj1_core::formats::tables::growth::{AbilityCurveTable, DamageItemTable, DamageTable};
 use playdqmj1_core::formats::tables::item::ItemTable;
@@ -8,25 +9,22 @@ use playdqmj1_core::formats::tables::skill::{SkillBonusTable, SkillSetTable, Tok
 use playdqmj1_core::nds::Rom;
 use playdqmj1_core::sim::{BattleRules, RosterRules, RosterTables};
 
-const REPLACEABLE: [&str; 11] = [
+const BATTLE_TABLES: [&str; 4] = [
     "DamageTbl.bin",
     "TokugiDataTbl.bin",
     "DamageItemTbl.bin",
     "ItemTbl.bin",
-    "AI_ActionTBL.bin",
-    "AI_CorrectTbl.bin",
-    "AI_IntelTBL.bin",
-    "AI_PatternTbl.bin",
-    "AI_TargetSelectAllyTbl.bin",
-    "AI_TargetSelectEnemyTbl.bin",
-    "AI_TargetSelectItemTbl.bin",
 ];
 
 type Section<'r> = Result<&'r [u8], String>;
 
 pub struct Catalog<'r> {
     read: Box<dyn Fn(&str) -> Section<'r> + 'r>,
-    battle: [Cow<'r, [u8]>; REPLACEABLE.len()],
+    battle: [Cow<'r, [u8]>; BATTLE_TABLES.len() + MIND_TABLES.len()],
+}
+
+fn replaceable() -> impl Iterator<Item = &'static str> {
+    BATTLE_TABLES.into_iter().chain(MIND_TABLES)
 }
 
 pub fn rom_section<'r>(rom: &Rom<'r>, name: &str) -> Section<'r> {
@@ -63,8 +61,8 @@ fn rom_overlay<'r>(rom: &Rom<'r>, id: &str) -> Section<'r> {
 
 impl<'r> Catalog<'r> {
     pub fn new(read: impl Fn(&str) -> Section<'r> + 'r) -> Result<Self, String> {
-        let mut battle = REPLACEABLE.map(|_| Cow::default());
-        for (table, name) in battle.iter_mut().zip(REPLACEABLE) {
+        let mut battle = std::array::from_fn(|_| Cow::default());
+        for (table, name) in battle.iter_mut().zip(replaceable()) {
             *table = Cow::Borrowed(read(name)?);
         }
         Ok(Self {
@@ -78,9 +76,8 @@ impl<'r> Catalog<'r> {
     }
 
     pub fn replace(&mut self, name: &str, bytes: Vec<u8>) -> Result<(), String> {
-        let index = REPLACEABLE
-            .iter()
-            .position(|known| *known == name)
+        let index = replaceable()
+            .position(|known| known == name)
             .ok_or_else(|| format!("table {name} cannot be replaced"))?;
         let previous = std::mem::replace(&mut self.battle[index], Cow::Owned(bytes));
         self.battle_rules()

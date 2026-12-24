@@ -28,14 +28,18 @@ class Node:
     def refuse(self, reason: str) -> Refused:
         return Refused(f"{self.where}: {reason}")
 
-    def table(self, required: set[str], optional: set[str] = frozenset()) -> dict[str, Node]:
+    def holding(self, required: set[str]) -> dict[str, Node]:
         if not isinstance(self.value, dict):
             raise self.refuse("expected an object")
         for name in sorted(required - self.value.keys()):
             raise self.refuse(f"{name} is missing")
-        for name in sorted(self.value.keys() - required - optional):
-            raise self.refuse(f"{name} is unknown")
         return {name: Node(value, f"{self.where}.{name}") for name, value in self.value.items()}
+
+    def table(self, required: set[str], optional: set[str] = frozenset()) -> dict[str, Node]:
+        fields = self.holding(required)
+        for name in sorted(fields.keys() - required - optional):
+            raise self.refuse(f"{name} is unknown")
+        return fields
 
     def items(self, least: int, most: int) -> list[Node]:
         if not isinstance(self.value, list) or not least <= len(self.value) <= most:

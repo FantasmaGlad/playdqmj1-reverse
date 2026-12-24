@@ -80,21 +80,17 @@
       "frames": 6
     },
     {
-      "frames": 34,
-      "record": true
-    },
-    {
       "repeat": 2,
       "steps": [
+        {
+          "frames": 34,
+          "record": true
+        },
         {
           "press": [
             "a"
           ],
           "frames": 6
-        },
-        {
-          "frames": 34,
-          "record": true
         }
       ]
     },
@@ -102,16 +98,20 @@
       "repeat": 2,
       "steps": [
         {
+          "frames": 34,
+          "record": true
+        },
+        {
           "press": [
             "b"
           ],
           "frames": 6
-        },
-        {
-          "frames": 34,
-          "record": true
         }
       ]
+    },
+    {
+      "frames": 34,
+      "record": true
     },
     {
       "press": [
@@ -120,21 +120,17 @@
       "frames": 6
     },
     {
-      "frames": 34,
-      "record": true
-    },
-    {
       "repeat": 2,
       "steps": [
+        {
+          "frames": 34,
+          "record": true
+        },
         {
           "press": [
             "a"
           ],
           "frames": 6
-        },
-        {
-          "frames": 34,
-          "record": true
         }
       ]
     },
@@ -142,16 +138,20 @@
       "repeat": 5,
       "steps": [
         {
+          "frames": 34,
+          "record": true
+        },
+        {
           "press": [
             "b"
           ],
           "frames": 6
-        },
-        {
-          "frames": 34,
-          "record": true
         }
       ]
+    },
+    {
+      "frames": 34,
+      "record": true
     }
   ],
   "objects": [
@@ -177,12 +177,6 @@
     }
   ],
   "exclusions": [
-    "drawing-callback",
-    "drawing-under-way",
-    "drawing-transfer",
-    "drawing-waited",
-    "drawing-interrupt",
-    "main-stack",
     "interrupt-stack"
   ],
   "expected": [

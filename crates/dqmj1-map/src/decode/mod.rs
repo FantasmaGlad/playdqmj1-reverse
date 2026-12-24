@@ -1,5 +1,10 @@
 mod arm;
+mod semantics;
 mod thumb;
+
+pub use semantics::{
+    ALWAYS, Action, Combination, Operand, Semantics, Shift, Start, Transfer, semantics,
+};
 
 pub const STACK: u8 = 13;
 pub const LINK: u8 = 14;

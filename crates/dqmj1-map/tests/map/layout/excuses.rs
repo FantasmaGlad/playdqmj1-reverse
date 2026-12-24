@@ -63,6 +63,16 @@ fn an_excuse_names_the_refusal_that_the_tool_finds() -> TestResult {
 }
 
 #[test]
+fn an_excuse_leaves_the_refusal_that_has_another_motive() -> TestResult {
+    let mut tree = Tree::of(vec![at(8, 2), at(0, 1), stepped(at(0, 2), &[12])]);
+    tree.justified = Some(excused(&[COPY]));
+    let report = tree.compare("excuse-motive")??;
+    assert_eq!((report.excused.len(), report.refused.len()), (1, 1));
+    assert!(report.refused[0].contains("thing.count shape"));
+    Ok(())
+}
+
+#[test]
 fn an_excuse_that_serves_nothing_is_refused() -> TestResult {
     let judged = |lines: &[&str]| {
         let mut tree = Tree::of(vec![at(8, 2)]);
@@ -127,16 +137,19 @@ fn the_report_counts_each_structure_and_the_bases_without_a_type() -> TestResult
     let text = report.to_text();
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(
-        lines[..3],
+        lines[..4],
         [
-            "thing: fitting=1 unnamed=1 unfollowed=0 converted=0 excused=1 refused=0",
+            "thing: fitting=1 skipping=0 unnamed=1 unfollowed=0 converted=0 excused=1 refused=0",
+            "other is declared in no object",
             "r3 of arm9 0x02000000 has no type: accesses=2",
             "unknown has no type: accesses=1",
         ]
     );
     let json = report.to_json();
     for part in [
-        "\"owners\": [{\"name\": \"thing\", \"fitting\": 1, \"unnamed\": 1,",
+        "\"owners\": [{\"name\": \"thing\", \"fitting\": 1, \"skipping\": 0, \"unnamed\": 1,",
+        "{\"schema\": 3, \"accepted\": true, ",
+        "\"undeclared\": [\"other\"]",
         "\"bases\": [{\"base\": \"r3 of arm9 0x02000000\", \"accesses\": 2}, ",
         "\"untyped\": 3,",
         "\"conversions\": []",

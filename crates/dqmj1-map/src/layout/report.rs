@@ -7,6 +7,7 @@ const SHOWN: usize = 40;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Tally {
     pub fitting: usize,
+    pub skipping: usize,
     pub unnamed: usize,
     pub unfollowed: usize,
     pub converted: usize,
@@ -15,9 +16,10 @@ pub struct Tally {
 }
 
 impl Tally {
-    const fn counts(&self) -> [(&'static str, usize); 6] {
+    const fn counts(&self) -> [(&'static str, usize); 7] {
         [
             ("fitting", self.fitting),
+            ("skipping", self.skipping),
             ("unnamed", self.unnamed),
             ("unfollowed", self.unfollowed),
             ("converted", self.converted),
@@ -28,6 +30,7 @@ impl Tally {
 
     const fn add(&mut self, other: &Self) {
         self.fitting += other.fitting;
+        self.skipping += other.skipping;
         self.unnamed += other.unnamed;
         self.unfollowed += other.unfollowed;
         self.converted += other.converted;
@@ -47,6 +50,7 @@ pub struct Conversion {
 pub struct Report {
     pub owners: BTreeMap<String, Tally>,
     pub untyped: BTreeMap<String, usize>,
+    pub undeclared: Vec<String>,
     pub conversions: Vec<Conversion>,
     pub excused: Vec<String>,
     pub refused: Vec<String>,
@@ -85,7 +89,8 @@ impl Report {
     }
 
     pub fn is_accepted(&self) -> bool {
-        self.refused.is_empty() && self.total().fitting > 0
+        let total = self.total();
+        self.refused.is_empty() && total.fitting + total.skipping > 0
     }
 
     fn bases(&self) -> Vec<(&String, usize)> {
@@ -116,7 +121,7 @@ impl Report {
             Value::object([("base", Value::text(base)), ("accesses", count(found))])
         });
         let mut members = vec![
-            ("schema".to_owned(), Value::Number(2)),
+            ("schema".to_owned(), Value::Number(3)),
             ("accepted".to_owned(), Value::Bool(self.is_accepted())),
         ];
         members.extend(counted(self.total().counts()));
@@ -125,6 +130,7 @@ impl Report {
             ("owners".to_owned(), Value::List(owners.collect())),
             ("conversions".to_owned(), Value::List(conversions.collect())),
             ("bases".to_owned(), Value::List(bases.collect())),
+            ("undeclared".to_owned(), list(&self.undeclared)),
             ("excuses".to_owned(), list(&self.excused)),
             ("refusals".to_owned(), list(&self.refused)),
         ]);
@@ -146,6 +152,9 @@ impl Report {
                 "{field} is converted: kept={kept} contrary={contrary}"
             ));
         }
+        for name in &self.undeclared {
+            lines.push(format!("{name} is declared in no object"));
+        }
         let bases = self.bases();
         for (base, found) in bases.iter().take(SHOWN) {
             lines.push(format!("{base} has no type: accesses={found}"));
@@ -159,7 +168,7 @@ impl Report {
         lines.extend(self.excused.iter().cloned());
         lines.extend(self.refused.iter().cloned());
         let total = self.total();
-        if total.fitting == 0 {
+        if total.fitting + total.skipping == 0 {
             lines.push("no access fits a type: nothing is proven".to_owned());
         }
         let status = if self.is_accepted() { "OK" } else { "REFUSED" };

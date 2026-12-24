@@ -1,5 +1,5 @@
 use super::object::{SIGNED, UNSIGNED, Unit, field};
-use super::{Tree, at, counts, thing_fields, things};
+use super::{Tree, at, counts, stepped, thing_fields, things};
 use crate::check::expect;
 use crate::support::{TestResult, refusal};
 
@@ -105,7 +105,7 @@ fn a_name_has_one_type_in_every_object() -> TestResult {
 }
 
 #[test]
-fn a_local_or_a_private_name_gives_no_type() -> TestResult {
+fn a_local_name_gives_no_type_and_a_private_one_only_when_alone() -> TestResult {
     let mut unit = Unit::new();
     let int = unit.scalar(4, SIGNED);
     unit.written("choose", int, ("things", int));
@@ -115,12 +115,17 @@ fn a_local_or_a_private_name_gives_no_type() -> TestResult {
     let mut declared = Unit::new();
     let thing = declared.scalar(4, SIGNED);
     declared.function("other", thing, &[]);
-    let alone = Tree::new(vec![hidden.clone()], vec![at(0, 4)]);
-    assert_eq!(counts(&alone.compare("layout-local")??), [0, 0, 0, 1, 0]);
+    for (width, expected) in [(4, [1, 0, 0, 0, 0]), (2, [0, 0, 0, 0, 1])] {
+        let private = Tree::new(vec![hidden.clone()], vec![at(0, width)]);
+        assert_eq!(counts(&private.compare("layout-private")??), expected);
+    }
     let mut unit = Unit::new();
     let int = unit.scalar(4, SIGNED);
     unit.written("other", int, ("things", int));
-    let both = Tree::new(vec![unit.build(), declared.build(), good], vec![at(8, 2)]);
+    let local = unit.build();
+    let alone = Tree::new(vec![local.clone()], vec![at(0, 4)]);
+    assert_eq!(counts(&alone.compare("layout-local")??), [0, 0, 0, 1, 0]);
+    let both = Tree::new(vec![local, declared.build(), good], vec![at(8, 2)]);
     assert!(both.compare("layout-local")??.is_accepted());
     Ok(())
 }
@@ -142,11 +147,12 @@ fn a_function_that_is_written_names_the_fields_that_it_reaches() -> TestResult {
         let int = unit.scalar(4, SIGNED);
         write(&mut unit, int);
         let objects = vec![unit.build(), things(thing_fields, 10)];
-        let tree = Tree::new(objects, vec![at(8, 2), at(5, 1), at(5, 2)]);
+        let skipped = stepped(at(5, 1), &[2]);
+        let tree = Tree::new(objects, vec![at(8, 2), at(5, 1), at(5, 2), skipped]);
         let report = tree.compare("layout-written")??;
         assert_eq!(
             counts(&report),
-            [1, 2 - refused, 0, 0, refused],
+            [1, 3 - refused, 0, 0, refused],
             "{report:?}"
         );
     }

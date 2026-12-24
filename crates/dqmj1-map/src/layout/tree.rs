@@ -2,7 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::types::{Declared, Shape, Signature};
+use super::join::{Joined, Joiner};
+use super::types::{Declared, Names, Shape, Signature};
 use super::{elf, entries};
 use crate::MapError;
 use crate::check::Charted;
@@ -18,7 +19,6 @@ const MAX_OBJECTS: usize = 4_096;
 #[derive(Debug)]
 pub struct Typed<T> {
     pub name: String,
-    pub object: usize,
     pub shape: T,
 }
 
@@ -29,6 +29,7 @@ pub struct Tree {
     pub functions: BTreeMap<Key, Typed<Signature>>,
     pub names: BTreeMap<String, Key>,
     pub written: BTreeSet<Key>,
+    pub undeclared: Vec<String>,
 }
 
 pub fn refused(path: &Path, reason: impl AsRef<str>) -> MapError {
@@ -38,20 +39,23 @@ pub fn refused(path: &Path, reason: impl AsRef<str>) -> MapError {
 impl Tree {
     pub fn read(root: &Path, objects: &Path, charted: &Charted) -> Result<Self, MapError> {
         let mut tree = Self::default();
+        let mut read = Vec::new();
         let mut paths = Vec::new();
         find_objects(objects, &mut paths)?;
         paths.sort();
         for path in &paths {
             let file = read_file(path)?;
             let object = elf::read(&file).map_err(|reason| refused(path, reason))?;
-            let declared = entries::entries(&object).and_then(Declared::read);
+            let declared = entries::entries(&object);
+            let declared = declared.and_then(|entries| Declared::read(entries, read.len()));
             let declared = declared
                 .ok_or_else(|| refused(path, "holds debug information that is not read"))?;
-            tree.objects.push(declared);
+            read.push(declared);
         }
-        if tree.objects.is_empty() {
+        if read.is_empty() {
             return Err(refused(objects, "holds no object"));
         }
+        let mut joiner = Joiner::new(&read);
         let mut names = 0;
         for module in MODULES {
             let path = root.join(SYMBOLS).join(format!("{module}.sym"));
@@ -60,51 +64,59 @@ impl Tree {
             }
             for (name, address) in read_symbols(&path)? {
                 names += 1;
-                tree.place(&path, charted, (module, address), &name)?;
+                let placed = tree.place(&mut joiner, charted, (module, address), &name);
+                placed.map_err(|reason| refused(&path, format!("{name} {reason}")))?;
             }
         }
         if names == 0 {
             return Err(refused(&root.join(SYMBOLS), "holds no symbol"));
         }
+        tree.objects = read;
         Ok(tree)
     }
 
     fn place(
         &mut self,
-        path: &Path,
+        joiner: &mut Joiner<'_>,
         charted: &Charted,
         key: Key,
         name: &str,
-    ) -> Result<(), MapError> {
+    ) -> Joined<()> {
         if self.names.contains_key(name) {
-            return Err(refused(path, format!("{name} already names a function")));
+            return Err("already names a function");
         }
         let functions = charted.get(&key.0).map(|facts| &facts.functions);
         let opens = functions.is_some_and(|functions| {
             let found = functions.binary_search_by_key(&key.1, |known| known.span.address);
             found.is_ok()
         });
-        let twice = || refused(path, format!("{name} has two types in the objects"));
+        let (objects, name) = (joiner.objects, name.to_owned());
         if opens {
-            self.names.insert(name.to_owned(), key);
-            if self
-                .objects
-                .iter()
-                .any(|object| object.written.contains(name))
-            {
+            self.names.insert(name.clone(), key);
+            if objects.iter().any(|object| object.written.contains(&name)) {
                 self.written.insert(key);
             }
-            let found = declared(&self.objects, |object| object.functions.get(name));
-            if let Some(typed) = found.map_err(|()| twice())? {
-                self.functions.insert(key, typed.named(name));
+            let found = declared(objects, &name, |names| &names.functions);
+            match joiner.all(&found, Joiner::signature)? {
+                Some(shape) => drop(self.functions.insert(key, Typed { name, shape })),
+                None => self.undeclared.push(name),
             }
         } else {
-            let found = declared(&self.objects, |object| object.variables.get(name));
-            if let Some(typed) = found.map_err(|()| twice())? {
-                self.variables.insert(key, typed.named(name));
+            let found = declared(objects, &name, |names| &names.variables);
+            match joiner.all(&found, Joiner::shape)? {
+                Some(shape) => drop(self.variables.insert(key, Typed { name, shape })),
+                None => self.undeclared.push(name),
             }
         }
         Ok(())
+    }
+
+    pub fn pointed(&self, pointer: &Shape) -> Option<Shape> {
+        let Shape::Pointer(Some(place)) = pointer else {
+            return None;
+        };
+        let found = self.objects.get(place.object)?.shape(*place)?;
+        (!matches!(found, Shape::Nothing | Shape::Incomplete(_))).then_some(found)
     }
 
     pub fn variable_over(&self, module: Module, address: u32) -> Option<(u32, &Typed<Shape>)> {
@@ -115,83 +127,20 @@ impl Tree {
     }
 }
 
-impl<T> Typed<T> {
-    fn named(self, name: &str) -> Self {
-        Self {
-            name: name.to_owned(),
-            ..self
-        }
-    }
-}
-
-trait Alike {
-    fn is_like(&self, other: &Self) -> bool;
-}
-
-impl Alike for Shape {
-    fn is_like(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Pointer(one), Self::Pointer(other)) => one.is_some() == other.is_some(),
-            (
-                Self::Array { count, item },
-                Self::Array {
-                    count: theirs,
-                    item: other,
-                },
-            ) => (count == theirs || count.is_none() || theirs.is_none()) && item.is_like(other),
-            (
-                Self::Group { size, members, .. },
-                Self::Group {
-                    size: theirs,
-                    members: others,
-                    ..
-                },
-            ) => {
-                let mut pairs = members.iter().zip(others);
-                size == theirs
-                    && members.len() == others.len()
-                    && pairs.all(|(one, other)| {
-                        (&one.name, one.offset, one.bits) == (&other.name, other.offset, other.bits)
-                            && one.shape.is_like(&other.shape)
-                    })
-            }
-            _ => self == other,
-        }
-    }
-}
-
-impl Alike for Signature {
-    fn is_like(&self, other: &Self) -> bool {
-        let results = self.result.is_like(&other.result);
-        let mut pairs = self.parameters.iter().zip(&other.parameters);
-        results
-            && self.parameters.len() == other.parameters.len()
-            && pairs.all(|(one, other)| one.is_like(other))
-    }
-}
-
-fn declared<'a, T: Alike + Clone + 'a>(
+fn declared<'a, T>(
     objects: &'a [Declared],
-    find: impl Fn(&'a Declared) -> Option<&'a T>,
-) -> Result<Option<Typed<T>>, ()> {
-    let mut known: Option<Typed<T>> = None;
-    for (object, declared) in objects.iter().enumerate() {
-        let Some(shape) = find(declared) else {
-            continue;
-        };
-        match &known {
-            Some(known) if !known.shape.is_like(shape) => return Err(()),
-            Some(_) => {}
-            None => {
-                known = Some(Typed {
-                    name: String::new(),
-                    object,
-                    shape: shape.clone(),
-                });
-            }
-        }
+    name: &str,
+    find: impl Fn(&'a Names) -> &'a BTreeMap<String, Vec<T>>,
+) -> Vec<&'a T> {
+    let named = |names: &'a Names| find(names).get(name).into_iter().flatten();
+    let public = objects.iter().flat_map(|object| named(&object.public));
+    let private = objects.iter().flat_map(|object| named(&object.private));
+    let public: Vec<&T> = public.collect();
+    if public.is_empty() {
+        private.collect()
+    } else {
+        public
     }
-    Ok(known)
 }
 
 fn find_objects(directory: &Path, found: &mut Vec<PathBuf>) -> Result<(), MapError> {

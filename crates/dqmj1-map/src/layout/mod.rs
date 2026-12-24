@@ -1,6 +1,8 @@
+mod copies;
 mod elf;
 mod entries;
 mod fit;
+mod join;
 mod justified;
 mod report;
 mod target;
@@ -12,6 +14,7 @@ use std::path::Path;
 
 pub use self::report::{Conversion, Report, Tally};
 
+use self::copies::is_copy;
 use self::fit::{Fit, Probe, fit};
 use self::justified::Excuse;
 use self::target::{Target, target};
@@ -51,14 +54,16 @@ pub fn compare(map: &Path, root: &Path, objects: &Path) -> Result<Report, MapErr
     let excuses = justified::read(root)?;
     let (accesses, flows) = (read_accesses(map)?, read_flows(map)?);
     let mut verdicts = Verdicts::default();
+    verdicts.report.undeclared.clone_from(&tree.undeclared);
     let mut sites: BTreeSet<(Key, u32)> = BTreeSet::new();
     for (module, flow) in accesses.iter().zip(&flows) {
         for (function, flow) in module.functions.iter().zip(&flow.functions) {
             let owner = (module.module, function.address);
-            for reach in &function.accesses {
+            let accesses = &function.accesses;
+            for reach in accesses {
                 sites.insert((owner, reach.site));
-                let target = target(&tree, owner, Some(flow), reach);
-                judge(&tree, owner, reach, target, &mut verdicts);
+                let target = target(&tree, owner, flow, reach);
+                judge(&tree, owner, accesses, reach, target, &mut verdicts);
             }
         }
     }
@@ -142,14 +147,19 @@ fn pardon(
     Ok(())
 }
 
-fn judge(tree: &Tree, function: Key, reach: &Reach, target: Target, verdicts: &mut Verdicts) {
+fn judge(
+    tree: &Tree,
+    function: Key,
+    accesses: &[Reach],
+    reach: &Reach,
+    target: Target,
+    verdicts: &mut Verdicts,
+) {
     let report = &mut verdicts.report;
     let (found, field, offset) = match target {
         Target::Untyped => {
-            *report
-                .untyped
-                .entry(base_name(function, reach.base))
-                .or_default() += 1;
+            let base = base_name(function, reach.base);
+            *report.untyped.entry(base).or_default() += 1;
             return;
         }
         Target::NoPointer(field) => (Fit::Pointer, field, reach.offset.into()),
@@ -159,6 +169,8 @@ fn judge(tree: &Tree, function: Key, reach: &Reach, target: Target, verdicts: &m
                 steps: reach.steps.clone(),
                 width: reach.width,
                 signed: reach.signed,
+                copies: is_copy(accesses, reach),
+                skips: false,
             };
             let (found, field) = fit(&aim.shape, probe, aim.pointed, &aim.name);
             (found, field, aim.offset)
@@ -166,8 +178,10 @@ fn judge(tree: &Tree, function: Key, reach: &Reach, target: Target, verdicts: &m
     };
     let refusal = |field: String| refusal(function, reach, offset, field, found);
     match found {
-        Fit::Exact => {
-            report.owner(&field).fitting += 1;
+        Fit::Exact | Fit::Skipping => {
+            let tally = report.owner(&field);
+            tally.fitting += usize::from(found == Fit::Exact);
+            tally.skipping += usize::from(found == Fit::Skipping);
             if reach.signed.is_some() {
                 verdicts.signs.entry(field).or_default().kept += 1;
             }

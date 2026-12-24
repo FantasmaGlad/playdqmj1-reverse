@@ -1,12 +1,11 @@
 use super::tree::{Tree, Typed};
-use super::types::{Shape, Signature};
+use super::types::{Shape, Signature, UNNAMED};
 use crate::check::Key;
 use crate::facts::Place;
 use crate::flow::{Base, FunctionFlow, Reach, Word};
 
 const WORD: u32 = 4;
 const REGISTERS: usize = 4;
-const UNNAMED: &str = "unknown_";
 
 pub enum Target {
     Untyped,
@@ -28,7 +27,7 @@ enum Leaf<'a> {
     Absent,
 }
 
-pub fn target(tree: &Tree, function: Key, flow: Option<&FunctionFlow>, reach: &Reach) -> Target {
+pub fn target(tree: &Tree, function: Key, flow: &FunctionFlow, reach: &Reach) -> Target {
     match reach.base {
         Base::Fixed(place) => fixed(tree, place, reach),
         Base::Loaded(place) => {
@@ -39,21 +38,15 @@ pub fn target(tree: &Tree, function: Key, flow: Option<&FunctionFlow>, reach: &R
                 return Target::Untyped;
             };
             let leaf = leaf(&typed.shape, place.address - start);
-            through(tree, format!("*{}", typed.name), typed.object, leaf, reach)
+            through(tree, format!("*{}", typed.name), leaf, reach)
         }
         Base::Argument(word) => {
-            let known = flow.is_some_and(|flow| flow.arguments.contains(&word));
+            let known = flow.arguments.contains(&word);
             let Some(typed) = tree.functions.get(&function).filter(|_| known) else {
                 return Target::Untyped;
             };
             let name = format!("{}.{word}", typed.name);
-            through(
-                tree,
-                name,
-                typed.object,
-                parameter(&typed.shape, word),
-                reach,
-            )
+            through(tree, name, parameter(&typed.shape, word), reach)
         }
         Base::Result(callee) => {
             let callee = callee.and_then(|callee| Some((callee.module?, callee.address)));
@@ -62,7 +55,7 @@ pub fn target(tree: &Tree, function: Key, flow: Option<&FunctionFlow>, reach: &R
             };
             let name = format!("{}.result", typed.name);
             let result = Leaf::Known(&typed.shape.result);
-            through(tree, name, typed.object, result, reach)
+            through(tree, name, result, reach)
         }
         Base::Unknown => Target::Untyped,
     }
@@ -84,18 +77,14 @@ fn fixed(tree: &Tree, place: Place, reach: &Reach) -> Target {
     })
 }
 
-fn through(tree: &Tree, name: String, object: usize, leaf: Leaf<'_>, reach: &Reach) -> Target {
+fn through(tree: &Tree, name: String, leaf: Leaf<'_>, reach: &Reach) -> Target {
     let pointer = match leaf {
         Leaf::Known(pointer @ Shape::Pointer(_)) => pointer,
         Leaf::Unnamed => return Target::Untyped,
         _ if reach.steps.contains(&1) => return Target::Untyped,
         _ => return Target::NoPointer(name),
     };
-    let shape = tree
-        .objects
-        .get(object)
-        .and_then(|object| object.pointed(pointer));
-    shape.map_or(Target::Untyped, |shape| {
+    tree.pointed(pointer).map_or(Target::Untyped, |shape| {
         Target::Typed(Aim {
             name,
             shape,

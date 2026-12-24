@@ -1,3 +1,4 @@
+pub type Fields = fn(&mut Unit) -> Vec<Field>;
 type Attributes = &'static [(u8, u8)];
 
 const TEXT: u8 = 0x08;
@@ -9,7 +10,7 @@ const NAME: (u8, u8) = (0x03, TEXT);
 const SIZE: (u8, u8) = (0x0B, BYTE);
 const TYPE: (u8, u8) = (0x49, ENTRY);
 const EXTERNAL: (u8, u8) = (0x3F, PRESENT);
-const SHAPES: [(u8, u8, Attributes); 16] = [
+const SHAPES: [(u8, u8, Attributes); 21] = [
     (0x11, 1, &[]),
     (0x24, 0, &[SIZE, (0x3E, BYTE), NAME]),
     (0x13, 1, &[NAME, SIZE]),
@@ -26,6 +27,11 @@ const SHAPES: [(u8, u8, Attributes); 16] = [
     (0x04, 0, &[SIZE, (0x3E, BYTE)]),
     (0x0F, 0, &[SIZE]),
     (0x2E, 1, &[(0x31, ENTRY), (0x11, ADDRESS)]),
+    (0x13, 0, &[NAME, (0x3C, PRESENT)]),
+    (0x04, 0, &[TYPE, SIZE]),
+    (0x21, 0, &[]),
+    (0x2E, 1, &[NAME, TYPE, (0x11, ADDRESS)]),
+    (0x34, 0, &[(0x47, ENTRY), TYPE]),
 ];
 const UNIT: [u8; 12] = [0, 0, 0, 0, 5, 0, 1, 4, 0, 0, 0, 0];
 pub const UNSIGNED: u8 = 7;
@@ -81,6 +87,21 @@ impl Unit {
         self.entry(14, None, &[], &[size, encoding])
     }
 
+    pub fn enumeration_of(&mut self, base: u32, size: u8) -> u32 {
+        self.entry(18, None, &[base], &[size])
+    }
+
+    pub fn incomplete(&mut self, name: &str) -> u32 {
+        self.entry(17, Some(name), &[], &[])
+    }
+
+    pub fn open_array(&mut self, item: u32) -> u32 {
+        let start = self.entry(6, None, &[item], &[]);
+        self.entry(19, None, &[], &[]);
+        self.close();
+        start
+    }
+
     pub fn array(&mut self, item: u32, count: u8) -> u32 {
         let start = self.entry(6, None, &[item], &[]);
         self.entry(7, None, &[], &[count - 1]);
@@ -92,6 +113,11 @@ impl Unit {
         let start = self.entry(8, None, &[], &[4]);
         self.0.extend(target.to_le_bytes());
         start
+    }
+
+    pub fn pointer_to_next(&mut self) -> u32 {
+        let next = self.0.len() + 6;
+        self.pointer(u32::try_from(next).unwrap_or(0))
     }
 
     pub fn untyped_pointer(&mut self) -> u32 {
@@ -112,8 +138,12 @@ impl Unit {
         start
     }
 
-    pub fn variable(&mut self, name: &str, shape: u32) {
-        self.entry(9, Some(name), &[shape], &[]);
+    pub fn variable(&mut self, name: &str, shape: u32) -> u32 {
+        self.entry(9, Some(name), &[shape], &[])
+    }
+
+    pub fn defined_variable(&mut self, declared: u32, shape: u32) {
+        self.entry(21, None, &[declared, shape], &[]);
     }
 
     pub fn hidden_variable(&mut self, name: &str, shape: u32) {
@@ -133,6 +163,11 @@ impl Unit {
         self.entry(12, Some(name), &[result], &[0; 4]);
         self.variable(local.0, local.1);
         self.hidden_variable(local.0, local.1);
+        self.close();
+    }
+
+    pub fn hidden_function(&mut self, name: &str, result: u32) {
+        self.entry(20, Some(name), &[result], &[0; 4]);
         self.close();
     }
 

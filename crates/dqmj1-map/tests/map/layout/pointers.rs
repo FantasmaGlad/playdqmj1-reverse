@@ -100,6 +100,9 @@ fn what_is_declared_as_no_pointer_is_refused_as_a_base() -> TestResult {
             [1, 0, 0, 1, 0]
         );
     }
+    let given = declared(|types| types.group, |types| vec![types.pointer]);
+    let hidden = judged("pointer-none", given, through(argument(0), 0, 4))?;
+    assert_eq!(hidden.0, [1, 0, 0, 1, 0]);
     let doubted = declared(|types| types.int, |_| Vec::new());
     let doubted = judged("pointer-none", doubted, through(argument(3), 0, 4))?;
     assert_eq!(doubted.0, [1, 0, 0, 1, 0]);
@@ -163,7 +166,7 @@ fn a_pointer_to_a_number_may_have_a_constant_index() -> TestResult {
     unit.function("choose", int, &[pointer]);
     unit.variable("things", int);
     let object = unit.build();
-    for (offset, width, fitting) in [(8, 4, 1), (-4, 4, 1), (6, 2, 0)] {
+    for (offset, width, fitting) in [(8, 4, 1), (-4, 4, 1), (6, 2, 0), (4, 16, 1), (2, 16, 0)] {
         let mut tree = Tree::new(vec![object.clone()], Vec::new());
         tree.first = vec![through(argument(0), offset, width)];
         let report = tree.compare("layout-index")??;
@@ -200,6 +203,34 @@ fn a_pointer_is_found_in_an_array_and_in_a_structure() -> TestResult {
         let tree = Tree::new(vec![object.clone()], vec![through(base, 8, 2)]);
         let report = tree.compare("layout-nested")??;
         assert_eq!(counts(&report), expected, "{offset} {report:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_step_may_belong_to_the_array_that_ends_a_structure() -> TestResult {
+    let mut unit = Unit::new();
+    let int = unit.scalar(4, SIGNED);
+    let half = unit.scalar(2, UNSIGNED);
+    let fields = [field("start", int, 0), field("name", int, 8)];
+    let chunk = unit.group("chunk", 12, &fields);
+    let chunks = unit.open_array(chunk);
+    let fields = [field("count", half, 8), field("chunks", chunks, 12)];
+    let file = unit.group("file", 12, &fields);
+    let pointer = unit.pointer(file);
+    unit.function("choose", int, &[pointer]);
+    let object = unit.build();
+    for (offset, width, steps, refusal) in [
+        (0x14, 4, &[12][..], ""),
+        (0x08, 2, &[12], ""),
+        (0x10, 4, &[12], "file outside"),
+        (0x14, 4, &[8], "chunk.name shape"),
+    ] {
+        let mut tree = Tree::new(vec![object.clone()], Vec::new());
+        tree.first = vec![stepped(through(argument(0), offset, width), steps)];
+        let refused = tree.compare("pointer-open")??.refused.concat();
+        assert_eq!(refused.is_empty(), refusal.is_empty(), "{refused}");
+        assert!(refused.contains(refusal), "{offset} {refused}");
     }
     Ok(())
 }

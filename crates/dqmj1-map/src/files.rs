@@ -6,12 +6,15 @@ use playdqmj1_core::nds::{Region, Rom};
 
 use crate::MapError;
 use crate::facts::{Facts, JAPAN, build};
+use crate::flow::Reading;
 use crate::image::{Image, Module};
 use crate::json::one_entry_per_line;
 use crate::status::status;
 use crate::survey::{Survey, survey_rom};
 
 pub const FACTS: &str = "facts.json";
+pub const ACCESSES: &str = "accesses.json";
+pub const FLOW: &str = "flow.json";
 pub const STATUS: &str = "status.json";
 pub const NOTES: &str = "notes.json";
 const MAX_FILE_MEBIBYTES: u64 = 8;
@@ -19,6 +22,14 @@ pub const MAX_FILE_BYTES: u64 = MAX_FILE_MEBIBYTES * 1024 * 1024;
 
 pub fn facts_path(map: &Path, module: Module) -> PathBuf {
     map.join(module.name()).join(FACTS)
+}
+
+pub fn flow_path(map: &Path, module: Module) -> PathBuf {
+    map.join(module.name()).join(FLOW)
+}
+
+pub fn accesses_path(map: &Path, module: Module) -> PathBuf {
+    map.join(module.name()).join(ACCESSES)
 }
 
 pub fn notes_path(map: &Path, module: Module) -> PathBuf {
@@ -60,6 +71,18 @@ pub fn write_facts(map: &Path, facts: &[Facts]) -> Result<(), MapError> {
         write(&path, one_entry_per_line(&module.to_value()).as_bytes())?;
     }
     write_status(map, facts)
+}
+
+pub fn write_reading(map: &Path, reading: &Reading) -> Result<(), MapError> {
+    for flow in &reading.flows {
+        let path = flow_path(map, flow.module);
+        write(&path, one_entry_per_line(&flow.to_value()).as_bytes())?;
+    }
+    for found in &reading.accesses {
+        let path = accesses_path(map, found.module);
+        write(&path, one_entry_per_line(&found.to_value()).as_bytes())?;
+    }
+    Ok(())
 }
 
 pub fn write_status<'a>(

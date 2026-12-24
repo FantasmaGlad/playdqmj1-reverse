@@ -1,8 +1,11 @@
 use std::collections::BTreeSet;
 
+use super::accesses::{ModuleAccesses, accesses};
 use super::form::Word;
 use super::local::Demand;
 use super::solve::{Left, Node, solve};
+use super::tables::{Table, tables};
+use super::unreached::{Island, islands};
 use crate::image::Module;
 use crate::survey::{Function, Survey};
 
@@ -14,12 +17,18 @@ pub enum Answer {
 }
 
 impl Answer {
+    const ALL: [Self; 3] = [Self::No, Self::Uncertain, Self::Yes];
+
     pub const fn name(self) -> &'static str {
         match self {
             Self::No => "no",
             Self::Uncertain => "uncertain",
             Self::Yes => "yes",
         }
+    }
+
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|answer| answer.name() == name)
     }
 
     const fn of(demand: Demand) -> Self {
@@ -43,6 +52,8 @@ pub struct FunctionFlow {
     pub result_read: Answer,
     pub result_high: Left,
     pub result_high_read: Answer,
+    pub jumps: Vec<Table>,
+    pub unreached: Vec<Island>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,19 +73,32 @@ pub const MODULES: [Module; 5] = [
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reading {
     pub flows: Vec<ModuleFlow>,
+    pub accesses: Vec<ModuleAccesses>,
 }
 
 pub fn read(survey: &Survey<'_>) -> Reading {
     let nodes = solve(survey, &MODULES);
     let territories = survey.territories.iter();
     let known = territories.filter(|territory| MODULES.contains(&territory.image.module));
-    let mut reading = Reading { flows: Vec::new() };
+    let mut reading = Reading {
+        flows: Vec::new(),
+        accesses: Vec::new(),
+    };
     for territory in known {
         let module = territory.image.module;
         let functions = territory.functions.iter().filter_map(|(&entry, function)| {
-            Some(describe(function, nodes.get(&(module, entry))?))
+            let mut found = describe(function, nodes.get(&(module, entry))?);
+            found.unreached = islands(&territory.image, &function.body);
+            Some(found)
         });
         reading.flows.push(ModuleFlow {
+            module,
+            functions: functions.collect(),
+        });
+        let entries = territory.functions.keys();
+        let functions =
+            entries.map(|&entry| accesses(&survey.territories, (module, entry), &nodes));
+        reading.accesses.push(ModuleAccesses {
             module,
             functions: functions.collect(),
         });
@@ -105,5 +129,7 @@ fn describe(function: &Function, node: &Node) -> FunctionFlow {
         result_read: low,
         result_high,
         result_high_read: high,
+        jumps: tables(&function.body),
+        unreached: Vec::new(),
     }
 }

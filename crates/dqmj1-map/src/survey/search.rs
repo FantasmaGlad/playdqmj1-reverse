@@ -5,10 +5,9 @@ use super::needs::refine;
 use super::plausible::Judge;
 use super::{Evidence, Function, Gap, Seed, Territory, gaps};
 use crate::decode::Mode;
-use crate::image::{Image, Module};
+use crate::image::{Image, Module, THUMB_PADDING};
 use crate::trace::{Needs, references, trace, trace_with};
 
-const THUMB_PADDING: [[u8; 2]; 3] = [[0x00, 0x00], [0x00, 0x1C], [0xC0, 0x46]];
 const MAX_LOOK_AHEAD: usize = 16;
 
 pub fn survey<'a>(images: Vec<Image<'a>>, seeds: &[Seed]) -> Vec<Territory<'a>> {

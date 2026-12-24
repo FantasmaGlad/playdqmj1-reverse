@@ -1,9 +1,19 @@
+mod accesses;
+mod accesses_check;
 mod arguments;
+mod check;
+mod reach;
 mod results;
 mod settles;
 
+use std::collections::BTreeSet;
+
 use dqmj1_map::decode::Mode;
-use dqmj1_map::flow::{FunctionFlow, Reading, read};
+use dqmj1_map::facts::Facts;
+use dqmj1_map::flow::{
+    Answer, FunctionAccesses, FunctionFlow, Left, MODULES, ModuleAccesses, ModuleFlow, Reading,
+    read,
+};
 use dqmj1_map::image::{Image, Module};
 use dqmj1_map::survey::{Evidence, Seed, Survey, survey};
 
@@ -12,6 +22,47 @@ use crate::facts::BASE;
 use crate::support::TestResult;
 
 type Code<'a> = (Module, u32, &'a [u32]);
+
+pub fn idle(modules: &[Facts]) -> Reading {
+    let modules = modules.iter();
+    let modules = modules.filter(|facts| MODULES.contains(&facts.module));
+    let mut reading = Reading {
+        flows: Vec::new(),
+        accesses: Vec::new(),
+    };
+    for facts in modules {
+        let starts = facts.functions.iter().map(|function| function.span.address);
+        let module = facts.module;
+        reading.flows.push(ModuleFlow {
+            module,
+            functions: starts.clone().map(empty).collect(),
+        });
+        let functions = starts.map(|address| FunctionAccesses {
+            address,
+            accesses: Vec::new(),
+        });
+        reading.accesses.push(ModuleAccesses {
+            module,
+            functions: functions.collect(),
+        });
+    }
+    reading
+}
+
+fn empty(address: u32) -> FunctionFlow {
+    FunctionFlow {
+        address,
+        arguments: BTreeSet::new(),
+        uncertain: Vec::new(),
+        unusual: BTreeSet::new(),
+        result: Left::default(),
+        result_read: Answer::No,
+        result_high: Left::default(),
+        result_high_read: Answer::No,
+        jumps: Vec::new(),
+        unreached: Vec::new(),
+    }
+}
 
 fn flows_of(images: &[Code<'_>], entries: &[(Module, u32)]) -> Vec<Vec<FunctionFlow>> {
     let codes: Vec<Vec<u8>> = images.iter().map(|(_, _, words)| bytes(words)).collect();

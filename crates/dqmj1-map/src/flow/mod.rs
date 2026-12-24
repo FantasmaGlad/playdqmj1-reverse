@@ -1,3 +1,5 @@
+mod accesses;
+mod accesses_text;
 mod arithmetic;
 mod build;
 mod flags;
@@ -9,9 +11,16 @@ mod machine;
 mod memory;
 mod solve;
 mod state;
+mod tables;
+mod text;
+mod touch;
+mod unreached;
 mod value;
 
+pub use accesses::{Base, FunctionAccesses, ModuleAccesses, Reach};
 pub use build::{Answer, FunctionFlow, MODULES, ModuleFlow, Reading, read};
 pub use form::Word;
 pub use kind::Kind;
 pub use solve::Left;
+pub use tables::Table;
+pub use unreached::{Island, Nature};

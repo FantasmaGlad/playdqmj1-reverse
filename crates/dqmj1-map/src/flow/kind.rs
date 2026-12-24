@@ -30,6 +30,10 @@ impl Kind {
         }
     }
 
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.name() == name)
+    }
+
     pub const fn range(self) -> (i64, i64) {
         match self {
             Self::Bool => (0, 1),

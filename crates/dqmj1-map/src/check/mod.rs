@@ -1,7 +1,9 @@
+mod accesses;
 mod cartridge;
 mod citation;
 mod counterparts;
 mod evidence;
+mod flow;
 mod functions;
 mod ledger;
 mod memory;
@@ -9,7 +11,7 @@ mod notes;
 mod proofs;
 mod spans;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
 use std::path::Path;
@@ -21,12 +23,18 @@ use self::ledger::{Key, Ledger};
 use self::notes::Note;
 use crate::MapError;
 use crate::facts::Facts;
-use crate::files::{FACTS, NOTES, STATUS, facts_path, notes_path, read_text};
+use crate::files::{
+    ACCESSES, FACTS, FLOW, NOTES, STATUS, accesses_path, facts_path, flow_path, notes_path,
+    read_text,
+};
+use crate::flow::{MODULES, ModuleAccesses, ModuleFlow, Reading};
 use crate::image::Module;
 use crate::json::{Schema, Value, one_entry_per_line, parse};
 use crate::status::status;
 
 const FACTS_SCHEMA: &str = include_str!("../../../../schema/facts.schema.json");
+const ACCESSES_SCHEMA: &str = include_str!("../../../../schema/accesses.schema.json");
+const FLOW_SCHEMA: &str = include_str!("../../../../schema/flow.schema.json");
 const NOTES_SCHEMA: &str = include_str!("../../../../schema/notes.schema.json");
 const STATUS_SCHEMA: &str = include_str!("../../../../schema/status.schema.json");
 const GAME: &str = "game";
@@ -71,15 +79,26 @@ impl Checked {
         let note = notes.find(|note| (note.module, note.address) == (module, address));
         note.is_some_and(|note| note.origin == GAME)
     }
+
+    fn game(&self) -> BTreeSet<Key> {
+        let game = self.notes.iter().filter(|note| note.origin == GAME);
+        game.map(|note| (note.module, note.address)).collect()
+    }
 }
 
 pub fn check(map: &Path) -> Result<Counts, MapError> {
-    let Checked { charted, notes, .. } = check_facts(map)?;
+    let checked = check_facts(map)?;
     let mut refusals = Refusals::default();
-    check_status(map, &charted, &mut refusals)?;
+    let flows = check_flows(map, &checked, &mut refusals)?;
+    check_accesses(map, &checked.charted, &flows, &mut refusals)?;
+    check_status(map, &checked.charted, &mut refusals)?;
     refusals.into_result()?;
-    let notes = notes.len();
-    let functions = charted.values().map(|facts| facts.functions.len()).sum();
+    let notes = checked.notes.len();
+    let functions = checked
+        .charted
+        .values()
+        .map(|facts| facts.functions.len())
+        .sum();
     Ok(Counts { functions, notes })
 }
 
@@ -119,6 +138,65 @@ fn read_charted(map: &Path) -> Result<Charted, MapError> {
     }
     refusals.into_result()?;
     Ok(charted)
+}
+
+fn check_flows(
+    map: &Path,
+    checked: &Checked,
+    refusals: &mut Refusals,
+) -> Result<Vec<ModuleFlow>, MapError> {
+    let schema = schema(FLOW_SCHEMA)?;
+    let known = flow::Known {
+        game: &checked.game(),
+        called: &flow::called(&checked.charted),
+    };
+    let mut flows = Vec::new();
+    for module in MODULES {
+        let text = read_text(&flow_path(map, module))?;
+        let Some(value) = document(module, FLOW, &text, &schema, refusals) else {
+            continue;
+        };
+        match ModuleFlow::read(&value).filter(|flow| flow.module == module) {
+            Some(flow) => {
+                if let Some(facts) = checked.charted.get(&module) {
+                    flow::check(facts, &flow, &known, refusals);
+                }
+                flows.push(flow);
+            }
+            None => refusals.add(
+                module,
+                "flow.json is out of order or describes another module",
+            ),
+        }
+    }
+    Ok(flows)
+}
+
+fn check_accesses(
+    map: &Path,
+    charted: &Charted,
+    flows: &[ModuleFlow],
+    refusals: &mut Refusals,
+) -> Result<(), MapError> {
+    let schema = schema(ACCESSES_SCHEMA)?;
+    let known = accesses::Known {
+        charted,
+        flows: accesses::index(flows),
+    };
+    for module in MODULES {
+        let text = read_text(&accesses_path(map, module))?;
+        let Some(value) = document(module, ACCESSES, &text, &schema, refusals) else {
+            continue;
+        };
+        let found = ModuleAccesses::read(&value).filter(|found| found.module == module);
+        if let (Some(found), Some(facts)) = (&found, charted.get(&module)) {
+            accesses::check(facts, found, &known, refusals);
+        } else {
+            let reason = "accesses.json is out of order or describes another module";
+            refusals.add(module, reason);
+        }
+    }
+    Ok(())
 }
 
 fn check_notes(
@@ -199,7 +277,8 @@ fn require_known_files(map: &Path, refusals: &mut Refusals) -> Result<(), MapErr
         };
         for file in fs::read_dir(&path).map_err(MapError::at(&path))? {
             let file = file.map_err(MapError::at(&path))?.file_name();
-            if file != FACTS && file != NOTES {
+            let flows = (file == FLOW || file == ACCESSES) && MODULES.contains(&module);
+            if file != FACTS && file != NOTES && !flows {
                 refusals.add(module, format!("{} is not part of the map", file.display()));
             }
         }
@@ -218,6 +297,30 @@ pub fn check_against(map: &Path, facts: Vec<Facts>, paired: bool) -> Result<(), 
         if let Some(line) = first_difference(&written, &expected) {
             let reason = format!("facts.json line {line} differs from the ROM");
             refusals.add(found.module, reason);
+        }
+    }
+    refusals.into_result()
+}
+
+pub fn check_reading_against(map: &Path, reading: &Reading) -> Result<(), MapError> {
+    let mut refusals = Refusals::default();
+    let flows = reading.flows.iter();
+    let flows = flows.map(|flow| {
+        (
+            flow.module,
+            FLOW,
+            flow_path(map, flow.module),
+            flow.to_value(),
+        )
+    });
+    let accesses = reading.accesses.iter().map(|found| {
+        let path = accesses_path(map, found.module);
+        (found.module, ACCESSES, path, found.to_value())
+    });
+    for (module, name, path, value) in flows.chain(accesses) {
+        let expected = one_entry_per_line(&value);
+        if let Some(line) = first_difference(&read_text(&path)?, &expected) {
+            refusals.add(module, format!("{name} line {line} differs from the ROM"));
         }
     }
     refusals.into_result()

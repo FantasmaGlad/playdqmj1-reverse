@@ -1,7 +1,8 @@
 use std::fs;
 
 use dqmj1_map::check::{check, check_cartridge};
-use dqmj1_map::files::{facts_of, notes_path, with_rom, with_survey, write_facts};
+use dqmj1_map::files::{facts_of, notes_path, with_rom, with_survey, write_facts, write_reading};
+use dqmj1_map::flow::read;
 use dqmj1_map::image::Module;
 use playdqmj1_core::nds::Region;
 
@@ -43,8 +44,11 @@ fn judge(name: &str, data: [&[u8; 4]; 4], entries: &[&str]) -> TestResult<Result
     let scratch = Scratch::new(name)?;
     let (rom, map) = (scratch.join("game.nds"), scratch.join("map"));
     fs::write(&rom, sample.build()?)?;
-    let facts = with_survey(&rom, Region::Eur, |survey| Ok(facts_of(survey)))?;
+    let (facts, reading) = with_survey(&rom, Region::Eur, |survey| {
+        Ok((facts_of(survey), read(survey)))
+    })?;
     write_facts(&map, &facts)?;
+    write_reading(&map, &reading)?;
     let (module, text) = notes(Module::Overlay2, entries);
     fs::write(notes_path(&map, module), text)?;
     check(&map)?;

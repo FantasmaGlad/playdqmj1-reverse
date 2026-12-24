@@ -4,15 +4,17 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
-use dqmj1_map::check::{check, check_against, check_cartridge, check_facts};
+use dqmj1_map::check::{check, check_against, check_cartridge, check_facts, check_reading_against};
 use dqmj1_map::cli::{self, Command};
 use dqmj1_map::compare::{compare, read_functions};
 use dqmj1_map::facts::{self, Facts, call_order, pair};
 use dqmj1_map::files::{
     facts_of, read_text, require_no_counterparts, with_rom, with_survey, write_facts, write_images,
-    write_status,
+    write_reading, write_status,
 };
+use dqmj1_map::flow::{self, Reading};
 use dqmj1_map::pseudocode::write_pseudocode;
+use dqmj1_map::survey::Survey;
 use dqmj1_map::{MapError, report};
 use playdqmj1_core::nds::Region;
 
@@ -26,15 +28,17 @@ fn run(command: &Command) -> Result<String, Box<dyn Error>> {
             if japan.is_none() {
                 require_no_counterparts(map)?;
             }
-            let (facts, report) = describe(rom, japan.as_deref())?;
-            write_facts(map, &facts)?;
-            report
+            let found = describe(rom, japan.as_deref())?;
+            write_facts(map, &found.facts)?;
+            write_reading(map, &found.reading)?;
+            found.report
         }
         Command::Check { map, rom, japan } => {
             let counts = check(map)?;
             if let Some(rom) = rom {
-                let (facts, _) = describe(rom, japan.as_deref())?;
-                check_against(map, facts, japan.is_some())?;
+                let found = describe(rom, japan.as_deref())?;
+                check_against(map, found.facts, japan.is_some())?;
+                check_reading_against(map, &found.reading)?;
                 with_rom(rom, Region::Eur, |rom| check_cartridge(map, rom))?;
             }
             let (functions, notes) = (counts.functions, counts.notes);
@@ -60,21 +64,33 @@ fn run(command: &Command) -> Result<String, Box<dyn Error>> {
     })
 }
 
-fn describe(rom: &Path, japan: Option<&Path>) -> Result<(Vec<Facts>, String), MapError> {
-    let read = |path: &Path, region| {
-        with_survey(path, region, |survey| {
-            let facts = facts_of(survey);
-            let report = report::counts(survey, &facts);
-            let calls = call_order(survey);
-            Ok((facts::RegionFacts { facts, calls }, report))
-        })
+struct Found {
+    facts: Vec<Facts>,
+    reading: Reading,
+    report: String,
+}
+
+fn describe(rom: &Path, japan: Option<&Path>) -> Result<Found, MapError> {
+    let region_facts = |survey: &Survey<'_>| {
+        let calls = call_order(survey);
+        let facts = facts_of(survey);
+        facts::RegionFacts { facts, calls }
     };
-    let (mut ours, mut report) = read(rom, Region::Eur)?;
+    let (mut ours, reading, mut report) = with_survey(rom, Region::Eur, |survey| {
+        let ours = region_facts(survey);
+        let report = report::counts(survey, &ours.facts);
+        Ok((ours, flow::read(survey), report))
+    })?;
     if let Some(japan) = japan {
-        let (theirs, _) = read(japan, Region::Jpn)?;
+        let theirs = with_survey(japan, Region::Jpn, |survey| Ok(region_facts(survey)))?;
         report.push_str(&report::pairs(&pair(&mut ours, &theirs)));
     }
-    Ok((ours.facts, report))
+    let facts = ours.facts;
+    Ok(Found {
+        facts,
+        reading,
+        report,
+    })
 }
 
 fn execute(command: &Command) -> Result<(), Box<dyn Error>> {

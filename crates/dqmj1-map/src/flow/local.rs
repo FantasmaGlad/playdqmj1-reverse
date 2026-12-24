@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::form::{Outcome, Root, Word};
+use super::touch::Touch;
 use super::value::Value;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -63,6 +64,7 @@ pub struct Local {
     pub outcomes: BTreeMap<Outcome, Demand>,
     pub passages: Vec<Passage>,
     pub returned: Vec<(Value, Value)>,
+    pub touches: BTreeSet<Touch>,
 }
 
 impl Local {

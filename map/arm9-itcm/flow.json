@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "module": "arm9-itcm",
+  "functions": [
+    {"address": "0x01ff8000", "arguments": [], "stack_arguments": [], "uncertain_arguments": [{"argument": "r0", "reason": "unknown function"}], "unusual_registers": [], "result": ["word", "r0"], "result_read": "uncertain", "result_high": [], "result_high_read": "no", "jumps": [], "unreached": []},
+    {"address": "0x01ff8058", "arguments": [], "stack_arguments": [0, 1, 2, 3, 4, 5, 6], "uncertain_arguments": [{"argument": "r0", "reason": "unknown function"}], "unusual_registers": ["r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11"], "result": ["u16", "word", "r0"], "result_read": "uncertain", "result_high": [], "result_high_read": "no", "jumps": [], "unreached": []},
+    {"address": "0x01ff81b4", "arguments": [], "stack_arguments": [], "uncertain_arguments": [{"argument": "r3", "reason": "unknown function"}], "unusual_registers": [], "result": ["word"], "result_read": "uncertain", "result_high": [], "result_high_read": "no", "jumps": [], "unreached": []},
+    {"address": "0x01ff81e8", "arguments": [], "stack_arguments": [], "uncertain_arguments": [{"argument": "stack0", "reason": "unknown function"}], "unusual_registers": [], "result": ["word"], "result_read": "uncertain", "result_high": [], "result_high_read": "no", "jumps": [], "unreached": []},
+    {"address": "0x01ff82b4", "arguments": ["r0", "r1", "r2"], "stack_arguments": [], "uncertain_arguments": [], "unusual_registers": [], "result": ["r0"], "result_read": "yes", "result_high": [], "result_high_read": "no", "jumps": [], "unreached": []},
+    {"address": "0x01ff82c8", "arguments": [], "stack_arguments": [], "uncertain_arguments": [], "unusual_registers": [], "result": ["word"], "result_read": "no", "result_high": [], "result_high_read": "no", "jumps": [], "unreached": []},
+    {"address": "0x01ff8370", "arguments": ["r0", "r1", "r2"], "stack_arguments": [], "uncertain_arguments": [], "unusual_registers": [], "result": ["word"], "result_read": "no", "result_high": [], "result_high_read": "no", "jumps": [], "unreached": []},
+    {"address": "0x01ff8448", "arguments": ["r0", "r1", "r2", "r3"], "stack_arguments": [], "uncertain_arguments": [], "unusual_registers": [], "result": ["u8"], "result_read": "uncertain", "result_high": [], "result_high_read": "no", "jumps": [], "unreached": []},
+    {"address": "0x01ff8488", "arguments": ["r0", "r1", "r2", "r3"], "stack_arguments": [], "uncertain_arguments": [], "unusual_registers": [], "result": ["u8"], "result_read": "no", "result_high": [], "result_high_read": "no", "jumps": [], "unreached": []},
+    {"address": "0x01ff84f8", "arguments": ["r0", "r1", "r2", "r3"], "stack_arguments": [], "uncertain_arguments": [], "unusual_registers": [], "result": ["word"], "result_read": "no", "result_high": [], "result_high_read": "no", "jumps": [], "unreached": []},
+    {"address": "0x01ff851c", "arguments": ["r0", "r1", "r2", "r3"], "stack_arguments": [], "uncertain_arguments": [], "unusual_registers": [], "result": ["word"], "result_read": "no", "result_high": [], "result_high_read": "no", "jumps": [], "unreached": []}
+  ]
+}

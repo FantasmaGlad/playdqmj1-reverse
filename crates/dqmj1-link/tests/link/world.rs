@@ -8,6 +8,8 @@ use dqmj1_link::cartridge::{Cartridge, Startup};
 use dqmj1_link::chart::Chart;
 use dqmj1_link::cli::parse;
 use dqmj1_link::memory::Memory;
+use dqmj1_link::object::{self, ARM_CALL, Objects};
+use dqmj1_link::symbols::Symbols;
 use dqmj1_map::files::{facts_of, notes_path, with_survey, write_facts};
 use dqmj1_map::image::Module;
 use playdqmj1_core::nds::Region;
@@ -16,6 +18,7 @@ use crate::rom::{
     CLEAR_R0, COMPARE_R0, DTCM, ENTRY, ITCM, LOAD_R0_FROM_R0, NOTHING, OVERLAY, POP, PUSH, RETURN,
     Rom, call, jump_if_equal, literal,
 };
+use crate::sample::Sample;
 use crate::support::{Scratch, TestResult};
 
 pub const FIRST: u32 = OVERLAY;
@@ -24,6 +27,7 @@ pub const NAMER: u32 = OVERLAY + 0x40;
 pub const TAIL: u32 = OVERLAY + 0x4C;
 pub const DATA: u32 = OVERLAY + 0x5C;
 pub const KIT: u32 = ENTRY + 0x20;
+pub const TABLE: u32 = ENTRY + 0x28;
 pub const FAR_CALL: u32 = ENTRY + 0x0C;
 
 pub fn rom() -> Rom {
@@ -67,7 +71,7 @@ pub struct World {
     pub bytes: Vec<u8>,
 }
 
-fn notes(module: Module, addresses: &[u32]) -> String {
+pub fn notes(module: Module, addresses: &[u32]) -> String {
     let entries = addresses.iter().map(|address| {
         format!(
             "    {{\"address\": \"{address:#010x}\", \"id\": \"note_{address:x}\", \
@@ -81,6 +85,11 @@ fn notes(module: Module, addresses: &[u32]) -> String {
     format!(
         "{{\n  \"schema\": 1,\n  \"module\": \"{module}\",\n  \"entries\": [\n{entries}\n  ]\n}}\n"
     )
+}
+
+pub fn value_of() -> Sample {
+    let words = [PUSH, 0xEBFF_FFFE, POP];
+    Sample::default().function("value_of", &words, &[(4, "tail", ARM_CALL)])
 }
 
 impl World {
@@ -120,6 +129,7 @@ impl World {
             (TAIL, "tail"),
             (DATA, "names"),
         ])?;
+        world.object("battle/value", &value_of().build())?;
         Ok(world)
     }
 
@@ -129,6 +139,12 @@ impl World {
             .map(|(address, name)| format!("{name} {address:#010x}\n"));
         self.scratch
             .put("tree/rom/eur/overlay1.sym", lines.collect::<String>())?;
+        Ok(())
+    }
+
+    pub fn object(&self, name: &str, bytes: &[u8]) -> TestResult {
+        self.scratch.put(&format!("tree/{name}.c"), "")?;
+        self.scratch.put(&format!("tree/build/{name}.o"), bytes)?;
         Ok(())
     }
 
@@ -142,7 +158,7 @@ impl World {
 
     pub fn run(&self, words: &[&str]) -> Result<String, LinkError> {
         let words = words.iter().map(|word| match *word {
-            "game.nds" | "out.nds" => self.path(word).into(),
+            "game.nds" | "map" | "tree" | "out.nds" | "again.nds" => self.path(word).into(),
             other => other.into(),
         });
         let command = parse(words).map_err(|err| LinkError::Refused(vec![err.to_string()]))?;
@@ -161,5 +177,14 @@ impl World {
 
     pub fn chart(&self, memory: &Memory) -> Result<Chart, LinkError> {
         Chart::open(&self.scratch.join("map"), memory)
+    }
+
+    pub fn objects(&self) -> Result<Objects, LinkError> {
+        let load = self
+            .load()
+            .map_err(|err| LinkError::Refused(vec![err.to_string()]))?;
+        let chart = self.chart(&load.1)?;
+        let symbols = Symbols::open(&self.tree(), &chart)?;
+        object::open(&self.tree(), &symbols, &chart)
     }
 }

@@ -22,6 +22,7 @@ pub const EUROPEAN_ROM: &str = "9c6295eb95cdb72618dae45019b3aa02aa926f74368b2f79
 const MAX_PART_BYTES: u32 = 16 * 1024 * 1024;
 const CHUNK_BYTES: usize = 64 * 1024;
 const FOOTER_BYTES: u32 = 12;
+const CALLBACK: u32 = 0x70;
 const FOOTER_MARK: [u8; 4] = 0xDEC0_0621_u32.to_le_bytes();
 
 #[derive(Debug)]
@@ -121,6 +122,14 @@ impl Cartridge {
             };
             memory.insert(module, region)?;
         }
+        let callback = self.source().read(CALLBACK, 4)?;
+        let callback = callback.first_chunk().map(|word| u32::from_le_bytes(*word));
+        memory.name_entries(
+            [Some(program.entry_address), callback]
+                .into_iter()
+                .flatten()
+                .collect(),
+        );
         Ok((startup, memory))
     }
 

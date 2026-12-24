@@ -121,8 +121,10 @@ impl Symbols {
         self.by_name.get(name).copied()
     }
 
-    pub fn name_at(&self, place: Place) -> Option<&str> {
-        self.by_place.get(&place).map(String::as_str)
+    pub fn name_of(&self, (module, address): Place) -> String {
+        let unnamed = || format!("{}_{address:08x}", module.name().replace('-', "_"));
+        let name = self.by_place.get(&(module, address));
+        name.cloned().unwrap_or_else(unnamed)
     }
 
     pub fn inside(&self, module: Module, start: u32, end: u32) -> impl Iterator<Item = u32> {

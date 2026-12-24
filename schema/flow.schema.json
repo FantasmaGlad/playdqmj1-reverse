@@ -122,7 +122,7 @@
               }
             ]
           },
-          "description": "Registers r4 to r12 read before they are set, which no C prototype gives"
+          "description": "Registers r4 to r12 that may be read before they are set, which no C prototype gives; those that a callee reads are listed with the callee alone"
         },
         "result": {
           "$ref": "#/$defs/left",

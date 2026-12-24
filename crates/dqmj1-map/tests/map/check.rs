@@ -27,7 +27,7 @@ pub const fn span(address: u32, size: u32) -> Span {
     Span { address, size }
 }
 
-pub fn place(module: Module, address: u32) -> Place {
+pub const fn place(module: Module, address: u32) -> Place {
     Place {
         module: Some(module),
         address,

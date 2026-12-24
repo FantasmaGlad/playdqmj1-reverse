@@ -8,6 +8,8 @@ const POINTER_BYTES: u8 = 4;
 const MAX_DEPTH: usize = 64;
 
 pub const NAME: u16 = 0x03;
+pub const LOW_ADDRESS: u16 = 0x11;
+pub const EXTERNAL: u16 = 0x3F;
 pub const BYTE_SIZE: u16 = 0x0B;
 pub const UPPER_BOUND: u16 = 0x2F;
 pub const COUNT: u16 = 0x37;

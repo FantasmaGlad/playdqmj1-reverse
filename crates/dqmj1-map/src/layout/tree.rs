@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -28,6 +28,7 @@ pub struct Tree {
     pub variables: BTreeMap<Key, Typed<Shape>>,
     pub functions: BTreeMap<Key, Typed<Signature>>,
     pub names: BTreeMap<String, Key>,
+    pub written: BTreeSet<Key>,
 }
 
 pub fn refused(path: &Path, reason: impl AsRef<str>) -> MapError {
@@ -86,6 +87,13 @@ impl Tree {
         let twice = || refused(path, format!("{name} has two types in the objects"));
         if opens {
             self.names.insert(name.to_owned(), key);
+            if self
+                .objects
+                .iter()
+                .any(|object| object.written.contains(name))
+            {
+                self.written.insert(key);
+            }
             let found = declared(&self.objects, |object| object.functions.get(name));
             if let Some(typed) = found.map_err(|()| twice())? {
                 self.functions.insert(key, typed.named(name));

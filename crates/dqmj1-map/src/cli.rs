@@ -22,7 +22,7 @@ check       Refuse a map that breaks its schema or its rules, --rom also compare
 accesses    Refuse a structure that an access of the map contradicts. The types come from the
             objects compiled with -g in <tree_dir>/debug, or in --objects, the addresses from
             <tree_dir>/rom/eur/<module>.sym. A line of <tree_dir>/rom/eur/justified.txt excuses
-            one refused instruction: access <function> 0x<address> : <proof>
+            one refusal: access <function> 0x<address> <field> <motive> : <proof>, as printed
 status      Write <map_dir>/status.json again from the map alone, for a new core revision
 images      Write every module as it is in memory, and layout.txt, for Ghidra
 decode      Print the instructions of a module, one per line

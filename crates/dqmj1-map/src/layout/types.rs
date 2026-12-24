@@ -1,9 +1,9 @@
 use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::entries::{
-    BIT_OFFSET, BIT_SIZE, BYTE_SIZE, COUNT, ENCODING, Entries, Entry, MEMBER_OFFSET, NAME, ORIGIN,
-    SPECIFICATION, TYPE, UPPER_BOUND,
+    BIT_OFFSET, BIT_SIZE, BYTE_SIZE, COUNT, ENCODING, EXTERNAL, Entries, Entry, LOW_ADDRESS,
+    MEMBER_OFFSET, NAME, ORIGIN, SPECIFICATION, TYPE, UPPER_BOUND,
 };
 
 const ARRAY: u16 = 0x01;
@@ -14,6 +14,7 @@ const POINTER: u16 = 0x0F;
 const STRUCTURE: u16 = 0x13;
 const TYPEDEF: u16 = 0x16;
 const UNION: u16 = 0x17;
+const UNIT: u16 = 0x11;
 const SUBRANGE: u16 = 0x21;
 const BASE: u16 = 0x24;
 const CONST: u16 = 0x26;
@@ -74,6 +75,7 @@ pub struct Signature {
 pub struct Declared {
     pub variables: BTreeMap<String, Shape>,
     pub functions: BTreeMap<String, Signature>,
+    pub written: BTreeSet<String>,
     entries: Entries,
 }
 
@@ -81,25 +83,33 @@ impl Declared {
     pub fn read(entries: Entries) -> Option<Self> {
         let reader = Reader::new(&entries);
         let (mut variables, mut functions) = (BTreeMap::new(), BTreeMap::new());
-        for entry in entries.values() {
-            if entry.fields.contains_key(&ORIGIN) || entry.fields.contains_key(&SPECIFICATION) {
-                continue;
-            }
-            let Some(name) = entry.text(NAME) else {
+        let mut written = BTreeSet::new();
+        for entry in unit_entries(&entries) {
+            let origin = entry.entry(ORIGIN).or_else(|| entry.entry(SPECIFICATION));
+            let named = match origin {
+                Some(origin) => entries.get(&origin)?,
+                None => entry,
+            };
+            let external = named.number(EXTERNAL).is_some();
+            let Some(name) = named.text(NAME).filter(|_| external) else {
                 continue;
             };
-            if entry.tag == VARIABLE {
+            if entry.tag == VARIABLE && origin.is_none() {
                 let shape = reader.of(entry, 0)?;
                 variables.entry(name.to_owned()).or_insert(shape);
             }
             if entry.tag == SUBPROGRAM {
-                let signature = reader.signature(entry)?;
+                if entry.fields.contains_key(&LOW_ADDRESS) {
+                    written.insert(name.to_owned());
+                }
+                let signature = reader.signature(named)?;
                 functions.entry(name.to_owned()).or_insert(signature);
             }
         }
         Some(Self {
             variables,
             functions,
+            written,
             entries,
         })
     }
@@ -112,6 +122,12 @@ impl Declared {
         let found = reader.shape(*target, 0)?;
         (found != Shape::Nothing).then_some(found)
     }
+}
+
+fn unit_entries(entries: &Entries) -> impl Iterator<Item = &Entry> {
+    let units = entries.values().filter(|entry| entry.tag == UNIT);
+    let children = units.flat_map(|unit| &unit.children);
+    children.filter_map(|at| entries.get(at))
 }
 
 struct Reader<'a> {
@@ -161,7 +177,7 @@ impl<'a> Reader<'a> {
             },
             ENUMERATION => Shape::Scalar {
                 size: size?,
-                signed: false,
+                signed: self.is_signed(entry, depth)?,
             },
             POINTER => Shape::Pointer(entry.entry(TYPE)),
             ARRAY => self.array(entry, depth)?,
@@ -175,6 +191,14 @@ impl<'a> Reader<'a> {
             },
             _ => Shape::Nothing,
         })
+    }
+
+    fn is_signed(&self, entry: &Entry, depth: usize) -> Option<bool> {
+        if let Some(encoding) = entry.number(ENCODING) {
+            return Some(SIGNED.contains(&encoding));
+        }
+        let base = self.of(entry, depth + 1)?;
+        Some(matches!(base, Shape::Scalar { signed: true, .. }))
     }
 
     fn array(&self, entry: &Entry, depth: usize) -> Option<Shape> {

@@ -7,6 +7,7 @@ use crate::facts::read_digits;
 use crate::files::read_text;
 
 pub const FILE: &str = "justified.txt";
+const MOTIVES: [&str; 4] = ["outside", "across", "sign", "shape"];
 const FOR_OTHER_TOOLS: [&str; 2] = ["result", "strict"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,6 +15,8 @@ pub struct Excuse {
     pub line: usize,
     pub function: String,
     pub site: u32,
+    pub field: String,
+    pub motive: String,
     pub proof: String,
 }
 
@@ -35,11 +38,16 @@ pub fn read(root: &Path) -> Result<Vec<Excuse>, MapError> {
         if kind != "access" {
             return Err(refuse("starts with no known word"));
         }
-        let malformed = || refuse("is not access <function> 0x<address> : <proof>");
+        let malformed =
+            || refuse("is not access <function> 0x<address> <field> <motive> : <proof>");
         let (place, proof) = rest.split_once(" : ").ok_or_else(malformed)?;
-        let (function, address) = place.split_once(' ').ok_or_else(malformed)?;
+        let words: Vec<&str> = place.split(' ').collect();
+        let [function, address, field, motive] = words.as_slice() else {
+            return Err(malformed());
+        };
         let site = read_digits(address).ok_or_else(malformed)?;
-        if function.is_empty() || proof.trim().is_empty() {
+        let known = MOTIVES.contains(motive);
+        if function.is_empty() || field.is_empty() || !known || proof.trim().is_empty() {
             return Err(malformed());
         }
         let key = line.split_once(" : ").map_or(line, |(key, _)| key);
@@ -49,8 +57,10 @@ pub fn read(root: &Path) -> Result<Vec<Excuse>, MapError> {
         before = key;
         found.push(Excuse {
             line: line_number,
-            function: function.to_owned(),
+            function: (*function).to_owned(),
             site,
+            field: (*field).to_owned(),
+            motive: (*motive).to_owned(),
             proof: proof.to_owned(),
         });
     }

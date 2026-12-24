@@ -67,12 +67,15 @@ fn empty(address: u32) -> FunctionFlow {
 }
 
 fn flows_of(images: &[Code<'_>], entries: &[(Module, u32)]) -> Vec<Vec<FunctionFlow>> {
+    let modules = read_of(images, entries).flows.into_iter();
+    modules.map(|module| module.functions).collect()
+}
+
+fn read_of(images: &[Code<'_>], entries: &[(Module, u32)]) -> Reading {
     let codes: Vec<Vec<u8>> = images.iter().map(|(_, _, words)| bytes(words)).collect();
     let images = images.iter().zip(&codes);
     let images = images.map(|((module, address, _), bytes)| image(*module, *address, bytes));
-    let modules = read_all(Mode::Arm, images.collect(), entries).flows;
-    let modules = modules.into_iter().map(|module| module.functions);
-    modules.collect()
+    read_all(Mode::Arm, images.collect(), entries)
 }
 
 const fn image(module: Module, address: u32, bytes: &[u8]) -> Image<'_> {

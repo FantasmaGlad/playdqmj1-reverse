@@ -234,3 +234,43 @@ fn a_step_may_belong_to_the_array_that_ends_a_structure() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn a_loop_of_words_never_fits_smaller_numbers() -> TestResult {
+    let mut unit = Unit::new();
+    let int = unit.scalar(4, SIGNED);
+    let half = unit.scalar(2, UNSIGNED);
+    let pointer = unit.pointer(half);
+    unit.function("choose", int, &[pointer]);
+    let mut tree = Tree::new(vec![unit.build()], Vec::new());
+    for (step, offset) in [(4, 0), (8, 0), (8, 4)] {
+        let load = stepped(through(argument(0), offset, 4), &[step]);
+        let store = Reach {
+            writes: true,
+            ..load.clone()
+        };
+        tree.first.extend([load, store]);
+    }
+    let report = tree.compare("pointer-words")??;
+    assert_eq!(counts(&report), [0, 0, 0, 0, 6], "{report:?}");
+    Ok(())
+}
+
+#[test]
+fn several_words_end_at_the_edge_of_a_field() -> TestResult {
+    for (start, refused) in [(6, 1), (8, 0)] {
+        let mut unit = Unit::new();
+        let int = unit.scalar(4, SIGNED);
+        let half = unit.scalar(2, UNSIGNED);
+        let fields = [
+            field("one", int, 0),
+            field("two", half, 4),
+            field("three", int, start),
+        ];
+        let thing = unit.group("thing", 12, &fields);
+        unit.variable("things", thing);
+        let report = Tree::new(vec![unit.build()], vec![at(0, 8)]).compare("pointer-end")??;
+        assert_eq!(counts(&report), [1 - refused, 0, 0, 0, refused]);
+    }
+    Ok(())
+}

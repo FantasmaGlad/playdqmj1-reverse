@@ -3,7 +3,6 @@ use std::fmt;
 use super::types::{Member, Shape, UNNAMED};
 
 const WORD: u32 = 4;
-const MAIN_MEMORY: u32 = 0x0040_0000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Fit {
@@ -53,7 +52,6 @@ pub struct Probe {
     pub steps: Vec<u32>,
     pub width: u32,
     pub signed: Option<bool>,
-    pub copies: bool,
     pub skips: bool,
 }
 
@@ -75,12 +73,8 @@ impl Probe {
         let (taken, left) = steps.partition(|step| step.is_multiple_of(size) && within(**step));
         self.steps = left;
         let pace = pace(&taken);
-        self.skips |= !self.copies && pace > size.max(self.width);
+        self.skips |= pace > size.max(self.width);
         !taken.is_empty()
-    }
-
-    const fn takes_words(&self) -> bool {
-        self.width > WORD || self.copies
     }
 
     fn settled(&self, found: Fit) -> Fit {
@@ -147,17 +141,11 @@ fn is_edge(shape: &Shape, offset: i64) -> bool {
 
 fn block(shape: &Shape, size: u32, probe: &Probe) -> Option<Fit> {
     let inside = probe.offset >= 0 && probe.end() <= size.into();
-    let width = i64::from(probe.width);
-    let lands = |start: i64| is_edge(shape, start) && is_edge(shape, start + width);
-    if !inside || !probe.takes_words() || !lands(probe.offset) {
+    let lands = is_edge(shape, probe.offset) && is_edge(shape, probe.end());
+    if !inside || probe.width <= WORD || !lands {
         return None;
     }
-    let turn = pace(&probe.steps);
-    if turn == 0 || !probe.copies {
-        return Some(probe.settled(Fit::Exact));
-    }
-    let mut starts = (probe.offset..=i64::from(size) - width).step_by(turn as usize);
-    (size <= MAIN_MEMORY && starts.all(lands)).then_some(Fit::Exact)
+    Some(probe.settled(Fit::Exact))
 }
 
 fn within(shape: &Shape, probe: Probe, field: String) -> Found {
@@ -209,7 +197,7 @@ fn array(count: Option<u32>, item: &Shape, mut probe: Probe, field: String) -> F
         return (Fit::Outside, field);
     }
     let inner = probe.offset.rem_euclid(size.into());
-    if probe.takes_words() && probe.width > size {
+    if probe.width > WORD && probe.width > size {
         let start = if moves { inner } else { probe.offset };
         let end = start + i64::from(probe.width);
         if whole.is_some_and(|whole| end > whole) {

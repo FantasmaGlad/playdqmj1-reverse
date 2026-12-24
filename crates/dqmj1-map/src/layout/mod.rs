@@ -1,4 +1,3 @@
-mod copies;
 mod elf;
 mod entries;
 mod fit;
@@ -14,7 +13,6 @@ use std::path::Path;
 
 pub use self::report::{Conversion, Report, Tally};
 
-use self::copies::is_copy;
 use self::fit::{Fit, Probe, fit};
 use self::justified::Excuse;
 use self::target::{Target, target};
@@ -59,11 +57,10 @@ pub fn compare(map: &Path, root: &Path, objects: &Path) -> Result<Report, MapErr
     for (module, flow) in accesses.iter().zip(&flows) {
         for (function, flow) in module.functions.iter().zip(&flow.functions) {
             let owner = (module.module, function.address);
-            let accesses = &function.accesses;
-            for reach in accesses {
+            for reach in &function.accesses {
                 sites.insert((owner, reach.site));
                 let target = target(&tree, owner, flow, reach);
-                judge(&tree, owner, accesses, reach, target, &mut verdicts);
+                judge(&tree, owner, reach, target, &mut verdicts);
             }
         }
     }
@@ -147,14 +144,7 @@ fn pardon(
     Ok(())
 }
 
-fn judge(
-    tree: &Tree,
-    function: Key,
-    accesses: &[Reach],
-    reach: &Reach,
-    target: Target,
-    verdicts: &mut Verdicts,
-) {
+fn judge(tree: &Tree, function: Key, reach: &Reach, target: Target, verdicts: &mut Verdicts) {
     let report = &mut verdicts.report;
     let (found, field, offset) = match target {
         Target::Untyped => {
@@ -169,7 +159,6 @@ fn judge(
                 steps: reach.steps.clone(),
                 width: reach.width,
                 signed: reach.signed,
-                copies: is_copy(accesses, reach),
                 skips: false,
             };
             let (found, field) = fit(&aim.shape, probe, aim.pointed, &aim.name);

@@ -60,3 +60,20 @@ dqmj1-map check map --rom eur.nds --jpn jpn.nds
 2. The evidence of a function of the game is one of the sentences of [proofs.rs](../crates/dqmj1-map/src/check/proofs.rs). `check` refuses any other, and any evidence that the map contradicts.
 3. The evidence of a function of the kit or of a library names the product, a format of the kit, a register, a system call or a function outside the game. `check` judges it when it is one of those sentences. Any other passes `check`, and is read before the merge.
 4. A note says what the instructions show: its summary, inputs, outputs and random draws are read again in the code before the merge.
+
+## Batches
+
+`batches/run.py` cuts the game into groups of consecutive functions, and prepares for each group a folder with the tree of the game in C and one page per function. `--help` lists every command.
+
+```bash
+dqmj1-map images eur.nds images
+export PLAYDQMJ1_IMAGES=$PWD/images
+python3 batches/run.py batches
+python3 batches/run.py batch pilot --at pilot --tree ../playdqmj1-decomp
+```
+
+`batch --resume` proves the group again and exits with status 0 only when every function of the group is judged and equal: with `--only`, the functions left aside are named. Functions without origin that enter no group are counted by module, with the functions of the groups that call them. The tests need `make`, `binutils` and `gcc` for `arm-none-eabi`, and are skipped without them, except in the CI:
+
+```bash
+python3 -m unittest discover -s batches/tests -t batches
+```

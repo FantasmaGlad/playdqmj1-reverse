@@ -119,6 +119,8 @@ jobs:
           "$RUNNER_TEMP/venv/bin/pip" install --require-hashes -r diff-harness/requirements.txt
       - run: python3 -W error -m compileall -q diff-harness
       - run: python3 -m unittest discover -s diff-harness/tests -t diff-harness
+      - run: python3 -W error -m compileall -q scenes
+      - run: python3 -m unittest discover -s scenes/tests -t scenes
 
   release-scripts:
     name: release-scripts

@@ -4,7 +4,15 @@ mod split;
 pub use module::{Module, Processor};
 pub use split::split;
 
+use std::ops::Range;
+
 use crate::decode::{Instruction, Mode, decode};
+
+const MAPPED: Range<u32> = 0x01FF_8000..0x1000_0000;
+
+pub fn is_mapped(address: u32) -> bool {
+    MAPPED.contains(&address)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Image<'a> {

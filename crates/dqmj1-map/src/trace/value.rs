@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
-use std::ops::Range;
 
-const MAPPED: Range<u32> = 0x01FF_8000..0x1000_0000;
+use crate::image::is_mapped;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Origin {
@@ -78,7 +77,7 @@ impl Value {
     }
 
     pub fn address(address: u32) -> Self {
-        if !MAPPED.contains(&address) {
+        if !is_mapped(address) {
             return Self::number(address);
         }
         Self {

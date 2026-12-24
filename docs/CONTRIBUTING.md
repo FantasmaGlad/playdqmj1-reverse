@@ -44,7 +44,7 @@ A change that narrows a known gap also updates its record in `diff-harness/harne
 
 ## Map
 
-`map/<module>/notes.json` is written by a person, `facts.json` and `status.json` by a program. No byte of the ROM enters them.
+`map/<module>/notes.json` is written by a person, `facts.json`, `flow.json`, `accesses.json` and `status.json` by a program. No byte of the ROM enters them. [flow.schema.json](../schema/flow.schema.json) says what each function of the ARM9 receives, leaves and never reaches, [accesses.schema.json](../schema/accesses.schema.json) the memory that it reaches.
 
 ```bash
 cargo install --locked --path crates/dqmj1-map
@@ -54,7 +54,7 @@ dqmj1-map check map
 dqmj1-map check map --rom eur.nds --jpn jpn.nds
 ```
 
-The first form of `check` proves that the files agree with each other, the second that they agree with the ROMs: the second is required before the merge. [notes.schema.json](../schema/notes.schema.json) gives the fields of a note.
+`dqmj1-map accesses map <tree>` compares the structures of a decompiled tree, compiled with `-g` in `<tree>/debug`, with these accesses. `status=OK` proves nothing of the accesses that it counts as `untyped`, `unnamed` or `unfollowed`, nor of a name that is declared in no object. `skipping` counts the steps over several elements of an array: read them again, the size of the element may be false. A structure copied by words that take several fields at once is refused: excuse each of these accesses. The first form of `check` proves that the files agree with each other, the second that they agree with the ROMs: the second is required before the merge. [notes.schema.json](../schema/notes.schema.json) gives the fields of a note.
 
 1. A note gives the origin of a function, `game`, `sdk`, `library` or `unknown`, and its evidence. A doubt is `unknown`.
 2. The evidence of a function of the game is one of the sentences of [proofs.rs](../crates/dqmj1-map/src/check/proofs.rs). `check` refuses any other, and any evidence that the map contradicts.

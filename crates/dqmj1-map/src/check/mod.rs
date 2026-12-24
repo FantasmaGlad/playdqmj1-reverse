@@ -14,7 +14,7 @@ mod spans;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use playdqmj1_core::nds::Rom;
 
@@ -200,15 +200,27 @@ fn check_accesses(
     Ok(())
 }
 
-pub fn read_accesses(map: &Path) -> Result<Vec<ModuleAccesses>, MapError> {
+fn read_all<T>(
+    map: &Path,
+    file: fn(&Path, Module) -> PathBuf,
+    read: fn(&Value) -> Option<T>,
+) -> Result<Vec<T>, MapError> {
     let modules = MODULES.into_iter().map(|module| {
-        let path = accesses_path(map, module);
+        let path = file(map, module);
         let value = parse(&read_text(&path)?).ok();
-        let reason = format!("{}: not a list of accesses", path.display());
-        let found = value.as_ref().and_then(ModuleAccesses::read);
+        let reason = format!("{}: not a file of the map", path.display());
+        let found = value.as_ref().and_then(read);
         found.ok_or(MapError::Refused(vec![reason]))
     });
     modules.collect()
+}
+
+pub fn read_accesses(map: &Path) -> Result<Vec<ModuleAccesses>, MapError> {
+    read_all(map, accesses_path, ModuleAccesses::read)
+}
+
+pub fn read_flows(map: &Path) -> Result<Vec<ModuleFlow>, MapError> {
+    read_all(map, flow_path, ModuleFlow::read)
 }
 
 fn check_notes(

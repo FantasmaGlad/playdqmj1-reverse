@@ -1,35 +1,27 @@
 mod elf;
 mod entries;
 mod fit;
+mod join;
 mod justified;
+mod report;
+mod target;
 mod tree;
 mod types;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+pub use self::report::{Conversion, Report, Tally};
+
 use self::fit::{Fit, Probe, fit};
 use self::justified::Excuse;
+use self::target::{Target, target};
 use self::tree::Tree;
-use self::types::{Shape, Signature};
 use crate::MapError;
-use crate::check::{Key, check, check_facts, read_accesses};
-use crate::flow::{Base, Reach, Word};
-use crate::json::{Value, inline};
-
-const WORD: u32 = 4;
-const REGISTERS: usize = 4;
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Report {
-    pub fitting: usize,
-    pub unnamed: usize,
-    pub unfollowed: usize,
-    pub converted: usize,
-    pub untyped: usize,
-    pub excused: Vec<String>,
-    pub refused: Vec<String>,
-}
+use crate::check::{Key, check, check_facts, read_accesses, read_flows};
+use crate::facts::Place;
+use crate::flow::{Base, Reach};
+use crate::image::Module;
 
 #[derive(Debug, Default)]
 struct Signs {
@@ -48,50 +40,9 @@ struct Verdicts {
 struct Refusal {
     function: Key,
     site: u32,
+    field: String,
+    motive: &'static str,
     text: String,
-}
-
-impl Report {
-    fn counts(&self) -> [(&'static str, usize); 7] {
-        [
-            ("fitting", self.fitting),
-            ("unnamed", self.unnamed),
-            ("unfollowed", self.unfollowed),
-            ("converted", self.converted),
-            ("untyped", self.untyped),
-            ("excused", self.excused.len()),
-            ("refused", self.refused.len()),
-        ]
-    }
-
-    pub fn is_accepted(&self) -> bool {
-        self.refused.is_empty() && self.fitting > 0
-    }
-
-    pub fn to_json(&self) -> String {
-        let count = |count: usize| Value::Number(count as u64);
-        let list = |lines: &[String]| Value::List(lines.iter().map(Value::text).collect());
-        let mut members: Vec<(String, Value)> = vec![
-            ("schema".to_owned(), Value::Number(1)),
-            ("accepted".to_owned(), Value::Bool(self.is_accepted())),
-        ];
-        let counts = self.counts();
-        members.extend(counts.map(|(name, found)| (name.to_owned(), count(found))));
-        members.push(("excuses".to_owned(), list(&self.excused)));
-        members.push(("refusals".to_owned(), list(&self.refused)));
-        inline(&Value::Object(members)) + "\n"
-    }
-
-    pub fn to_text(&self) -> String {
-        let counts = self.counts().map(|(name, found)| format!("{name}={found}"));
-        let mut lines = [&self.excused[..], &self.refused].concat();
-        if self.fitting == 0 {
-            lines.push("no access fits a type: nothing is proven".to_owned());
-        }
-        let status = if self.is_accepted() { "OK" } else { "REFUSED" };
-        lines.push(format!("status={status} {}", counts.join(" ")));
-        lines.join("\n") + "\n"
-    }
 }
 
 pub fn compare(map: &Path, root: &Path, objects: &Path) -> Result<Report, MapError> {
@@ -99,43 +50,56 @@ pub fn compare(map: &Path, root: &Path, objects: &Path) -> Result<Report, MapErr
     let charted = check_facts(map)?.charted;
     let tree = Tree::read(root, objects, &charted)?;
     let excuses = justified::read(root)?;
-    let accesses = read_accesses(map)?;
+    let (accesses, flows) = (read_accesses(map)?, read_flows(map)?);
     let mut verdicts = Verdicts::default();
+    verdicts.report.undeclared.clone_from(&tree.undeclared);
     let mut sites: BTreeSet<(Key, u32)> = BTreeSet::new();
-    for module in &accesses {
-        for function in &module.functions {
+    for (module, flow) in accesses.iter().zip(&flows) {
+        for (function, flow) in module.functions.iter().zip(&flow.functions) {
             let owner = (module.module, function.address);
             for reach in &function.accesses {
                 sites.insert((owner, reach.site));
-                judge(&tree, owner, reach, &mut verdicts);
+                let target = target(&tree, owner, flow, reach);
+                judge(&tree, owner, reach, target, &mut verdicts);
             }
         }
     }
-    let Verdicts {
-        mut report,
-        signs,
-        mut refused,
-    } = verdicts;
-    for signs in signs.into_values() {
-        if signs.contrary.len() > signs.kept {
-            refused.extend(signs.contrary);
-        } else {
-            report.converted += signs.contrary.len();
-        }
-    }
+    let mut refused = settle_signs(&mut verdicts);
+    let mut report = verdicts.report;
     for excuse in &excuses {
         if let Err(reason) = pardon(&tree, excuse, &sites, &mut refused, &mut report) {
             let (file, line) = (justified::FILE, excuse.line);
-            report
-                .refused
-                .push(format!("{file}: line {line}: {reason}"));
+            let reason = format!("{file}: line {line}: {reason}");
+            report.refused.push(reason);
         }
     }
     refused.sort();
-    report
-        .refused
-        .extend(refused.into_iter().map(|refusal| refusal.text));
+    for refusal in refused {
+        report.owner(&refusal.field).refused += 1;
+        report.refused.push(refusal.text);
+    }
     Ok(report)
+}
+
+fn settle_signs(verdicts: &mut Verdicts) -> Vec<Refusal> {
+    let mut refused = std::mem::take(&mut verdicts.refused);
+    for (field, signs) in std::mem::take(&mut verdicts.signs) {
+        let (kept, contrary) = (signs.kept, signs.contrary.len());
+        if contrary == 0 {
+            continue;
+        }
+        if contrary >= kept {
+            refused.extend(signs.contrary);
+            continue;
+        }
+        verdicts.report.owner(&field).converted += contrary;
+        verdicts.report.conversions.push(Conversion {
+            field,
+            kept,
+            contrary,
+        });
+    }
+    refused
 }
 
 fn pardon(
@@ -151,158 +115,104 @@ fn pardon(
     if !sites.contains(&(function, site)) {
         return Err(format!("{site:#010x} is no access of {name}"));
     }
-    let aimed = |refusal: &Refusal| (refusal.function, refusal.site) == (function, site);
-    let (pardoned, kept): (Vec<Refusal>, _) = refused.drain(..).partition(aimed);
-    *refused = kept;
-    if pardoned.is_empty() {
+    let there = |refusal: &&Refusal| (refusal.function, refusal.site) == (function, site);
+    let known: BTreeSet<String> = refused
+        .iter()
+        .filter(there)
+        .map(|refusal| format!("{} {}", refusal.field, refusal.motive))
+        .collect();
+    let said = format!("{} {}", excuse.field, excuse.motive);
+    if known.is_empty() {
         return Err(format!("the access {site:#010x} of {name} needs no excuse"));
     }
-    let proof = &excuse.proof;
-    let lines = pardoned.into_iter().map(|refusal| refusal.text);
-    report
-        .excused
-        .extend(lines.map(|text| format!("{text}, excused: {proof}")));
+    if !known.contains(&said) {
+        let known = known.into_iter().collect::<Vec<_>>().join(" and ");
+        return Err(format!(
+            "the access {site:#010x} of {name} is refused for {known}, not for {said}"
+        ));
+    }
+    let aimed = |refusal: &Refusal| {
+        there(&refusal) && refusal.field == excuse.field && refusal.motive == excuse.motive
+    };
+    let (pardoned, kept): (Vec<Refusal>, _) = refused.drain(..).partition(aimed);
+    *refused = kept;
+    for refusal in pardoned {
+        report.owner(&refusal.field).excused += 1;
+        let line = format!("{}, excused: {}", refusal.text, excuse.proof);
+        report.excused.push(line);
+    }
     Ok(())
 }
 
-struct Target {
-    name: String,
-    shape: Shape,
-    offset: i64,
-    pointed: bool,
-}
-
-fn judge(tree: &Tree, function: Key, reach: &Reach, verdicts: &mut Verdicts) {
+fn judge(tree: &Tree, function: Key, reach: &Reach, target: Target, verdicts: &mut Verdicts) {
     let report = &mut verdicts.report;
-    let Some(target) = target(tree, function, reach) else {
-        report.untyped += 1;
-        return;
+    let (found, field, offset) = match target {
+        Target::Untyped => {
+            let base = base_name(function, reach.base);
+            *report.untyped.entry(base).or_default() += 1;
+            return;
+        }
+        Target::NoPointer(field) => (Fit::Pointer, field, reach.offset.into()),
+        Target::Typed(aim) => {
+            let probe = Probe {
+                offset: aim.offset,
+                steps: reach.steps.clone(),
+                width: reach.width,
+                signed: reach.signed,
+                skips: false,
+            };
+            let (found, field) = fit(&aim.shape, probe, aim.pointed, &aim.name);
+            (found, field, aim.offset)
+        }
     };
-    let probe = Probe {
-        offset: target.offset,
-        steps: &reach.steps,
-        width: reach.width,
-        signed: reach.signed,
-    };
-    let (found, field) = fit(&target.shape, probe, target.pointed, &target.name);
-    let refusal = || Refusal {
-        function,
-        site: reach.site,
-        text: refusal(function, reach, &target, &field, found),
-    };
+    let refusal = |field: String| refusal(function, reach, offset, field, found);
     match found {
-        Fit::Exact => {
-            report.fitting += 1;
+        Fit::Exact | Fit::Skipping => {
+            let tally = report.owner(&field);
+            tally.fitting += usize::from(found == Fit::Exact);
+            tally.skipping += usize::from(found == Fit::Skipping);
             if reach.signed.is_some() {
                 verdicts.signs.entry(field).or_default().kept += 1;
             }
         }
-        Fit::Unnamed => report.unnamed += 1,
-        Fit::Unfollowed => report.unfollowed += 1,
+        Fit::Unnamed => report.owner(&field).unnamed += 1,
+        Fit::Loose if !tree.written.contains(&function) => report.owner(&field).unnamed += 1,
+        Fit::Unfollowed => report.owner(&field).unfollowed += 1,
         Fit::Sign => {
-            let refusal = refusal();
-            verdicts
-                .signs
-                .entry(field)
-                .or_default()
-                .contrary
-                .push(refusal);
+            let signs = verdicts.signs.entry(field.clone()).or_default();
+            signs.contrary.push(refusal(field));
         }
-        Fit::Straddles | Fit::Outside => verdicts.refused.push(refusal()),
+        _ => verdicts.refused.push(refusal(field)),
     }
 }
 
-fn refusal(
-    (module, address): Key,
-    reach: &Reach,
-    target: &Target,
-    field: &str,
-    found: Fit,
-) -> String {
+fn refusal(function: Key, reach: &Reach, offset: i64, field: String, found: Fit) -> Refusal {
+    let ((module, address), site, motive) = (function, reach.site, found.motive());
     let action = if reach.writes { "store" } else { "load" };
-    let (site, width) = (reach.site, reach.width);
-    let (name, offset) = (&target.name, target.offset);
-    format!(
-        "{module} {address:#010x} at {site:#010x}: the {action} of {width} bytes at {offset:#x} of {name}, {field}, {found}"
-    )
+    let width = reach.width;
+    let text = format!(
+        "{module} {address:#010x} at {site:#010x}: {field} {motive}: the {action} of {width} bytes at {offset:#x} {found}"
+    );
+    Refusal {
+        function,
+        site,
+        field,
+        motive,
+        text,
+    }
 }
 
-fn target(tree: &Tree, function: Key, reach: &Reach) -> Option<Target> {
-    let through = |name: String, object: usize, shape: &Shape| {
-        let shape = tree.objects.get(object)?.pointed(shape)?;
-        Some(Target {
-            name,
-            shape,
-            offset: reach.offset.into(),
-            pointed: true,
-        })
+fn base_name((module, address): Key, base: Base) -> String {
+    let named = |place: Place| {
+        let module = place.module.map_or("shared", Module::name);
+        format!("{module} {:#010x}", place.address)
     };
-    match reach.base {
-        Base::Fixed(place) => {
-            let module = place.module?;
-            let exact = place.address.wrapping_add_signed(reach.offset);
-            let over = tree.variable_over(module, place.address);
-            let (start, typed) = over.or_else(|| tree.variable_over(module, exact))?;
-            Some(Target {
-                name: typed.name.clone(),
-                shape: typed.shape.clone(),
-                offset: i64::from(place.address) + i64::from(reach.offset) - i64::from(start),
-                pointed: false,
-            })
-        }
-        Base::Loaded(place) => {
-            let (start, typed) = tree.variable_over(place.module?, place.address)?;
-            let pointer = leaf(&typed.shape, place.address - start)?;
-            through(format!("*{}", typed.name), typed.object, pointer)
-        }
-        Base::Argument(word) => {
-            let typed = tree.functions.get(&function)?;
-            let parameter = parameter(&typed.shape, word)?;
-            through(format!("{word} of {}", typed.name), typed.object, parameter)
-        }
-        Base::Result(callee) => {
-            let callee = callee?;
-            let typed = tree.functions.get(&(callee.module?, callee.address))?;
-            let result = &typed.shape.result;
-            through(
-                format!("the result of {}", typed.name),
-                typed.object,
-                result,
-            )
-        }
-        Base::Unknown => None,
+    match base {
+        Base::Fixed(place) => named(place),
+        Base::Loaded(place) => format!("pointer at {}", named(place)),
+        Base::Argument(word) => format!("{word} of {module} {address:#010x}"),
+        Base::Result(Some(place)) => format!("result of {}", named(place)),
+        Base::Result(None) => "result of an unknown function".to_owned(),
+        Base::Unknown => "unknown".to_owned(),
     }
-}
-
-fn leaf(shape: &Shape, offset: u32) -> Option<&Shape> {
-    match shape {
-        Shape::Nothing => None,
-        Shape::Scalar { .. } | Shape::Pointer(_) => (offset == 0).then_some(shape),
-        Shape::Array { item, .. } => leaf(item, offset.checked_rem(item.size()?)?),
-        Shape::Group { members, .. } => members.iter().find_map(|member| {
-            let inner = offset.checked_sub(member.offset)?;
-            let over = member.shape.size().is_none_or(|size| inner < size);
-            over.then(|| leaf(&member.shape, inner))?
-        }),
-    }
-}
-
-fn parameter(signature: &Signature, word: Word) -> Option<&Shape> {
-    let hidden = matches!(signature.result, Shape::Group { size, .. } if size > WORD);
-    let mut next = usize::from(hidden);
-    let wanted = match word {
-        Word::Register(register) => usize::from(register),
-        Word::Stack(index) => REGISTERS.checked_add(usize::try_from(index).ok()?)?,
-    };
-    for shape in &signature.parameters {
-        let size = shape.size()?;
-        if matches!(shape, Shape::Scalar { size: 8, .. }) {
-            next = next.next_multiple_of(2);
-        }
-        if next == wanted {
-            return Some(shape);
-        }
-        next += usize::try_from(size.div_ceil(WORD)).ok()?;
-    }
-    None
 }

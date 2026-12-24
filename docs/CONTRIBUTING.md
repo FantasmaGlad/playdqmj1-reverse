@@ -107,6 +107,7 @@ With a ROM of your own and a folder of states, `prove` runs both. `equal` holds 
 1. A null pointer that the C tests and the original does not: null is only given to a function whose original tests it. Read each such guard against the instructions.
 2. A type or a sign that is false both in the C and in its prototype.
 3. The cost in cycles, an interruption, and what a write to the hardware does. Only the order, the size and the value of these writes are compared.
+4. A case that the C adds on a constant that the original does not hold, as `if (skill == 0x1f5)`: the values played come from the original. Look for each constant of the C in the instructions.
 
 ## Batches
 

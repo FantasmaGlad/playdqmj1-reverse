@@ -5,10 +5,11 @@ from collections.abc import Iterator
 from typing import Any
 
 from bench.checks import remarks_on, used_by
-from bench.judge import CRASHED, EQUAL, PROTOTYPE, REAL, Part, Report
+from bench.judge import CRASHED, EQUAL, PROTOTYPE, REAL, SIMULATED, Part, Report
 from bench.plans import plan_for, row_of
 from bench.results import Results
 from bench.session import Session
+from bench.vectors import folder_for, write_vectors
 from bench.workers import LATE, STOPPED, each_apart
 
 WAITING = "WAITING"
@@ -21,6 +22,9 @@ class Prover:
         self.session, self.results = session, Results(session.bench)
         self.stops = tuple(session.choice.stop_at)
         self.plans = {mode: plan_for(session, mode) for mode in session.choice.mode}
+        self.vectors = None
+        if session.choice.vectors is not None:
+            self.vectors = folder_for(session.choice.vectors, session.tree.root)
 
     def _row(self, name: str, mode: str) -> dict[str, Any]:
         return row_of(self.session, name, self.plans[mode], self.stops if mode == REAL else ())
@@ -32,6 +36,8 @@ class Prover:
     def _concluded(self, name: str, mode: str, parts: list[Part]) -> dict[str, Any]:
         judge = self.session.judge(name)
         trial = judge.conclude(name, mode, self.plans[mode], parts, self.stops)
+        if self.vectors is not None and mode == SIMULATED and trial.report.verdict == EQUAL:
+            write_vectors(self.vectors, judge.subject(name, mode), trial.kept)
         return self.results.keep(name, mode, self._row(name, mode), trial.report.shown())
 
     def run(self) -> Iterator[dict[str, Any]]:
@@ -42,7 +48,7 @@ class Prover:
         for name in session.names:
             for mode in self.plans:
                 self.session.state(session.bench.symbols.by_name[name].module)
-                held = None if session.choice.fresh else self.results.held(name, mode, self._row(name, mode))
+                held = None if session.choice.fresh or self.vectors else self.results.held(name, mode, self._row(name, mode))
                 if held is not None:
                     yield self._judged(held | {"held": True}, refused)
                 else:

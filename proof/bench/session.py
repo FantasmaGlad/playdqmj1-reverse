@@ -38,6 +38,8 @@ class Session:
 
     @property
     def workshop(self) -> Path:
+        if self.choice.action == "reach":
+            return self.choice.out.parent
         return self.tree.workshop
 
     @functools.cached_property

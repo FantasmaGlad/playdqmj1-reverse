@@ -89,6 +89,19 @@ dqmj1-map check map --rom eur.nds --jpn jpn.nds
 3. The evidence of a function of the kit or of a library names the product, a format of the kit, a register, a system call or a function outside the game. `check` judges it when it is one of those sentences. Any other passes `check`, and is read before the merge.
 4. A note says what the instructions show: its summary, inputs, outputs and random draws are read again in the code before the merge.
 
+## Proof
+
+`proof/run.py` compares each function of a tree of the game in C with its original code. `--help` lists every command.
+
+```bash
+python3 -m venv ../proof-venv && . ../proof-venv/bin/activate
+pip install --require-hashes -r proof/requirements.txt
+python3 proof/run.py check --tree ../playdqmj1-decomp
+python3 -m unittest discover -s proof/tests -t proof
+```
+
+The tests need `make` and `gcc` for `arm-none-eabi`, and are skipped without them, except in the CI. No test needs the ROM.
+
 ## Batches
 
 `batches/run.py` cuts the game into groups of consecutive functions, and prepares for each group a folder with the tree of the game in C and one page per function. `--help` lists every command.

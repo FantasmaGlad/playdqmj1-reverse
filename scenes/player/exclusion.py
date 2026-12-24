@@ -9,15 +9,10 @@ from player.memory import DTCM, PLACES, Span, region_at, span, word
 SCHEMA = 1
 LARGEST_FILE = 64 << 10
 MOST_EXCLUSIONS = 64
-MOST_VALUES = 4
-BITS, FILES, REGISTERS, ROM = "bits", "files", "registers", "rom"
-SENDING, STACK, TAIL, VALUES = "sending", "stack", "tail", "values"
-SIZES = {
-    BITS: (4, 4), FILES: (4, 64 << 10), REGISTERS: (72, 72), ROM: (1, 512),
-    SENDING: (8, 8), STACK: (4, 16 << 10), TAIL: (8, 1 << 10), VALUES: (1, 4),
-}
-WHOLE_WORDS = (BITS, FILES, REGISTERS, SENDING, STACK, TAIL)
-PARAMETERS = {ROM: "offset", BITS: "mask", STACK: "pointer", VALUES: "values"}
+FILES, ROM, STACK, TAIL = "files", "rom", "stack", "tail"
+SIZES = {FILES: (4, 64 << 10), ROM: (1, 512), STACK: (4, 16 << 10), TAIL: (8, 1 << 10)}
+WHOLE_WORDS = (FILES, STACK, TAIL)
+PARAMETERS = {ROM: "offset", STACK: "pointer"}
 INTERRUPTS = "interrupts"
 HEADER_SIZE = 0x200
 
@@ -28,7 +23,7 @@ class Exclusion:
     span: Span
     rule: str
     proof: str
-    parameter: int | tuple[int, ...] | None = None
+    parameter: int | None = None
 
 
 @dataclass(frozen=True)
@@ -38,18 +33,9 @@ class Side:
     files_offset: int
 
 
-def _parameter(rule: str, node: Node, size: int) -> int | tuple[int, ...] | None:
+def _parameter(rule: str, node: Node, size: int) -> int | None:
     if rule == ROM:
         return node.integer(0, HEADER_SIZE - size)
-    if rule == BITS:
-        mask = node.address()
-        if mask.bit_count() != 1:
-            raise node.refuse("expected a mask of one bit")
-        return mask
-    if rule == VALUES:
-        values = [one.address() for one in node.items(2, MOST_VALUES)]
-        distinct(node, values)
-        return tuple(values)
     if node.value == INTERRUPTS:
         return None
     pointer = node.address()
@@ -114,24 +100,11 @@ def _counted(one: Exclusion, mine: Side, other: Side) -> bytes:
     return other.data[:kept] + mine.data[kept:]
 
 
-def between_two_lists(mine: bytes, other: bytes) -> bool:
-    ends = [word(data, 0) + word(data, 4) for data in (mine, other)]
-    return ends[0] != ends[1] and 0 in (word(mine, 4), word(other, 4))
-
-
 def _explained(one: Exclusion, mine: Side, other: Side) -> bool:
-    if one.rule in (REGISTERS, STACK):
+    if one.rule == STACK:
         return True
-    if one.rule == VALUES:
-        held = {int.from_bytes(side.data, "little") for side in (mine, other)}
-        return held <= set(one.parameter)
-    if one.rule == ROM:
-        ends = slice(one.parameter, one.parameter + one.span.size)
-        return (mine.data, other.data) == (mine.header[ends], other.header[ends])
-    if one.rule == BITS:
-        return not (word(mine.data, 0) ^ word(other.data, 0)) & ~one.parameter
-    ends = [word(side.data, 0) + word(side.data, 4) for side in (mine, other)]
-    return ends[0] == ends[1] or between_two_lists(mine.data, other.data)
+    ends = slice(one.parameter, one.parameter + one.span.size)
+    return (mine.data, other.data) == (mine.header[ends], other.header[ends])
 
 
 def reconciled(one: Exclusion, mine: Side, other: Side) -> bytes:

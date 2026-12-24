@@ -52,6 +52,10 @@ class Cartridge:
     def base_of(self, module: str) -> int:
         return self.overlays[module].address if module in self.overlays else REGION_OF[module].base
 
+    @property
+    def fast_code_end(self) -> int:
+        return FAST_CODE.base + len(self.images[ITCM]) + self.zeroed[0]
+
     def image_at(self, place: Span) -> bytes:
         start = place.address - self.base_of(place.module)
         return self.images[place.module][start:start + place.size].ljust(place.size, b"\0")

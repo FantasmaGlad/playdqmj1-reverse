@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "point": {"address": "0x02004058",
+    "proof": "Instruction of the kit that follows the loop at 0x0200404c, where the main thread waits for the graphics engine to end its work at the refresh of the screens: a scene drawn over more than one picture never waits elsewhere."},
+  "rest": [
+    {"name": "main-thread-waits", "address": "0x02078638", "mask": "0xffffffff", "value": "0x00000000",
+     "proof": "State of the main thread, at 0x64 of its context at 0x020785d4: 1 when it can run, 0 when it waits, set to 1 by 0x01ff8070."},
+    {"name": "for-an-interrupt", "address": "0x0207864c", "mask": "0xffffffff", "value": "0x027e0060",
+     "proof": "Queue in which the main thread waits, at 0x78 of its context: that of the interrupts, which 0x02005970 leaves at the refresh of the screens."},
+    {"name": "nothing-to-draw", "address": "0x02078840", "mask": "0x00000001", "value": "0x00000000",
+     "proof": "Raised by 0x020092a4 when a list starts to be sent to 0x04000400 and lowered by 0x02009430 at its last interrupt."},
+    {"name": "nothing-to-read", "address": "0x0207a490", "mask": "0x00000310", "value": "0x00000000",
+     "proof": "Flags of the archive: 0x10 while a request is served, raised by 0x0200bee8 and lowered by 0x0200bcb4, 0x100 while a request that does not hold its caller is served, raised by 0x0200af68 and lowered by 0x0200b09c, 0x200 while the cartridge is read, raised by 0x0200b130 and lowered by 0x0200b164."}
+  ]
+}

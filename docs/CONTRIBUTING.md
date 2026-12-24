@@ -42,6 +42,34 @@ python3 diff-harness/run.py /roms/game.nds --core ../playdqmj1-core
 
 A change that narrows a known gap also updates its record in `diff-harness/harness/known.py` with the counts and digests the run prints.
 
+## Scenes
+
+A ROM built from the C is compared with the original on the short scenes of `scenes/library`. A scene is a script of keys and stylus that `scenes/run.py` plays on both ROMs. At each checkpoint `scenes/run.py` compares both screens, then the main memory, the fast memories of the ARM9 and the save.
+
+```bash
+python3 scenes/run.py --help
+python3 scenes/run.py protocol
+python3 -m unittest discover -s scenes/tests -t scenes
+```
+
+The last command plays the real game too when `PLAYDQMJ1_ROM_EUR` is set, and then fails without the three variables below. The driver is an emulator that answers the orders that `protocol` describes, the starts are the directories of the saves and states that the scenes name by their sha256, and the built ROM has the listing of `dqmj1-link` beside it:
+
+```bash
+export PLAYDQMJ1_SCENE_DRIVER=/tools/driver
+export PLAYDQMJ1_SCENE_STARTS=/roms/saves:/roms/states
+export PLAYDQMJ1_SCENE_BUILT=/roms/built.nds
+python3 scenes/run.py compare \
+  scenes/library/battle-scout.json --built /roms/built.nds
+```
+
+1. A difference is a fault of the built ROM until the code of the game proves otherwise. Its place, its rule and its proof then enter `scenes/exclusions.json`.
+2. A new scene starts without fingerprints: `record --json` gives those of `expected`, and refuses a checkpoint after which the game does not come to rest, as while it loads.
+3. The counter of a function is set aside only past the fast code of the original, behind the relay that its entry goes through. Any other counter is refused.
+4. Before a scene is played, each word that differs between the built ROM and the original is explained, or the ROM is refused. A function that is moved, a function left in place and a table keep the words of the original, but for the branches and addresses that follow what moved; one that still names an old place is refused too. `map/` gives the place and the size of each function. A function that is moved and not written is also refused when it reads or computes an address beside its own body from the program counter, or when it runs into the next function without a branch and that one does not move with it. A function that another one runs into, or reads that way, is neither replaced nor moved alone.
+5. Free of that rule are the space that the listed functions gave up and the fast code past the original, because nothing but the C leads there. In the space given up, code that no function of the listing holds and no other code names is refused. An unconditional ARM call that the C makes into the programs arrives at the start of a function, or is refused.
+6. A word of the program that falls inside a moved function of an overlay, and not at its start, is read as a number: it stays, and `compare` lists its address. An address that starts a function in two overlays, one of them moved, is refused.
+7. A written function with a new entry has a counter. A fault of the C or of its linking that has no visible effect in the scene is not found.
+
 ## Map
 
 `map/<module>/notes.json` is written by a person, `facts.json`, `flow.json`, `accesses.json` and `status.json` by a program. No byte of the ROM enters them. [flow.schema.json](../schema/flow.schema.json) says what each function of the ARM9 receives, leaves and never reaches, [accesses.schema.json](../schema/accesses.schema.json) the memory that it reaches.
@@ -60,3 +88,20 @@ dqmj1-map check map --rom eur.nds --jpn jpn.nds
 2. The evidence of a function of the game is one of the sentences of [proofs.rs](../crates/dqmj1-map/src/check/proofs.rs). `check` refuses any other, and any evidence that the map contradicts.
 3. The evidence of a function of the kit or of a library names the product, a format of the kit, a register, a system call or a function outside the game. `check` judges it when it is one of those sentences. Any other passes `check`, and is read before the merge.
 4. A note says what the instructions show: its summary, inputs, outputs and random draws are read again in the code before the merge.
+
+## Batches
+
+`batches/run.py` cuts the game into groups of consecutive functions, and prepares for each group a folder with the tree of the game in C and one page per function. `--help` lists every command.
+
+```bash
+dqmj1-map images eur.nds images
+export PLAYDQMJ1_IMAGES=$PWD/images
+python3 batches/run.py batches
+python3 batches/run.py batch pilot --at pilot --tree ../playdqmj1-decomp
+```
+
+`batch --resume` proves the group again and exits with status 0 only when every function of the group is judged and equal: with `--only`, the functions left aside are named. Functions without origin that enter no group are counted by module, with the functions of the groups that call them. The tests need `make`, `binutils` and `gcc` for `arm-none-eabi`, and are skipped without them, except in the CI:
+
+```bash
+python3 -m unittest discover -s batches/tests -t batches
+```

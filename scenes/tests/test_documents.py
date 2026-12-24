@@ -11,9 +11,8 @@ from player import cli
 from player.built import open_built
 from player.cartridge import Cartridge, identify
 from player.errors import Refused
-from player.exclusion import (
-    BITS, FILES, REGISTERS, ROM, SENDING, STACK, TAIL, VALUES, load_exclusions,
-)
+from player.exclusion import FILES, ROM, STACK, TAIL, load_exclusions
+from player.instant import Condition, load_instants
 from player.scene import EXCLUSIONS, MOST_FRAMES, load
 from tests import fabric
 
@@ -119,9 +118,7 @@ class ExclusionTest(Bench):
 
     def test_every_rule_reads_its_own_parameter(self):
         for rule, size, given, expected in (
-            (BITS, 4, {"mask": "0x00000200"}, 0x200), (ROM, 4, {"offset": 0x15E}, 0x15E),
-            (TAIL, 8, {}, None), (SENDING, 8, {}, None), (REGISTERS, 72, {}, None),
-            (VALUES, 2, {"values": ["0x00000000", "0x00000042"]}, (0, 0x42)),
+            (ROM, 4, {"offset": 0x15E}, 0x15E), (TAIL, 8, {}, None), (FILES, 8, {}, None),
         ):
             found = self.read(excluded(rule=rule, bytes=size, **given))
             self.assertEqual(found["one"].parameter, expected, rule)
@@ -131,17 +128,12 @@ class ExclusionTest(Bench):
             self.assertEqual(found["one"].parameter, expected)
 
     def test_a_faulty_exclusion_is_refused(self):
-        both = {"rule": VALUES, "values": ["0x00000000", "0x00000000"]}
         for changes, reason in (
             ({"proof": None}, "proof is missing"), ({"proof": " "}, "expected a text"),
             ({"bytes": 65540}, "from 4 to 65536"), ({"rule": "any"}, "expected one of"),
-            ({"mask": "0x00000001"}, "mask goes with the rule bits"),
-            ({"rule": BITS}, "mask goes with"), ({"rule": ROM}, "offset goes with"),
-            ({"rule": BITS, "mask": "0xffffffff"}, "a mask of one bit"), (both, "repeated"),
-            ({"rule": VALUES, "values": ["0x00000000"]}, "a list of 2 to 4"),
+            ({"offset": 1}, "offset goes with the rule rom"), ({"rule": ROM}, "offset goes with"),
             ({"rule": ROM, "offset": 0x1FE}, "from 0 to 508"), ({"rule": TAIL}, "from 8 to 1024"),
             ({"rule": FILES, "address": "0x02100002"}, "whole words"),
-            ({"rule": REGISTERS, "bytes": 76}, "from 72 to 72"),
             ({"rule": STACK, "pointer": "interrupts"}, "covers the fast data"),
             ({"rule": STACK, "pointer": "0x04000000", "module": "arm9-dtcm",
               "address": "0x027e0100"}, "no memory of the ARM9"),
@@ -162,6 +154,37 @@ class ExclusionTest(Bench):
                 self.read(excluded(), other)
 
 
+class InstantTest(Bench):
+    def read(self, **changes):
+        rest = {"name": "one", "address": "0x02000010", "mask": "0x00000003", "value": "0x00000001",
+                "proof": "Because."}
+        point = {"address": "0x02000004", "proof": "Because."}
+        document = {"schema": 1, "point": point, "rest": [rest | changes]}
+        return load_instants(self.bench.store(document, "instants"))
+
+    def test_the_order_tells_the_instruction_and_each_condition(self):
+        found = self.read()
+        self.assertEqual(found.rest, (Condition(0x02000010, 3, 1),))
+        self.assertEqual(found.order(), "await 02000004 1 02000010 00000003 00000001")
+
+    def test_a_faulty_condition_is_refused(self):
+        for changes, reason in (
+            ({"address": "0x02000012"}, "a whole word"), ({"address": "0x027e0000"}, "a whole word"),
+            ({"mask": "0x00000000"}, "out of the mask"), ({"value": "0x00000004"}, "out of the mask"),
+            ({"proof": ""}, "expected a text"), ({"name": "Two words"}, "expected a name"),
+        ):
+            with self.assertRaisesRegex(Refused, reason):
+                self.read(**changes)
+
+    def test_the_known_instants_are_those_of_the_kit(self):
+        found = load_instants()
+        self.assertEqual(found.point, 0x02004058)
+        self.assertEqual(found.rest, (
+            Condition(0x02078638, 0xFFFFFFFF, 0), Condition(0x0207864C, 0xFFFFFFFF, 0x027E0060),
+            Condition(0x02078840, 1, 0), Condition(0x0207A490, 0x310, 0),
+        ))
+
+
 class LibraryTest(unittest.TestCase):
     def test_every_scene_is_valid_and_ends_on_a_checkpoint(self):
         scenes = [load(path) for path in sorted(LIBRARY.glob("*.json"))]
@@ -180,7 +203,7 @@ class LibraryTest(unittest.TestCase):
             for one in load_exclusions(EXCLUSIONS).values() if one.span.module == "arm9-dtcm"
         )
         self.assertEqual(aside, [
-            (0x027E0054, 0x027E0058), (0x027E0084, 0x027E3B7C), (0x027E3B84, 0x027E3F7C),
+            (0x027E0084, 0x027E3B7C), (0x027E3B84, 0x027E3F7C),
         ])
 
     def test_the_named_objects_are_the_known_ones(self):

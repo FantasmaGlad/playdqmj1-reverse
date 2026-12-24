@@ -14,11 +14,66 @@
       "press": [
         "a"
       ],
-      "frames": 10,
-      "record": true
+      "frames": 10
     },
     {
-      "repeat": 11,
+      "repeat": 2,
+      "steps": [
+        {
+          "frames": 110,
+          "record": true
+        },
+        {
+          "press": [
+            "a"
+          ],
+          "frames": 10,
+          "record": true
+        }
+      ]
+    },
+    {
+      "frames": 110
+    },
+    {
+      "repeat": 4,
+      "steps": [
+        {
+          "press": [
+            "a"
+          ],
+          "frames": 10,
+          "record": true
+        },
+        {
+          "frames": 110,
+          "record": true
+        }
+      ]
+    },
+    {
+      "repeat": 2,
+      "steps": [
+        {
+          "press": [
+            "a"
+          ],
+          "frames": 10,
+          "record": true
+        },
+        {
+          "frames": 110
+        }
+      ]
+    },
+    {
+      "press": [
+        "a"
+      ],
+      "frames": 10
+    },
+    {
+      "repeat": 2,
       "steps": [
         {
           "frames": 110,
@@ -53,15 +108,10 @@
     }
   ],
   "exclusions": [
-    "drawing-callback",
-    "main-registers",
-    "drawing-under-way",
-    "drawing-transfer",
-    "cartridge-reading",
+    "position-in-main-thread",
     "position-of-tables",
     "position-of-reading",
     "position-of-page",
-    "drawing-waited",
     "position-of-sound-reading",
     "position-of-sound-archive",
     "drawing-commands-in-field",
@@ -70,17 +120,14 @@
     "header-copy",
     "header-checksum-at-start",
     "header-copy-at-start",
-    "drawing-interrupt",
     "main-stack",
     "interrupt-stack"
   ],
   "expected": [
-    "4b1054480500226e292f5e4e4f92b4b3638d4c6e3acdd03e3956e7ee41af6cde",
     "7fc85f76caebe06d3c0db7b781035dca77f61e07df8cdbb4cbd82b1b77f54991",
     "b555d99b7d22c7025cc7869c50844bafd0e8323aa081431850f9197a46ff096a",
     "3eda58429af0f9f71cb045623734ba0a326395959f583929cc27c5f05649cd5c",
     "599e1bccc8a30c9dd24b5c4d7eb4fc018f135dda98f015eba7189296775d57ef",
-    "a96cfe7c85ecf2c779ebc69d07f059608ce2b6ccf94cd8a25f1dead9d1ba8f6e",
     "2de6f2c375c9235c8103094862437701105c70c140106a3d52ed25f4a6cec3bc",
     "ccc78cb18319cfce12e25df8740247877be89e829d3146494d6715ca9ec65452",
     "9c8d2544b647eb02e25b502aa65393dacd37b1ee01582f6eb672bd241f5f9cd5",
@@ -90,10 +137,7 @@
     "8df3021c96dd9833988c9f1d1e9e206785a588c571554ddc1a9b0c0b8626adfe",
     "93fb9ff65f8e1f791c34f71cb07711a515d7f6b5679dd0b9ff76afb3d4fc8dc0",
     "229e7aa18c824854a7933de8d2629b9ad31ec93307d457c53e1b1da5f61c41e2",
-    "47c51943edd39d8202cdf7726813b98b9f832f4adba08fb36fddfa83641004f5",
-    "47c51943edd39d8202cdf7726813b98b9f832f4adba08fb36fddfa83641004f5",
-    "104f09dda917f93d95e6ae05208e9193917c771bd1a0b37bdd5092e2f2899ab1",
-    "104f09dda917f93d95e6ae05208e9193917c771bd1a0b37bdd5092e2f2899ab1",
+    "9b45ad30f0d2bf17264f5710b9f9213e0d634ba4ab93e4bb100809cf2e495b0d",
     "c3bfe96fd6790cfe5ffadb16737b9583de19861d518dc7b150c186521eb47538",
     "f4284650e3d2af4d6fdf323309a0e5c20b770a3e4bd57d370cae98d105b92231",
     "afd03c13be02175ce28f183130ee3441e20e7d5bfcdf23d694f6689d8965e527",

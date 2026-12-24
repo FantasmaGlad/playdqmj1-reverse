@@ -7,18 +7,17 @@
   },
   "steps": [
     {
-      "repeat": 9,
+      "frames": 110
+    },
+    {
+      "press": [
+        "a"
+      ],
+      "frames": 10
+    },
+    {
+      "repeat": 8,
       "steps": [
-        {
-          "frames": 110
-        },
-        {
-          "press": [
-            "a"
-          ],
-          "frames": 10,
-          "record": true
-        },
         {
           "frames": 110
         },
@@ -28,8 +27,28 @@
           ],
           "frames": 10,
           "record": true
+        },
+        {
+          "frames": 110
+        },
+        {
+          "press": [
+            "a"
+          ],
+          "frames": 10,
+          "record": true
         }
       ]
+    },
+    {
+      "frames": 110
+    },
+    {
+      "press": [
+        "start"
+      ],
+      "frames": 10,
+      "record": true
     }
   ],
   "objects": [
@@ -47,8 +66,7 @@
     }
   ],
   "exclusions": [
-    "main-registers",
-    "cartridge-reading",
+    "position-in-main-thread",
     "position-of-tables",
     "position-of-reading",
     "position-of-page",
@@ -62,7 +80,6 @@
     "interrupt-stack"
   ],
   "expected": [
-    "4b1054480500226e292f5e4e4f92b4b3638d4c6e3acdd03e3956e7ee41af6cde",
     "b555d99b7d22c7025cc7869c50844bafd0e8323aa081431850f9197a46ff096a",
     "599e1bccc8a30c9dd24b5c4d7eb4fc018f135dda98f015eba7189296775d57ef",
     "2de6f2c375c9235c8103094862437701105c70c140106a3d52ed25f4a6cec3bc",
@@ -75,7 +92,7 @@
     "19fa00094a981554215a75165dfa17a0699628245eeb6cbc9e56a4d4ab8803d1",
     "d019dd9f9db00a7a03973b552deb870d12565d3b833f7f3fe39f71a5b93eecc4",
     "d397189eaa9de1c064b2f0e0d29b15badc676d857a1b78382415bb304c82dbf5",
-    "a3ada1ee9698b18f660e0c9c71a9160f3260deef2ab4e4de20980bc53d4e1812",
+    "be9f76c5603d15e732054119afb4e6dd68b92c8a1c53bf725e03120aa0608d13",
     "b4f0efc078f2a15adbfc03716c76f01e08b24e8128bb796d5de2f52d8f57c8bf",
     "2aeb9fcdcc3cbd55ec9191bbe6027b6f3435b2b3da67e90a93fd6759842ef4b2",
     "e0a01090a9a02f475ad569d8ecaa4f0553cc98c18ed41341d44cc553526b0695",

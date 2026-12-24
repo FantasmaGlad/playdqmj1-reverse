@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from functools import cached_property
 
@@ -19,6 +20,8 @@ JUMP = 29
 BRANCH_REACH = 1 << 25
 LINKED_THUMB = 0xFA000000
 ALWAYS = 0xE
+THUMB, DATA = "$t", "$d"
+MARKS = ("$a", THUMB, DATA)
 
 type Key = tuple[str, int]
 
@@ -38,6 +41,7 @@ class Placed:
     is_thumb: bool
     size: int
     functions: tuple[tuple[int, int], ...]
+    code: tuple[tuple[int, int, bool], ...]
     targets: dict[int, str] = field(compare=False)
 
 
@@ -131,7 +135,16 @@ class _Linker:
         functions = tuple(
             (OURS + at, OURS + at + self.units[source].elf.sections[rank].size) for (source, rank), at in self.starts.items()
         )
-        return Placed(bytes(self.content), start & ~1, bool(start & 1), main.size, functions, self.targets)
+        return Placed(bytes(self.content), start & ~1, bool(start & 1), main.size, functions, tuple(self._code()), self.targets)
+
+    def _code(self) -> Iterator[tuple[int, int, bool]]:
+        for (source, rank), at in self.starts.items():
+            elf = self.units[source].elf
+            marks = sorted((each.value, each.name[:2]) for each in elf.symbols if each.section == rank and each.name[:2] in MARKS)
+            ends = [*(value for value, _ in marks[1:]), elf.sections[rank].size]
+            for (start, mark), end in zip(marks, ends, strict=False):
+                if mark != DATA and start < end:
+                    yield OURS + at + start, OURS + at + end, mark == THUMB
 
     def _add(self, unit: Unit, rank: int) -> None:
         key = str(unit.source), rank

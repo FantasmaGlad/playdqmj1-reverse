@@ -4,7 +4,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 
 from bench.gamemap import Function
-from bench.layout import lay_out
+from bench.layout import lay_out, rank_of
 from bench.types import RUNTIME, Kind, Prototype
 from bench.workbench import Bench
 
@@ -62,8 +62,7 @@ def _arguments(name: str, function: Function, prototype: Prototype) -> Iterator[
     if function.flow.unusual:
         yield Remark("PROTOTYPE", name, f"{', '.join(function.flow.unusual)} read before being written, which no prototype says", True)
     for argument, reason in function.flow.uncertain:
-        rank = int(argument[1:]) if argument.startswith("r") else 4 + int(argument.removeprefix("stack"))
-        if rank >= declared:
+        if rank_of(argument) >= declared:
             yield Remark("UNCERTAIN", name, f"{argument} may be read ({reason}) and is not declared", False)
 
 

@@ -102,6 +102,12 @@ python3 -m unittest discover -s proof/tests -t proof
 
 The tests need `make` and `gcc` for `arm-none-eabi`, and are skipped without them, except in the CI. No test needs the ROM.
 
+With a ROM of your own and a folder of states, `prove` runs both. `equal` holds for the cases it played, and it never sees these faults:
+
+1. A null pointer that the C tests and the original does not: null is only given to a function whose original tests it. Read each such guard against the instructions.
+2. A type or a sign that is false both in the C and in its prototype.
+3. The cost in cycles, an interruption, and what a write to the hardware does. Only the order, the size and the value of these writes are compared.
+
 ## Batches
 
 `batches/run.py` cuts the game into groups of consecutive functions, and prepares for each group a folder with the tree of the game in C and one page per function. `--help` lists every command.

@@ -7,7 +7,8 @@ use dqmj1_extract::rom::read_at_most;
 use dqmj1_map::decode::{Flow, Mode, decode};
 
 use crate::LinkError;
-use crate::object::elf::{self, Elf, Home, Kind, Relocation, Section};
+use crate::branch::retarget;
+use crate::object::elf::{self, Binding, Elf, Home, Kind, Relocation, Section};
 use crate::object::{
     ABSOLUTE_WORD, ARM_CALL, ARM_JUMP, EXCHANGE_MARK, Object, THUMB_CALL, is_loaded,
 };
@@ -190,6 +191,45 @@ pub fn checked(
         return Err(LinkError::refused(reason));
     }
     Ok(pieces)
+}
+
+pub fn aim_elsewhere(
+    objects: &[Object],
+    placed: &[Placed],
+    pieces: &mut [Vec<u8>],
+    aims: &BTreeMap<&str, u32>,
+) -> Result<(), LinkError> {
+    for (piece, linked) in placed.iter().zip(pieces) {
+        let object = objects.get(piece.object);
+        let source = object.and_then(|object| object.elf.sections.get(piece.section));
+        let (Some(object), Some(source)) = (object, source) else {
+            return Err(LinkError::refused("a placed section has no object"));
+        };
+        for relocation in &source.relocations {
+            let symbol = object.elf.symbols.get(relocation.symbol);
+            let named = symbol.filter(|symbol| symbol.binding != Binding::Local);
+            let Some(aim) = named.and_then(|symbol| aims.get(symbol.name.as_str())) else {
+                continue;
+            };
+            let (path, name, offset) = (&object.path, &source.name, relocation.offset);
+            let lost =
+                || LinkError::refused(format!("{path}.o {name}+{offset:#x} is out of reach"));
+            let start = offset as usize;
+            let word = |bytes: &[u8]| {
+                let field = bytes.get(start..)?.first_chunk()?;
+                Some(u32::from_le_bytes(*field))
+            };
+            let new = match relocation.kind {
+                ABSOLUTE_WORD => word(&source.bytes).map(|old| old.wrapping_add(*aim)),
+                ARM_CALL | ARM_JUMP => word(linked)
+                    .and_then(|old| retarget(old, piece.address.wrapping_add(offset), *aim)),
+                _ => None,
+            };
+            let field = linked.get_mut(start..start + 4).ok_or_else(lost)?;
+            field.copy_from_slice(&new.ok_or_else(lost)?.to_le_bytes());
+        }
+    }
+    Ok(())
 }
 
 fn same_beside_relocations(source: &Section, linked: &[u8]) -> bool {

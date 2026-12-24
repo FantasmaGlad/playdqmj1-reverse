@@ -35,7 +35,7 @@ pub fn retarget(word: u32, from: u32, pointer: u32) -> Option<u32> {
     }
 }
 
-fn arm_jump(from: u32, pointer: u32) -> Vec<u8> {
+pub fn arm_jump(from: u32, pointer: u32) -> Vec<u8> {
     if let Some(word) = retarget(JUMP, from, pointer) {
         return word.to_le_bytes().to_vec();
     }

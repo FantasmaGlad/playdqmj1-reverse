@@ -102,6 +102,7 @@ impl Rom {
         rom.0[0x0C..0x12].copy_from_slice(b"AJRPGD");
         for (field, value) in [
             (0x24, ENTRY),
+            (0x70, ENTRY + 0x24),
             (0x28, ARM9),
             (0x2C, u32::try_from(arm9.len())?),
             (0x34, ARM7),

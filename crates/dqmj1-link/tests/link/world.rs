@@ -27,6 +27,7 @@ pub const NAMER: u32 = OVERLAY + 0x40;
 pub const TAIL: u32 = OVERLAY + 0x4C;
 pub const DATA: u32 = OVERLAY + 0x5C;
 pub const KIT: u32 = ENTRY + 0x20;
+pub const TABLE: u32 = ENTRY + 0x28;
 pub const FAR_CALL: u32 = ENTRY + 0x0C;
 
 pub fn rom() -> Rom {
@@ -70,7 +71,7 @@ pub struct World {
     pub bytes: Vec<u8>,
 }
 
-fn notes(module: Module, addresses: &[u32]) -> String {
+pub fn notes(module: Module, addresses: &[u32]) -> String {
     let entries = addresses.iter().map(|address| {
         format!(
             "    {{\"address\": \"{address:#010x}\", \"id\": \"note_{address:x}\", \

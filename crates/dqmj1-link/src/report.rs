@@ -1,5 +1,6 @@
 use dqmj1_map::json::{Value, inline, one_entry_per_line};
 
+use crate::chart::Place;
 use crate::hybrid::Installed;
 use crate::memory::Change;
 
@@ -24,6 +25,14 @@ impl Report {
     #[must_use]
     pub fn count(self, name: &str, count: impl TryInto<u64>) -> Self {
         self.value(name, Value::Number(count.try_into().unwrap_or(u64::MAX)))
+    }
+
+    #[must_use]
+    pub fn places(self, name: &str, places: &[Place]) -> Self {
+        let places = places
+            .iter()
+            .map(|(module, address)| format!("{module}/{address:#010x}"));
+        self.names(name, places)
     }
 
     #[must_use]

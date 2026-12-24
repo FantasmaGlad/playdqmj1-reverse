@@ -18,7 +18,11 @@ fn a_symbol_is_a_function_when_the_map_opens_one_there() -> TestResult {
     );
     let data = symbols.get("names").ok_or("no data")?;
     assert_eq!((data.pointer, data.is_function), (DATA, false));
-    assert_eq!(symbols.name_at((Module::Overlay1, DATA)), Some("names"));
+    assert_eq!(symbols.name_of((Module::Overlay1, DATA)), "names");
+    assert_eq!(
+        symbols.name_of((Module::Arm9Itcm, 0x01FF_8000)),
+        "arm9_itcm_01ff8000"
+    );
     assert_eq!(symbols.inside(Module::Overlay1, FIRST + 1, DATA).count(), 2);
     Ok(())
 }

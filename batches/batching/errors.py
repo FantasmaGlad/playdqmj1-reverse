@@ -8,5 +8,9 @@ class Refused(Exception):
         super().__init__(f"{place}:{line}: {cause}" if line else f"{place}: {cause}")
 
 
+class Rejected(Refused):
+    pass
+
+
 class Misused(Exception):
     pass

@@ -8,7 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from batching.errors import Misused, Refused
+from batching.errors import Misused, Refused, Rejected
+from batching.files import as_json, digest_of, read_bytes
 from batching.launch import launch
 
 REPOSITORY = Path(__file__).resolve().parents[2]
@@ -17,7 +18,9 @@ MODES = (SIMULATED, STRICT, REAL)
 EQUAL = "equal"
 VERDICTS = frozenset((EQUAL, "SHORT", "PARTIAL", "DIVERGES", "CRASHED", "PROTOTYPE", "unstable", "WAITING"))
 PASSED, FAILED = 0, 1
+REJECTION = "error: "
 MARGIN = 30.0
+LARGEST_PROGRAM = 4 << 20
 
 
 @dataclass(frozen=True)
@@ -48,6 +51,11 @@ class Prover:
             raise Misused(f"{program} is missing, name the bench with --bench")
         self.program, self.map, self.images, self.states, self.jobs = program, game_map, images, states, jobs
 
+    def fingerprint(self) -> str:
+        folder = self.program.parent
+        files = {str(path.relative_to(folder)): digest_of(read_bytes(path, LARGEST_PROGRAM)) for path in sorted(folder.rglob("*.py"))}
+        return digest_of(as_json(files).encode())
+
     def _ask(self, action: str, tree: Path, names: Sequence[str], options: Sequence[str], seconds: float) -> tuple[int, dict]:
         command = [sys.executable, "-B", str(self.program), action, "--json", "--map", str(self.map), "--tree", str(tree)]
         for option, value in (("--images", self.images), ("--states", self.states)):
@@ -58,7 +66,8 @@ class Prover:
         try:
             document = json.loads(made.output)
         except ValueError as error:
-            raise Refused(self.program, 0, f"{action} fails: {made.errors.strip()[-2000:] or 'no document'}") from error
+            kind = Rejected if made.errors.strip().split("\n")[-1].startswith(REJECTION) else Refused
+            raise kind(self.program, 0, f"{action} fails: {made.errors.strip()[-2000:] or 'no document'}") from error
         if not isinstance(document, dict) or document.get("schema") != 1:
             raise Refused(self.program, 0, f"{action} writes another schema")
         return made.code, document

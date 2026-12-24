@@ -8,6 +8,7 @@ from batching.folder import Missing, Page
 from batching.gamemap import MODULES, Place, shown
 from batching.order import late_models
 from batching.scope import Scope
+from batching.status import RANKS, Status
 
 
 def _rows(columns: Sequence[str], rows: Iterable[Sequence[Any]]) -> list[str]:
@@ -111,3 +112,30 @@ def _place(place: Place | None) -> dict[str, str]:
 
 def missing_rows(missing: Sequence[Missing]) -> list[dict[str, str]]:
     return [{**_place(each.place), "name": each.name, "cause": each.cause} for each in missing]
+
+
+def status_document(status: Status) -> dict[str, Any]:
+    return {
+        "schema": 1,
+        "modules": {name: dict(count) for name, count in status.modules.items()},
+        "subsystems": {name: dict(count) for name, count in status.subsystems.items()},
+        "batches": status.batches,
+        "held": [{**_place(place), "name": status.names[place], "cause": cause} for place, cause in status.held],
+        "unreached": [{**_place(place), "name": status.names[place]} for place in status.unreached],
+        "without_origin": left_out_rows(status.scope),
+        "refused": status.refused,
+    }
+
+
+def status_table(status: Status) -> list[str]:
+    lines = []
+    for title, counts in (("module", status.modules), ("subsystem", status.subsystems)):
+        rows = ((name, count["functions"], count["bytes"], *(count[rank] for rank in RANKS)) for name, count in counts.items())
+        lines += [*_rows((title, "functions", "bytes", *RANKS), rows), ""]
+    moved = [row for row in status.batches if row["state"] != "free"]
+    rows = ((row["name"], row["state"], row["folder"] or "", row["functions"], *(row.get(rank, 0) for rank in RANKS)) for row in moved)
+    lines += [*_rows(("batch", "state", "folder", "functions", *RANKS), rows), f"{len(status.batches) - len(moved)} batches are free", ""]
+    lines += [f"held: {shown(place)} {status.names[place]}: {cause}" for place, cause in status.held]
+    lines += [f"unreached: {shown(place)} {status.names[place]}: no scene passes through it" for place in status.unreached]
+    lines += left_out_lines(status.scope)
+    return lines + [f"error: {each}" for each in status.refused]

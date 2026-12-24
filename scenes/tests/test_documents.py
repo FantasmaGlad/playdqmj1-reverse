@@ -3,11 +3,13 @@ import io
 import json
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
+from unittest import mock
 
 from player import cli
 from player.built import open_built
-from player.cartridge import identify
+from player.cartridge import Cartridge, identify
 from player.errors import Refused
 from player.exclusion import (
     BITS, FILES, REGISTERS, ROM, SENDING, STACK, TAIL, VALUES, load_exclusions,
@@ -239,16 +241,48 @@ class CartridgeTest(Bench):
 class BuiltTest(Bench):
     def opened(self, **changes):
         original = identify(self.bench.rom, fabric.digest(fabric.rom()))
-        return open_built(self.bench.build(listing=changes), original)
+        return open_built(self.bench.build(listing=changes), original, self.bench.map)
 
     def test_a_listing_that_tells_the_rom_is_admitted(self):
         self.assertEqual([one.name for one in self.opened().functions], ["first", "second"])
+
+    def test_a_listed_write_that_nothing_explains_is_refused(self):
+        original = identify(self.bench.rom, fabric.digest(fabric.rom()))
+        path, address = self.bench.build(), fabric.OVERLAY_BASE + 0x1200
+        held, told = bytearray(path.read_bytes()), json.loads(path.with_suffix(".json").read_text())
+        at = fabric.OVERLAYS_AT + 0x200 + 0x1200
+        held[at:at + 4] = fabric.HOOK
+        told["writes"].append(fabric.write("overlay0", address, fabric.HOOK))
+        path.write_bytes(held)
+        path.with_suffix(".json").write_text(json.dumps(told | {"built": fabric.digest(held)}))
+        with self.assertRaisesRegex(Refused, f"overlay0 {address:#010x} is changed and nothing"):
+            open_built(path, original, self.bench.map)
+
+    def test_a_counter_comes_after_the_fast_code_and_what_is_set_to_zero(self):
+        original = identify(self.bench.rom, fabric.digest(fabric.rom()))
+        self.assertEqual(original.fast_code_end, fabric.PLACED)
+        self.assertEqual(replace(original, zeroed=(8, 32)).fast_code_end, fabric.PLACED + 8)
+        with mock.patch.object(Cartridge, "fast_code_end", fabric.COUNTER):
+            self.opened()
+        refused = self.assertRaisesRegex(Refused, "first: the counter .* place of the original")
+        with mock.patch.object(Cartridge, "fast_code_end", fabric.COUNTER + 4), refused:
+            self.opened()
 
     def test_a_listing_that_does_not_tell_the_rom_is_refused(self):
         _, told = fabric.built()
         writes, functions = told["writes"], told["functions"]
         blind = [one | {"counter": None} for one in functions]
         extra = fabric.write("arm9", fabric.MAIN + 0x300, b"\x00")
+        ticks, at = fabric.write("arm9", fabric.TICKS, bytes(4)), f"{fabric.TICKS:#010x}"
+        crossed = [functions[k] | {"counter": functions[1 - k]["counter"]} for k in (0, 1)]
+        place, astray_at = fabric.MAIN + 0x200, fabric.PLACED_TWO + 4
+        same = {"placed": functions[0]["placed"]}
+        anew = {"entry": functions[1]["placed"]}
+        astray_place = dict.fromkeys(("entry", "placed"), f"{astray_at:#010x}")
+        idle = fabric.function("arm9", place, "idle", place, fabric.STUB + 28)
+        astray = fabric.function(
+            "arm9", place, "astray", fabric.PLACED_TWO, None, written=False, entry=astray_at,
+        )
         for changes, reason in (
             ({"writes": writes[1:]}, "the listing is not the rom at arm9 0x02000100"),
             ({"writes": writes[:3] + writes[4:]}, "the listing is not the rom at overlay1"),
@@ -261,10 +295,22 @@ class BuiltTest(Bench):
             ({"built": "0" * 64}, "expected the rom"), ({"functions": []}, "expected a list of 1"),
             ({"functions": functions * 2}, "listed twice"), ({"schema": 2}, "schema"),
             ({"functions": [functions[0] | {"address": "0x02300000"}]}, "first is out of arm9"),
+            ({"functions": [functions[0] | {"entry": "0x02000200"}]}, "does not lead to its code"),
+            ({"functions": [functions[0] | {"entry": "0x04000000"}]}, "no memory of the ARM9"),
+            ({"functions": [{k: v for k, v in functions[0].items() if k != "entry"}]}, "is missing"),
             ({"functions": [functions[0] | {"counter": "0x01ff8042"}]}, "whole word"),
             ({"functions": [functions[0] | {"counter": "0x04000000"}]}, "no memory of the ARM9"),
             ({"functions": [functions[0] | {"counter": "0x02200000"}]}, "is in no write"),
             ({"functions": [functions[0] | {"counter": "0x01ff8040"}]}, "does not start at zero"),
+            ({"functions": crossed}, "does not lead to its code"),
+            ({"functions": [*functions, idle]}, "idle has its entry at 0x02000200, which does not"),
+            ({"functions": [functions[0], astray]}, "astray has its entry at 0x01ff8074"),
+            ({"functions": [functions[0], functions[1] | same]}, "a place is listed twice"),
+            ({"functions": [functions[0], blind[1] | anew]}, "second has a new entry and no counter"),
+            ({"functions": [functions[0], blind[1] | anew | {"written": False} | astray_place]},
+             "second, moved and not written, is not the original at 0x01ff8074"),
+            ({"writes": [*writes, ticks], "functions": [functions[0] | {"counter": at}]},
+             f"the counter at {at} is in a place of the original"),
         ):
             with self.assertRaisesRegex(Refused, reason, msg=str(changes)[:80]):
                 self.opened(**changes)
@@ -279,11 +325,12 @@ class WholeRomTest(Bench):
         path.write_bytes(fabric.seal(held) if sealed else held)
         told = json.loads(path.with_suffix(".json").read_text()) | {"built": fabric.digest(held)}
         path.with_suffix(".json").write_text(json.dumps(told))
-        return open_built(path, original)
+        return open_built(path, original, self.bench.map)
 
     def test_a_rom_that_differs_out_of_the_modules_is_refused(self):
         moved, last = 0x200, fabric.LAST_FILE_AT + 0x200
-        footer = fabric.ARM9_AT + len(fabric.program(b"")) + fabric.FAST_SIZE + 32
+        footer = fabric.ARM9_AT + len(fabric.program(b"")) + fabric.FAST_SIZE + fabric.ADDED_SIZE
+        data_at = fabric.ARM9_AT + fabric.ARM9_SIZE + fabric.FAST_SIZE + fabric.ADDED_SIZE
         for at, data, reason in (
             (0x0C, b"evil", "the header differs"), (0x3FF0, b"evil", "the header differs"),
             (0x15E, b"\0\0", "the checksum of the header"),
@@ -297,7 +344,10 @@ class WholeRomTest(Bench):
             (fabric.FILES_AT + moved + 28, (last + 0x80).to_bytes(4, "little"), "does not end with"),
             (0x80, (last + 0x80).to_bytes(4, "little"), "does not end with"),
             (0x3C, b"\x20", "the header differs"), (0x30, b"\0\0\0\0", "covers another part"),
-            (fabric.ARM9_AT + fabric.ARM9_SIZE + 0x60, b"evil", "the fast data differ"),
+            (data_at, b"evil", "the fast data differ"),
+            (data_at + 0x28, b"\4", "the fast data differ"),
+            (fabric.TABLE_AT + moved + 4, b"\x50", "overlay0 has changed size or place"),
+            (0x18400, bytes(16), "has not the size of the original"),
         ):
             with self.subTest(reason, at=at), self.assertRaisesRegex(Refused, reason):
                 self.opened(at, data, sealed=at != 0x15E)
@@ -315,4 +365,4 @@ class WholeRomTest(Bench):
         path = self.bench.build(listing={"built": fabric.digest(fabric.seal(held))})
         path.write_bytes(held)
         with self.assertRaisesRegex(Refused, "not all further by 512 bytes"):
-            open_built(path, original)
+            open_built(path, original, self.bench.map)

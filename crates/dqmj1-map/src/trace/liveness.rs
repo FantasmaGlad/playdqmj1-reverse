@@ -7,7 +7,7 @@ pub const ARGUMENTS: u16 = 0b0000_0000_0000_1111;
 pub const RESULT: u8 = 0;
 const CHANGED_BY_CALL: u16 = 0b0101_0000_0000_1111;
 const FOURTH_ARGUMENT: u16 = 0b0000_0000_0000_1000;
-const KEPT_BY_CALLS: u16 = 0b0000_1111_1111_0000;
+pub const KEPT_BY_CALLS: u16 = 0b0000_1111_1111_0000;
 
 pub type Live = BTreeMap<u32, u16>;
 

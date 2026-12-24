@@ -8,6 +8,7 @@ mod seeds;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub use gaps::{Gap, gaps};
+pub use needs::pointed_functions;
 pub use search::survey;
 pub use seeds::{Survey, survey_rom};
 

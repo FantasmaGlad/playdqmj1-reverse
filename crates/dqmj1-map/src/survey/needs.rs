@@ -19,6 +19,24 @@ pub fn refine(territories: &mut [Territory<'_>]) {
     }
 }
 
+pub fn pointed_functions(territories: &[Territory<'_>]) -> BTreeSet<Key> {
+    let mut found = BTreeSet::new();
+    for territory in territories {
+        let from = territory.image.module;
+        for value in pointers(territory) {
+            let (address, _) = Mode::of_pointer(value);
+            let holders = territories.iter().filter(|holder| {
+                from.sees(holder.image.module) && holder.functions.contains_key(&address)
+            });
+            found.extend(holders.map(|holder| (holder.image.module, address)));
+        }
+        let own = territory.functions.iter();
+        let own = own.filter(|(_, function)| !function.evidence.is_reached_by_calls_alone());
+        found.extend(own.map(|(&entry, _)| (from, entry)));
+    }
+    found
+}
+
 struct Solver<'a> {
     territories: &'a [Territory<'a>],
     callers: BTreeMap<Key, BTreeSet<(u32, Key)>>,
@@ -40,11 +58,7 @@ impl<'a> Solver<'a> {
             let module = territory.image.module;
             for (&entry, function) in &territory.functions {
                 let key = (module, entry);
-                let needs = Needs {
-                    result: !function.evidence.is_reached_by_calls_alone(),
-                    ..Needs::default()
-                };
-                solver.needs.insert(key, needs);
+                solver.needs.insert(key, Needs::default());
                 for (_, target) in transfers(function) {
                     for callee in solver.holders(module, target) {
                         solver
@@ -56,19 +70,8 @@ impl<'a> Solver<'a> {
                 }
             }
         }
-        for territory in territories {
-            solver.expose_pointed(territory);
-        }
+        solver.demand_results(&pointed_functions(territories));
         solver
-    }
-
-    fn expose_pointed(&mut self, territory: &Territory<'_>) {
-        for value in pointers(territory) {
-            let (address, _) = Mode::of_pointer(value);
-            let mut holders = self.holders(territory.image.module, address);
-            holders.retain(|key| key.1 == address);
-            self.demand_results(&holders);
-        }
     }
 
     fn seen_by(&self, from: Module) -> impl Iterator<Item = &'a Territory<'a>> {
@@ -155,7 +158,7 @@ impl<'a> Solver<'a> {
         }
     }
 
-    fn demand_results(&mut self, functions: &[Key]) {
+    fn demand_results<'k>(&mut self, functions: impl IntoIterator<Item = &'k Key>) {
         for key in functions {
             if let Some(needs) = self.needs.get_mut(key)
                 && !needs.result

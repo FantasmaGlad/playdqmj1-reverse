@@ -97,7 +97,7 @@ impl World {
         write_facts(&map, &facts)?;
         fs::write(
             notes_path(&map, Module::Arm9),
-            notes(Module::Arm9, &[ENTRY]),
+            notes(Module::Arm9, &[ENTRY, KIT]),
         )?;
         let ours = [FIRST, VALUE, NAMER, TAIL];
         fs::write(
@@ -109,6 +109,11 @@ impl World {
             digest: sha256_hex(&bytes),
             bytes,
         };
+        for module in ["arm9", "arm9-itcm", "overlay0", "overlay2"] {
+            world
+                .scratch
+                .put(&format!("tree/rom/eur/{module}.sym"), "")?;
+        }
         world.symbols(&[
             (FIRST, "first"),
             (VALUE, "value_of"),

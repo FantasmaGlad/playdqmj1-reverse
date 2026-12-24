@@ -66,6 +66,7 @@ impl Memory {
     pub fn extend(&mut self, module: Module, end: u32) {
         if let Some(region) = self.0.get_mut(&module) {
             let size = end.saturating_sub(region.address) as usize;
+            let size = size.next_multiple_of(WORD);
             region.bytes.resize(size.max(region.bytes.len()), 0);
         }
     }

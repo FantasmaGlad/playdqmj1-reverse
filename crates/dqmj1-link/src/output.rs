@@ -70,3 +70,40 @@ impl Drop for Staged {
         }
     }
 }
+
+#[derive(Debug)]
+pub struct Workshop(PathBuf);
+
+impl Workshop {
+    pub fn beside(target: &Path) -> Result<Self, LinkError> {
+        let path = sibling(target, "link")?;
+        fs::create_dir(&path).map_err(LinkError::at(&path))?;
+        Ok(Self(path))
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+
+    pub fn write(&self, name: &str, bytes: &[u8]) -> Result<(), LinkError> {
+        let path = self.0.join(name);
+        fs::write(&path, bytes).map_err(LinkError::at(&path))
+    }
+}
+
+impl Drop for Workshop {
+    fn drop(&mut self) {
+        if let Err(cause) = fs::remove_dir_all(&self.0) {
+            eprintln!("warning: {} left behind: {cause}", self.0.display());
+        }
+    }
+}
+
+pub fn write_text(target: &Path, text: &str) -> Result<(), LinkError> {
+    let mut staged = Staged::new(target)?;
+    let path = staged.path().to_path_buf();
+    staged
+        .write_all(text.as_bytes())
+        .map_err(LinkError::at(&path))?;
+    staged.publish()
+}

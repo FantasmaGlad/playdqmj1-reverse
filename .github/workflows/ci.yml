@@ -122,6 +122,39 @@ jobs:
       - run: python3 -W error -m compileall -q scenes
       - run: python3 -m unittest discover -s scenes/tests -t scenes
 
+  linker:
+    name: linker
+    runs-on: ubuntu-24.04
+    container:
+      image: ubuntu:26.10@sha256:29ac5e68db830ab61b7d77c1ffdb78c73f0631de88a5d77bf4399868f64f38dd
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install the locked linker and what Rust needs
+        env:
+          LINKER: 1:2.47-6ubuntu1+33
+        run: |
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update --quiet
+          apt-get install --quiet --yes --no-install-recommends \
+            "binutils-arm-none-eabi=$LINKER" ca-certificates gcc git libc6-dev rustup
+          installed=$(dpkg-query --show --showformat '${Version}' binutils-arm-none-eabi)
+          test "$installed" = "$LINKER"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Trust the folder of the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Install the toolchain that rust-toolchain.toml names
+        run: rustup show active-toolchain
+      - name: Link small programs with the locked linker
+        run: cargo test --locked --package dqmj1-link -- --include-ignored --skip real_rom
+
   release-scripts:
     name: release-scripts
     runs-on: ubuntu-24.04
@@ -239,7 +272,7 @@ jobs:
     name: ci result
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    needs: [fmt, clippy, test, deny, map, python, release-scripts, archive, workflow-lint, codeql]
+    needs: [fmt, clippy, test, deny, map, linker, python, release-scripts, archive, workflow-lint, codeql]
     if: always()
     steps:
       - name: Require every job to succeed
@@ -248,6 +281,6 @@ jobs:
         run: |
           set -euo pipefail
           jq -e '
-            keys == ["archive", "clippy", "codeql", "deny", "fmt", "map", "python", "release-scripts", "test", "workflow-lint"] and
+            keys == ["archive", "clippy", "codeql", "deny", "fmt", "linker", "map", "python", "release-scripts", "test", "workflow-lint"] and
             all(.[]; .result == "success")
           ' <<< "$RESULTS"

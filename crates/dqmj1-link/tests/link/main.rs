@@ -1,7 +1,14 @@
+mod branch;
 mod cartridge;
 mod cli;
+mod elf;
+mod hybrid;
+mod linker;
+mod object;
+mod place;
 mod real_rom;
 mod rom;
+mod sample;
 mod store;
 mod support;
 mod symbols;

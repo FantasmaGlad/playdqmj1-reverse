@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from player.document import Node, distinct, open_document
@@ -151,6 +151,8 @@ def load(path: Path, exclusions: Path = EXCLUSIONS, drafted: bool = False) -> Sc
     if len(scene.expected) != scene.checkpoints and not drafted:
         reason = f"{scene.checkpoints} checkpoints, {len(scene.expected)} expected fingerprints"
         raise Node(None, str(path)).refuse(f"{reason}, take those of the action record")
+    if drafted:
+        scene = replace(scene, expected=())
     if path.name != f"{scene.name}.json":
         raise Node(None, str(path)).refuse(f"the scene is named {scene.name}, not its file")
     return scene

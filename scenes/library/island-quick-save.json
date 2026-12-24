@@ -1,0 +1,119 @@
+{
+  "schema": 1,
+  "name": "island-quick-save",
+  "rom": "9c6295eb95cdb72618dae45019b3aa02aa926f74368b2f79eaaa0d6e728368a7",
+  "start": {
+    "kind": "state",
+    "sha256": "ba4cfac56edcd1b39a61d8070d7a8d42f37dc6ec338d10b78fd55dd0849d4e04"
+  },
+  "steps": [
+    {
+      "press": [
+        "x"
+      ],
+      "frames": 6
+    },
+    {
+      "frames": 34,
+      "record": true
+    },
+    {
+      "press": [
+        "a"
+      ],
+      "frames": 6
+    },
+    {
+      "frames": 34,
+      "record": true
+    },
+    {
+      "press": [
+        "up"
+      ],
+      "frames": 6
+    },
+    {
+      "frames": 34,
+      "record": true
+    },
+    {
+      "press": [
+        "a"
+      ],
+      "frames": 6
+    },
+    {
+      "frames": 114,
+      "record": true
+    },
+    {
+      "press": [
+        "up"
+      ],
+      "frames": 6
+    },
+    {
+      "frames": 34,
+      "record": true
+    },
+    {
+      "press": [
+        "a"
+      ],
+      "frames": 6
+    },
+    {
+      "frames": 54,
+      "record": true
+    },
+    {
+      "repeat": 4,
+      "steps": [
+        {
+          "press": [
+            "a"
+          ],
+          "frames": 6
+        },
+        {
+          "frames": 114,
+          "record": true
+        }
+      ]
+    }
+  ],
+  "objects": [
+    {
+      "name": "random",
+      "module": "arm9",
+      "address": "0x0209a764",
+      "bytes": 8
+    }
+  ],
+  "reaches": [
+    {
+      "module": "arm9",
+      "address": "0x0203e650"
+    },
+    {
+      "module": "overlay0",
+      "address": "0x021b4680"
+    }
+  ],
+  "exclusions": [
+    "interrupt-stack"
+  ],
+  "expected": [
+    "f328843dd1bb01489c411b2b36b62cbec8605541d1fd5e1a04b5b2f230902e5a",
+    "fb3e5f2b584b11754d79f24415c8c6fc124532688b591d90ae9fe9d3a81b0068",
+    "4620b628a97d76cdd69ff567269f86863674c3d0b4cf32dd34c9dbbd411c0cc3",
+    "8b2508817b559b8d4bf77ef60ec45bb39b575e2a1de6c99663ed5dce38abfb72",
+    "bdca0cd7f3808d9fc852a14c4babbc9892ac91326969cec21bbf129e5e6377e7",
+    "e5ea500ecc7631bd087d2a8a7205e3f77b956517f27ddf6d6392e5ed649c8cef",
+    "ac79992242b9df765bcf58f67efe196fcc95a9303dd4a0cc43ba8884298d712d",
+    "7227ae69a82d8b360d2fed8e08b00d49012d38b6a01a953e02e26c63f16ca72f",
+    "71fd39d6e030378ba3fc3964edaba482f7274a4a4ebc64a1d051d9557bc3ab8c",
+    "ce19b1e617057437b4a12eab0048c6f3cbe349f6d2eadf4b7e33932f2503ed96"
+  ]
+}

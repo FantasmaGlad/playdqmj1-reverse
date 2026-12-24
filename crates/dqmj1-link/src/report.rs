@@ -1,4 +1,10 @@
-use dqmj1_map::json::{Value, inline};
+use dqmj1_map::json::{Value, inline, one_entry_per_line};
+
+use crate::hybrid::Installed;
+use crate::memory::Change;
+
+const SCHEMA: u64 = 1;
+pub const OPENING: &[u8] = b"{\n  \"schema\": 1,\n  \"rom\": \"";
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Report(Vec<(String, Value)>);
@@ -55,4 +61,40 @@ impl Report {
         });
         shown.collect::<Vec<_>>().join("\n") + "\n"
     }
+}
+
+fn address(value: u32) -> Value {
+    Value::Text(format!("{value:#010x}"))
+}
+
+pub fn description(rom: &str, built: &str, functions: &[Installed], writes: &[Change]) -> String {
+    let functions = functions.iter().map(|function| {
+        let (module, start) = function.place;
+        Value::object([
+            ("module", Value::text(module.name())),
+            ("address", address(start)),
+            ("name", Value::text(&function.name)),
+            ("placed", address(function.placed)),
+            ("entry", address(function.entry)),
+            ("counter", function.counter.map_or(Value::Null, address)),
+            ("written", Value::Bool(function.written)),
+        ])
+    });
+    let writes = writes.iter().map(|change| {
+        Value::object([
+            ("module", Value::text(change.module.name())),
+            ("address", address(change.address)),
+            (
+                "bytes",
+                Value::Text(crate::cartridge::hexadecimal(&change.bytes)),
+            ),
+        ])
+    });
+    one_entry_per_line(&Value::object([
+        ("schema", Value::Number(SCHEMA)),
+        ("rom", Value::text(rom)),
+        ("built", Value::text(built)),
+        ("functions", Value::List(functions.collect())),
+        ("writes", Value::List(writes.collect())),
+    ]))
 }

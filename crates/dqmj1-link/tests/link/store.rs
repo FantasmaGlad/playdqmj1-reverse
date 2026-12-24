@@ -10,9 +10,11 @@ use dqmj1_link::output::Staged;
 use dqmj1_map::image::Module;
 use playdqmj1_core::nds::nds_crc16;
 
-use crate::rom::{ITCM, OVERLAY};
+use crate::rom::{ARM9, ENTRY, ITCM, OVERLAY};
 use crate::support::{TestResult, refusal, refuses};
 use crate::world::{FIRST, VALUE, World};
+
+const PARAMETERS: u32 = ENTRY + 0x30;
 
 type Edit<'a> = &'a dyn Fn(&mut Vec<u8>);
 
@@ -106,6 +108,16 @@ fn a_rom_that_could_not_start_is_refused() -> TestResult {
         cartridge.changes(&startup, &memory),
         "overlay 1 changes its size",
     )?;
+    let mut memory = original.clone();
+    memory.write(
+        Module::Arm9,
+        PARAMETERS + 16,
+        &(ENTRY + 0x100).to_le_bytes(),
+    )?;
+    refuses(
+        cartridge.changes(&startup, &memory),
+        "would start with another memory",
+    )?;
     let mut memory = original;
     memory.extend(Module::Arm9Itcm, ITCM + 0x1E000);
     startup.retarget(&mut memory)?;
@@ -113,6 +125,20 @@ fn a_rom_that_could_not_start_is_refused() -> TestResult {
     let stored = cartridge.store(&changes, &mut Staged::new(&world.scratch.join("out.nds"))?);
     refuses(stored, "do not fit in a cartridge")?;
     Ok(())
+}
+
+#[test]
+fn a_program_without_blocks_is_refused() -> TestResult {
+    let world = World::new("blocks")?;
+    let mut bytes = world.bytes.clone();
+    let field = number(&bytes, 0x20)? + usize::try_from(PARAMETERS - ARM9)?;
+    let end = bytes[field + 4..field + 8].to_vec();
+    for word in [0, 8, 12, 16] {
+        bytes[field + word..field + word + 4].copy_from_slice(&end);
+    }
+    let path = world.scratch.put("blocks.nds", &bytes)?;
+    let opened = Cartridge::open(&path, &sha256_hex(&bytes))?;
+    refuses(opened.load(), "the start parameters of the ARM9")
 }
 
 #[test]

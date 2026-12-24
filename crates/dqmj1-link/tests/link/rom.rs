@@ -29,6 +29,10 @@ pub fn call(from: u32, to: u32) -> u32 {
     0xEB00_0000 | distance(from, to)
 }
 
+pub fn jump(from: u32, to: u32) -> u32 {
+    0xEA00_0000 | distance(from, to)
+}
+
 pub fn jump_if_equal(from: u32, to: u32) -> u32 {
     0x0A00_0000 | distance(from, to)
 }

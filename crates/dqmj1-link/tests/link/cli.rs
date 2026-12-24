@@ -15,7 +15,12 @@ fn wrong_arguments_are_refused() -> TestResult {
         ("", "a command is missing"),
         ("draw", "unknown command draw"),
         ("original a", "wrong number of arguments for original"),
-        ("original a b --quick", "unexpected option --quick"),
+        ("original a b --map m", "--map does not apply to original"),
+        ("hybrid a t b", "hybrid needs --map"),
+        ("hybrid a t b --map", "--map needs a value"),
+        ("hybrid a t b --map m --map n", "--map is given twice"),
+        ("hybrid a t --map m", "wrong number of arguments for hybrid"),
+        ("hybrid a t b --map m --quick", "unexpected option --quick"),
     ] {
         let reason = refusal(parsed(line))?;
         assert!(reason.starts_with(expected), "{line}: {reason}");

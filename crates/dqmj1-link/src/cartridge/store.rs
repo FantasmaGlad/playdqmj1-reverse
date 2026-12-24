@@ -103,6 +103,9 @@ impl Cartridge {
             }
         }
         sink.fill(self.size).map_err(LinkError::at(&path))?;
+        if self.source().digest()? != self.digest {
+            return Err(LinkError::refused("the ROM changed while it was read"));
+        }
         Ok(hexadecimal(&sink.hasher.finalize()))
     }
 

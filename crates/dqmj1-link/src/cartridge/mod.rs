@@ -42,18 +42,18 @@ impl Cartridge {
             .ok()
             .filter(|size| u64::from(*size) <= MAX_ROM_BYTES);
         let size = size.ok_or_else(|| LinkError::refused("this file is too large for a ROM"))?;
-        let digest = digest_of(&file).map_err(LinkError::at(path))?;
+        let source = Source {
+            path,
+            file: &file,
+            size,
+        };
+        let digest = source.digest()?;
         if digest != expected {
             return Err(LinkError::OtherRom {
                 expected: expected.to_owned(),
                 found: digest,
             });
         }
-        let source = Source {
-            path,
-            file: &file,
-            size,
-        };
         let header = u32::try_from(HEADER_READ_LEN).unwrap_or(u32::MAX);
         let header = Header::parse(&source.read(0, header)?)?;
         let index = read_index(&source, &header)?;
@@ -126,11 +126,24 @@ impl Cartridge {
 
     pub fn changes(&self, startup: &Startup, memory: &Memory) -> Result<Changes, LinkError> {
         let (program, program_size) = startup.assemble(memory)?;
+        let base = self.index.header().arm9.ram_address;
+        let (_, read) = Startup::read(base, program_size, &program)?;
+        if read
+            .modules()
+            .any(|module| read.region(module) != memory.region(module))
+        {
+            let reason = "the program of the ARM9 would start with another memory";
+            return Err(LinkError::refused(reason));
+        }
         let mut changes = Changes::of_program(program, program_size);
         for overlay in self.index.arm9_overlays() {
             let module = Module::overlay(overlay.id);
             let region = module.and_then(|module| memory.region(module));
             let region = region.ok_or_else(|| LinkError::refused("an overlay is missing"))?;
+            if region.size() != overlay.ram_size {
+                let reason = format!("overlay {} changes its size", overlay.id);
+                return Err(LinkError::refused(reason));
+            }
             changes.replace_file(overlay.file_id as usize, region.bytes.clone());
         }
         Ok(changes)
@@ -145,6 +158,27 @@ struct Source<'a> {
 }
 
 impl Source<'_> {
+    fn digest(&self) -> Result<String, LinkError> {
+        let mut file = self.file;
+        file.seek(SeekFrom::Start(0))
+            .map_err(LinkError::at(self.path))?;
+        let mut hasher = RomHasher::new();
+        let mut chunk = vec![0; CHUNK_BYTES];
+        let mut size = 0;
+        loop {
+            let read = file.read(&mut chunk).map_err(LinkError::at(self.path))?;
+            if read == 0 {
+                return Ok(hexadecimal(&hasher.finalize()));
+            }
+            size += read;
+            if size > self.size as usize {
+                let reason = format!("{} is longer than its announced size", self.path.display());
+                return Err(LinkError::refused(reason));
+            }
+            hasher.update(chunk.get(..read).unwrap_or_default());
+        }
+    }
+
     fn read(&self, start: u32, size: u32) -> Result<Vec<u8>, LinkError> {
         let end = start.checked_add(size).filter(|end| *end <= self.size);
         if end.is_none() || size > MAX_PART_BYTES {
@@ -179,18 +213,6 @@ fn read_index(source: &Source<'_>, header: &Header) -> Result<RomIndex, LinkErro
         &tables,
         source.size as usize,
     )?)
-}
-
-fn digest_of(mut file: &File) -> std::io::Result<String> {
-    let mut hasher = RomHasher::new();
-    let mut chunk = vec![0; CHUNK_BYTES];
-    loop {
-        let read = file.read(&mut chunk)?;
-        if read == 0 {
-            return Ok(hexadecimal(&hasher.finalize()));
-        }
-        hasher.update(chunk.get(..read).unwrap_or_default());
-    }
 }
 
 pub fn hexadecimal(bytes: &[u8]) -> String {

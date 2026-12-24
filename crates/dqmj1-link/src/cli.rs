@@ -12,6 +12,8 @@ original  Build the ROM again from its parts, and refuse any difference
 
 --json  Print the result as JSON
 
+A file that already has the name of an output is replaced.
+
 Exit status: 0 on success, 1 on a difference or a refusal, 2 on wrong arguments.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]

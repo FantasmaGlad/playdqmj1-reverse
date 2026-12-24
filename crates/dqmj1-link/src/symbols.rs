@@ -18,6 +18,7 @@ pub const MODULES: [Module; 5] = [
 ];
 const MAX_NAME_BYTES: usize = 128;
 const ADDRESS_DIGITS: usize = 8;
+pub const COMPILER_SUPPORT: &str = "__aeabi_";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Symbol {
@@ -40,20 +41,15 @@ impl Symbols {
     pub fn open(tree: &Path, chart: &Chart) -> Result<Self, LinkError> {
         let mut symbols = Self::default();
         let mut refusals = Refusals::default();
-        let mut is_known = false;
         for module in MODULES {
             let path = region_directory(tree).join(format!("{module}.sym"));
             if fs::exists(&path).map_err(LinkError::at(&path))? {
-                is_known = true;
                 symbols.read(module, &path, chart, &mut refusals)?;
+            } else {
+                refusals.add(format!("{}: missing", path.display()));
             }
         }
         refusals.into_result()?;
-        if !is_known {
-            let directory = region_directory(tree);
-            let reason = format!("{} holds no symbol file", directory.display());
-            return Err(LinkError::refused(reason));
-        }
         Ok(symbols)
     }
 
@@ -65,14 +61,14 @@ impl Symbols {
         refusals: &mut Refusals,
     ) -> Result<(), LinkError> {
         let text = read_text(path)?;
-        if !text.is_empty() && !text.ends_with('\n') {
-            refusals.add(format!("{}: the last line is cut", path.display()));
-        }
-        let mut last = 0;
-        for (line, number) in text.lines().zip(1..) {
-            let known = self.line(module, line, last, chart);
+        let mut last = None;
+        for (line, number) in text.split_inclusive('\n').zip(1..) {
+            let known = match line.strip_suffix('\n') {
+                Some(line) => self.line(module, line, last.as_ref(), chart),
+                None => Err("the last line is cut".to_owned()),
+            };
             match known {
-                Ok(address) => last = address,
+                Ok(symbol) => last = Some(symbol),
                 Err(reason) => refusals.add(format!("{}:{number}: {reason}", path.display())),
             }
         }
@@ -83,9 +79,9 @@ impl Symbols {
         &mut self,
         module: Module,
         line: &str,
-        last: u32,
+        last: Option<&(u32, String)>,
         chart: &Chart,
-    ) -> Result<u32, String> {
+    ) -> Result<(u32, String), String> {
         let (name, address) = line
             .split_once(' ')
             .ok_or("a name and an address are expected")?;
@@ -93,8 +89,14 @@ impl Symbols {
             return Err(format!("{name:?} is not a name"));
         }
         let address = read_address(address).ok_or("the address is not 0x and eight digits")?;
-        if address < last {
-            return Err(format!("{address:#010x} is not sorted"));
+        if let Some((before, other)) = last {
+            if (*before, other.as_str()) > (address, name) {
+                return Err(format!("{name} is not sorted"));
+            }
+            let is_support = |name: &str| name.starts_with(COMPILER_SUPPORT);
+            if *before == address && name != other && !(is_support(name) && is_support(other)) {
+                return Err(format!("{other} and {name} share {address:#010x}"));
+            }
         }
         if !chart.covers(module, address) {
             return Err(format!("{address:#010x} is outside {module}"));
@@ -112,7 +114,7 @@ impl Symbols {
         self.by_place
             .entry(place)
             .or_insert_with(|| name.to_owned());
-        Ok(address)
+        Ok((address, name.to_owned()))
     }
 
     pub fn get(&self, name: &str) -> Option<Symbol> {

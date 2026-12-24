@@ -50,6 +50,12 @@ pub fn refusal<T>(result: Result<T, impl Error>) -> TestResult<String> {
     }
 }
 
+pub fn refuses<T>(result: Result<T, impl Error>, reason: impl AsRef<str>) -> TestResult {
+    let (found, reason) = (refusal(result)?, reason.as_ref());
+    assert!(found.contains(reason), "{reason}: {found}");
+    Ok(())
+}
+
 pub fn bytes(words: &[u32]) -> Vec<u8> {
     words.iter().flat_map(|word| word.to_le_bytes()).collect()
 }

@@ -40,7 +40,9 @@ impl fmt::Display for LinkError {
             Self::Tool { program, reason } => write!(f, "{program}: {reason}"),
             Self::Refused(reasons) => {
                 let shown = reasons.get(..SHOWN_REFUSALS).unwrap_or(reasons);
-                write!(f, "{} refusals\n{}", reasons.len(), shown.join("\n"))
+                let count = reasons.len();
+                let word = if count == 1 { "refusal" } else { "refusals" };
+                write!(f, "{count} {word}\n{}", shown.join("\n"))
             }
         }
     }

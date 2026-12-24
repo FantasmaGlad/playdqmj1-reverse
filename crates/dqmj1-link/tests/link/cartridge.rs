@@ -2,7 +2,7 @@ use std::fs;
 
 use dqmj1_link::cartridge::{Cartridge, EUROPEAN_ROM};
 
-use crate::support::{Scratch, TestResult, refusal};
+use crate::support::{Scratch, TestResult, refusal, refuses};
 use crate::world::{World, rom};
 
 #[test]
@@ -24,8 +24,10 @@ fn a_rom_filled_otherwise_is_refused() -> TestResult {
     let mut other = rom();
     other.filler = 0;
     let world = World::of("filler", &other)?;
-    let reason = refusal(world.run(&["original", "game.nds", "out.nds"]))?;
-    assert!(reason.contains("the ROM built again is "), "{reason}");
+    refuses(
+        world.run(&["original", "game.nds", "out.nds"]),
+        "the ROM built again is ",
+    )?;
     assert_eq!(world.scratch.files()?, ["game.nds", "map", "tree"]);
     Ok(())
 }
@@ -34,14 +36,15 @@ fn a_rom_filled_otherwise_is_refused() -> TestResult {
 fn another_rom_is_refused_before_it_is_read() -> TestResult {
     let world = World::new("another")?;
     let path = world.scratch.join("game.nds");
-    let reason = refusal(Cartridge::open(&path, EUROPEAN_ROM))?;
-    assert!(
-        reason.contains(&format!("this ROM is {}", world.digest)),
-        "{reason}"
-    );
+    refuses(
+        Cartridge::open(&path, EUROPEAN_ROM),
+        format!("this ROM is {}", world.digest),
+    )?;
     fs::write(&path, &world.bytes[..world.bytes.len() - 1])?;
-    let reason = refusal(world.run(&["original", "game.nds", "out.nds"]))?;
-    assert!(reason.contains("is expected"), "{reason}");
+    refuses(
+        world.run(&["original", "game.nds", "out.nds"]),
+        "is expected",
+    )?;
     Ok(())
 }
 
@@ -72,8 +75,10 @@ fn a_rom_that_lies_about_its_program_is_refused() -> TestResult {
 #[test]
 fn the_rom_is_never_written_over_itself() -> TestResult {
     let world = World::new("itself")?;
-    let reason = refusal(world.run(&["original", "game.nds", "game.nds"]))?;
-    assert!(reason.contains("over itself"), "{reason}");
+    refuses(
+        world.run(&["original", "game.nds", "game.nds"]),
+        "over itself",
+    )?;
     assert_eq!(fs::read(world.scratch.join("game.nds"))?, world.bytes);
     Ok(())
 }

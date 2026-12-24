@@ -18,6 +18,7 @@ mod passing;
 mod pseudocode;
 mod real_rom;
 mod rules;
+mod semantics;
 mod split;
 mod status;
 mod support;

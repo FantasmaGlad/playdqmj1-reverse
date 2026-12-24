@@ -121,6 +121,17 @@ jobs:
       - run: python3 -m unittest discover -s diff-harness/tests -t diff-harness
       - run: python3 -W error -m compileall -q scenes
       - run: python3 -m unittest discover -s scenes/tests -t scenes
+      - name: Install the ARM tools that the batches call
+        env:
+          BINUTILS: 2.42-1ubuntu1+23
+          COMPILER: 15:13.2.rel1-2
+        run: |
+          set -euo pipefail
+          sudo apt-get update --quiet
+          sudo apt-get install --quiet --yes --no-install-recommends \
+            "binutils-arm-none-eabi=$BINUTILS" "gcc-arm-none-eabi=$COMPILER"
+      - run: python3 -W error -m compileall -q batches
+      - run: python3 -W error -m unittest discover -s batches/tests -t batches
 
   linker:
     name: linker

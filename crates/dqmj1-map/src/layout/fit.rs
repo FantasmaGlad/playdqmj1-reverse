@@ -1,137 +1,218 @@
 use std::fmt;
 
-use super::types::{Member, Shape};
+use super::types::{Member, Shape, UNNAMED};
 
 const WORD: u32 = 4;
-const UNNAMED: &str = "unknown_";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Fit {
     Exact,
     Unnamed,
-    Unfollowed,
+    Skipping,
     Sign,
+    Loose,
+    Unfollowed,
+    Stride,
+    Pointer,
     Straddles,
     Outside,
+}
+
+impl Fit {
+    pub const fn motive(self) -> &'static str {
+        match self {
+            Self::Sign => "sign",
+            Self::Outside => "outside",
+            Self::Stride | Self::Pointer => "shape",
+            _ => "across",
+        }
+    }
 }
 
 impl fmt::Display for Fit {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Exact => "fits",
+            Self::Skipping => "skips elements",
             Self::Unnamed => "reaches a field without a name",
+            Self::Loose => "reaches a part of a field without a name",
             Self::Unfollowed => "has an index that is not followed",
             Self::Sign => "extends the sign of the field the other way",
+            Self::Stride => "moves by a step that no array has",
+            Self::Pointer => "goes through what is declared as no pointer",
             Self::Straddles => "straddles fields",
             Self::Outside => "is outside every field",
         })
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-pub struct Probe<'a> {
+#[derive(Debug, Clone)]
+pub struct Probe {
     pub offset: i64,
-    pub steps: &'a [u32],
+    pub steps: Vec<u32>,
     pub width: u32,
     pub signed: Option<bool>,
+    pub skips: bool,
 }
 
-impl Probe<'_> {
+impl Probe {
     fn end(&self) -> i64 {
         self.offset + i64::from(self.width)
     }
 
-    fn at(self, offset: i64) -> Self {
-        Self { offset, ..self }
-    }
-}
-
-#[derive(Debug, Default)]
-struct Trail {
-    strides: Vec<u32>,
-    field: String,
-}
-
-pub fn fit(shape: &Shape, probe: Probe<'_>, pointed: bool, owner: &str) -> (Fit, String) {
-    let mut trail = Trail {
-        strides: Vec::new(),
-        field: owner.to_owned(),
-    };
-    let mut probe = probe;
-    if pointed && let Some(size) = shape.size().filter(|size| *size > 0) {
-        trail.strides.push(size);
-        if probe.steps.iter().any(|step| step.is_multiple_of(size)) {
-            probe.offset = probe.offset.rem_euclid(size.into());
+    fn at(&self, offset: i64) -> Self {
+        Self {
+            offset,
+            ..self.clone()
         }
     }
-    let found = within(shape, probe, &mut trail);
-    let followed = |step: &u32| trail.strides.iter().any(|size| step.is_multiple_of(*size));
-    let judged = if found == Fit::Unnamed || probe.steps.iter().all(followed) {
-        found
-    } else if probe.steps.contains(&1) {
-        Fit::Unfollowed
-    } else {
-        Fit::Straddles
-    };
-    (judged, trail.field)
-}
 
-fn within(shape: &Shape, probe: Probe<'_>, trail: &mut Trail) -> Fit {
-    let size = shape.size().map(i64::from);
-    if probe.offset < 0 || size.is_some_and(|size| probe.offset >= size) {
-        let moves = matches!(shape, Shape::Array { .. }) && !probe.steps.is_empty();
-        if !moves {
-            return Fit::Outside;
+    fn take_steps(&mut self, size: u32, reach: Option<u32>) -> bool {
+        let within = |step: u32| reach.is_none_or(|reach| step <= reach);
+        let steps = self.steps.iter();
+        let (taken, left) = steps.partition(|step| step.is_multiple_of(size) && within(**step));
+        self.steps = left;
+        let pace = pace(&taken);
+        self.skips |= pace > size.max(self.width);
+        !taken.is_empty()
+    }
+
+    fn settled(&self, found: Fit) -> Fit {
+        if self.steps.is_empty() {
+            let skips = self.skips && found == Fit::Exact;
+            if skips { Fit::Skipping } else { found }
+        } else if self.steps.contains(&1) {
+            Fit::Unfollowed
+        } else {
+            Fit::Stride
         }
     }
+}
+
+pub type Found = (Fit, String);
+
+pub fn fit(shape: &Shape, mut probe: Probe, pointed: bool, owner: &str) -> Found {
+    let owner = owner.to_owned();
+    let Some(size) = shape.size().filter(|size| pointed && *size > 0) else {
+        return within(shape, probe, owner);
+    };
+    if !matches!(shape, Shape::Group { .. }) {
+        probe.offset = probe.offset.rem_euclid(size.into());
+        return array(None, shape, probe, owner);
+    }
+    let alone = within(shape, probe.clone(), owner.clone());
+    if probe.steps.iter().any(|step| step.is_multiple_of(size)) {
+        let among = array(None, shape, probe, owner);
+        return if alone.0 < among.0 { alone } else { among };
+    }
+    alone
+}
+
+fn pace(steps: &[u32]) -> u32 {
+    steps.iter().fold(0, |mut pace, step| {
+        let mut left = *step;
+        while left != 0 {
+            (pace, left) = (left, pace % left);
+        }
+        pace
+    })
+}
+
+fn is_edge(shape: &Shape, offset: i64) -> bool {
     match shape {
-        Shape::Nothing => Fit::Outside,
-        Shape::Scalar { size, signed } => scalar(probe, *size, Some(*signed)),
-        Shape::Pointer(_) => scalar(probe, WORD, None),
-        Shape::Array { item, .. } => array(shape, item, probe, trail),
-        Shape::Group { name, members, .. } => {
-            if probe.width > WORD && size.is_some_and(|size| probe.end() <= size) {
-                return Fit::Exact;
+        Shape::Array { item, .. } => {
+            let size = item.size().filter(|size| *size > 0);
+            size.is_some_and(|size| is_edge(item, offset.rem_euclid(size.into())))
+        }
+        Shape::Group { members, .. } => {
+            let inner = |member: &Member| offset - i64::from(member.offset);
+            let mut over = members.iter().filter(|member| {
+                let size = member.shape.size().map(i64::from);
+                inner(member) > 0 && size.is_none_or(|size| inner(member) < size)
+            });
+            let ends = |member: &Member| {
+                member.name.starts_with(UNNAMED) || is_edge(&member.shape, inner(member))
+            };
+            over.clone().next().is_none() || over.any(ends)
+        }
+        _ => offset == 0,
+    }
+}
+
+fn block(shape: &Shape, size: u32, probe: &Probe) -> Option<Fit> {
+    let inside = probe.offset >= 0 && probe.end() <= size.into();
+    let lands = is_edge(shape, probe.offset) && is_edge(shape, probe.end());
+    if !inside || probe.width <= WORD || !lands {
+        return None;
+    }
+    Some(probe.settled(Fit::Exact))
+}
+
+fn within(shape: &Shape, probe: Probe, field: String) -> Found {
+    match shape {
+        Shape::Nothing | Shape::Incomplete(_) => (Fit::Outside, field),
+        Shape::Scalar { size, signed } => (scalar(&probe, *size, Some(*signed)), field),
+        Shape::Pointer(_) => (scalar(&probe, WORD, None), field),
+        Shape::Array { count, item } => array(*count, item, probe, field),
+        Shape::Group {
+            name,
+            size,
+            members,
+        } => {
+            let field = if name.is_empty() { field } else { name.clone() };
+            let found = group(members, &probe, &field);
+            if found.0 <= Fit::Skipping {
+                return found;
             }
-            if !name.is_empty() {
-                trail.field.clone_from(name);
+            match block(shape, *size, &probe) {
+                Some(fit) => (fit, field),
+                None => found,
             }
-            group(members, probe, trail)
         }
     }
 }
 
-fn scalar(probe: Probe<'_>, size: u32, signed: Option<bool>) -> Fit {
+fn scalar(probe: &Probe, size: u32, signed: Option<bool>) -> Fit {
+    if probe.offset < 0 || probe.offset >= size.into() {
+        return Fit::Outside;
+    }
     if probe.offset != 0 || probe.width != size {
         return Fit::Straddles;
     }
-    match (probe.signed, signed) {
+    probe.settled(match (probe.signed, signed) {
         (Some(ours), Some(theirs)) if ours != theirs => Fit::Sign,
         _ => Fit::Exact,
-    }
+    })
 }
 
-fn array(whole: &Shape, item: &Shape, probe: Probe<'_>, trail: &mut Trail) -> Fit {
+fn array(count: Option<u32>, item: &Shape, mut probe: Probe, field: String) -> Found {
     let Some(size) = item.size().filter(|size| *size > 0) else {
-        return Fit::Outside;
+        return (Fit::Outside, field);
     };
-    trail.strides.push(size);
-    let moves = probe.steps.iter().any(|step| step.is_multiple_of(size));
-    let end = whole.size().map(i64::from);
-    let inside = probe.offset >= 0 && end.is_none_or(|end| probe.end() <= end);
-    if !moves && !inside {
-        return Fit::Outside;
+    let reach = count.map(|count| count.saturating_sub(1).saturating_mul(size));
+    let whole = count.map(|count| i64::from(count) * i64::from(size));
+    let moves = probe.take_steps(size, reach);
+    let before = if moves { whole.unwrap_or(i64::MAX) } else { 0 };
+    if probe.offset < -before || whole.is_some_and(|whole| probe.offset >= whole) {
+        return (Fit::Outside, field);
     }
+    let inner = probe.offset.rem_euclid(size.into());
     if probe.width > WORD && probe.width > size {
-        return if inside { Fit::Exact } else { Fit::Outside };
+        let start = if moves { inner } else { probe.offset };
+        let end = start + i64::from(probe.width);
+        if whole.is_some_and(|whole| end > whole) {
+            return (Fit::Outside, field);
+        }
+        let lands = is_edge(item, inner) && is_edge(item, end.rem_euclid(size.into()));
+        let found = if lands { Fit::Exact } else { Fit::Straddles };
+        return (probe.settled(found), field);
     }
-    within(item, probe.at(probe.offset.rem_euclid(size.into())), trail)
+    probe.offset = inner;
+    within(item, probe, field)
 }
 
-fn group(members: &[Member], probe: Probe<'_>, trail: &mut Trail) -> Fit {
-    let mut best = Fit::Outside;
-    let owner = trail.field.clone();
-    let mut field = owner.clone();
+fn group(members: &[Member], probe: &Probe, owner: &str) -> Found {
+    let mut best = (Fit::Outside, owner.to_owned());
     for member in members {
         let start = i64::from(member.offset);
         let size = member.shape.size().map(i64::from);
@@ -139,29 +220,37 @@ fn group(members: &[Member], probe: Probe<'_>, trail: &mut Trail) -> Fit {
         if !over {
             continue;
         }
+        let field = format!("{owner}.{}", member.name);
         let inner = probe.at(probe.offset - start);
-        trail.field = format!("{owner}.{}", member.name);
         let found = if member.name.starts_with(UNNAMED) {
-            let whole = size.is_none_or(|size| inner.end() <= size);
-            if whole { Fit::Unnamed } else { Fit::Straddles }
-        } else if member.bits {
-            let size = member.shape.size().unwrap_or_default();
-            scalar(
-                Probe {
-                    signed: None,
-                    ..inner
-                },
-                size,
-                None,
-            )
+            (unnamed(member, &inner), field)
         } else {
-            within(&member.shape, inner, trail)
+            part(member, inner, field)
         };
-        if found < best {
+        if found.0 < best.0 {
             best = found;
-            field = std::mem::take(&mut trail.field);
         }
     }
-    trail.field = field;
     best
+}
+
+fn part(member: &Member, probe: Probe, field: String) -> Found {
+    if member.bits {
+        let size = member.shape.size().unwrap_or_default();
+        return (scalar(&probe, size, None), field);
+    }
+    within(&member.shape, probe, field)
+}
+
+fn unnamed(member: &Member, probe: &Probe) -> Fit {
+    let size = member.shape.size();
+    if part(member, probe.clone(), String::new()).0 <= Fit::Skipping {
+        return Fit::Unnamed;
+    }
+    if size.is_some_and(|size| probe.end() > size.into()) {
+        return Fit::Straddles;
+    }
+    let mut inner = probe.clone();
+    inner.take_steps(1, size);
+    inner.settled(Fit::Loose)
 }

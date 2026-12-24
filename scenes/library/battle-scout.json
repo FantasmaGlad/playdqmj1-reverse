@@ -59,7 +59,15 @@
     },
     {
       "module": "arm9",
+      "address": "0x02035edc"
+    },
+    {
+      "module": "arm9",
       "address": "0x0203e650"
+    },
+    {
+      "module": "arm9",
+      "address": "0x02048724"
     },
     {
       "module": "arm9",
@@ -112,7 +120,6 @@
   ],
   "exclusions": [
     "drawing-commands",
-    "main-stack",
     "interrupt-stack"
   ],
   "expected": [
@@ -123,7 +130,7 @@
     "7299e2506afbb9e93537f94ffc8aa274adb298f1dcbc634d16dd74e0f1c1a8ce",
     "87e2ac1f45e20866072d69224be290d1a10ced4c11a15cdad462bccc7e44b53e",
     "a3cef2354b9e24c3b27ce7eb841326816348af5ef45a138c49dee006303f33ba",
-    "bb7e801bb5d1e9d8875ecadddb46103b04641fdb52dfe134b9fb2651ef3239f3",
+    "3202b7c16f1f4d458e60efdf8b2772f84191d5042b5bb8e6dc8bc6fa543a42bb",
     "3b602269f643e1c29260068f8f904c8321a1d82ec2d5af99ba28544e3da11131",
     "01f79fa0b223ce218c25d45a0eeb992990e32d64f32090a6c228105f08bbaded",
     "04f02e36dc9a933c0caf72c6ad0049b53f8011e86552a9561e78982912f051de",

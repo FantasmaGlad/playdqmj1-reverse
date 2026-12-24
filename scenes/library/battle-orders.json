@@ -14,23 +14,22 @@
       "frames": 6
     },
     {
-      "frames": 34,
-      "record": true
-    },
-    {
-      "repeat": 6,
+      "repeat": 21,
       "steps": [
+        {
+          "frames": 34,
+          "record": true
+        },
         {
           "press": [
             "a"
           ],
           "frames": 6
-        },
-        {
-          "frames": 34,
-          "record": true
         }
       ]
+    },
+    {
+      "frames": 34
     },
     {
       "press": [
@@ -39,14 +38,25 @@
       "frames": 6
     },
     {
-      "frames": 30,
+      "frames": 34,
       "record": true
     },
     {
-      "frames": 4
+      "repeat": 4,
+      "steps": [
+        {
+          "press": [
+            "a"
+          ],
+          "frames": 6
+        },
+        {
+          "frames": 34
+        }
+      ]
     },
     {
-      "repeat": 23,
+      "repeat": 4,
       "steps": [
         {
           "press": [
@@ -87,6 +97,10 @@
     {
       "module": "arm9",
       "address": "0x0203e650"
+    },
+    {
+      "module": "arm9",
+      "address": "0x02048724"
     },
     {
       "module": "arm9",
@@ -146,9 +160,7 @@
     }
   ],
   "exclusions": [
-    "drawing-transfer",
     "drawing-commands",
-    "drawing-interrupt",
     "main-stack",
     "interrupt-stack"
   ],
@@ -157,29 +169,24 @@
     "a951663d930dea4dea9384b2387c6d8309e75004bd1c8ca5b6ca72d3c583f905",
     "e6796fdda5912d0e2df25515bbdd50c8deebaac8f6e1aed29361fb61df4e9c6b",
     "dd958a211b3e33dba7400ec03d883ea980ad1fc3073eb7f72f97c8330c96adc1",
-    "e4b795ead468a9cbfe6d70190689da2782e98400a786a4ad69dbd295dd51adfb",
-    "b996746d4fc41a7aff6bc41c04267ad53b90a8ddc15e535579fc5603b52132c1",
+    "0fd5423808c4734f7a5434542e8e6b0dda555afc2de3f5d03ff1014fb98d29f9",
+    "e083090ca0488dcf09bcca13d7b118b5218745f239644f8efc2d1e1384c03029",
     "90d454f21c31b37c6d2dfff1e217be01df4b09ca5f4fdadef4f8b6d87bb7e1b0",
-    "e987194c62b9d1156fdd63db649b1a6a2622c85336b242531595a46936e13d5c",
-    "b2742b0de7444b9d997ed68c473add97e45b99905667d3285c08630c0e4a48d4",
-    "749ec0ec870b22de66bdf2db4b8656a7bd601dd30dcca66d5e578818bd9cff07",
-    "c8971dc4d7921ee449fbbfe568e105e96e0ec5d32b9330f1a4ca465cbceb63e4",
-    "6ad45741cce3675a60eb12d83d3e6abf2e7ac1ece6ce50e250d59f801e4245f8",
-    "503bba3112f326e13a25acf663fc9de00fdfbec9ab6bf88f7f96e270065818f0",
-    "883c6c555ac154a36259af8864831c37fc99a2ba8522d6560d2f70e4ffb431f4",
-    "fd9f0dbfb9be9786b8b276968401107c918a471ce0e6adeedf75760de7ef0aa8",
-    "809a8c46703e5185cbcba5ef0dffdba8bdf0423863369a42e8089d1348106fb9",
-    "bf7a222397b28ed459d5be0cd68e99e8176ee5cda1e85eddc798a6e34695f9ee",
-    "3d1430b4b8012b14e985f72ebcae5559ab82f3c9c30bfbda6b0af18aed36fb8e",
-    "55f945e177889c7fbc522f4e20fadde3f020f14adae86c259c0d91efe76034b8",
-    "608678438900fb87972de195a1fabfbd203341c439f92bd2323f3c5ea9cfc606",
-    "abd79834d8216c609318c60351a3f1e17abd2ed9d4480596f8a96f5061a4a9ec",
+    "bded1d92b3445dd2b0b7d1528c20a43bf0a551aff66f244f180f12b7a1871715",
+    "b3b411d52730e1de6f927d60034b92e0d3d4643827106ec1e43c86383b7fd4ff",
+    "7607baf1b4c7101c5215f02b8ebab0617366b874a7d3f0c5eef3bd258251b9e6",
+    "44706aae0989e75c24b111c6e1c04205c716e84fa3b319965ac5573e3c296cab",
+    "09403f966739989af6a16f2bde2af2419fb29baa9a4e28a58d950947a081c000",
+    "27cabba82b5489b7bead4b5bf875c605d18afbd70dfb3e41c1e4e5a4cbc4ea78",
+    "c28fa52d3b073efb3eb83eeb0865f3ad630397458f425c0693b7aa9951d19b69",
+    "b39416b284136f6216d6162fa93173a91b2b3b7e8b396e5cd28e2ed1a6a4d34f",
+    "4fc3dab1a96ee3b2261a8efd6c1f869ae3ddf07f05010aeb27884d7f2394d821",
+    "e80933ca760931cb16f3250e47eb661642e40626bb8efdc2ca0e24f03f59ceb7",
+    "7732d886e9cf96530e4b3044953099a0b3bbf02607237ac55008a65269c00d72",
+    "b0ee6e32fa0b87007e86ce40070d38d44639f4764edf3afb8e74027426ad4ce4",
+    "493ec99927022ff2809a596b08a8a33b2ad4f4b7ec18f48b9b06f157785364e0",
+    "e7575a30d2f62aba4f68a25a961bc17a36ab3c48c41c205736ca1fa9d0ec17ba",
     "f1abbba873283b1fe5eb2c78aca502698b67ed551b9304c3937783acf4e70ede",
-    "f1abbba873283b1fe5eb2c78aca502698b67ed551b9304c3937783acf4e70ede",
-    "5832e68972338182abd70808c2af328d50f01f054ff0bf80ef739395913fa25e",
-    "44a7aafd251c72720e5799c4c7120997a7c105a28dc057df2d685d3a3550d9d9",
-    "c952c421d84cc7f3bf4b3649c6d92b1a23d1c8bf2c3f50fbd5787aea885f4cea",
-    "f9716aace3802be0bd643074d7b8bba652a83915a2ff3c6a033a38e6a1f7ab51",
     "43dbd55453555faaab9b696502e5705ebc02ee85527a13f089ed38a703ad41cd",
     "621c5991eca027ca0206eec4e31b4e5d169a50ad14ad69e492a93d6f29832180",
     "ac8ac0851021b3f1267bc17fda56d6c2668a51ae28a037f2ac42a1b876e5903a",

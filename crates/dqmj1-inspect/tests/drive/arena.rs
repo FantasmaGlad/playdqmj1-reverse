@@ -10,7 +10,7 @@ const SIDE: usize = 0x05;
 const CATEGORIES: usize = 0x17;
 const FLAGS: usize = 0x1C;
 const CAP: usize = 0x20;
-const BLOW_AIMS: ([u8; 5], [u8; 3]) = ([138, 139, 140, 141, 141], [11, 11, 11]);
+const RANDOM_FOE: u8 = 11;
 const FIGHTER: &str = "20 400 200 200 100 100 200 5 0 0";
 pub const SCRIPT: &str = "0 0 0 0 0 0 0 0";
 
@@ -24,8 +24,8 @@ pub fn sections() -> Sections {
     let mut items = b"ITEM\x01\0\0\0".to_vec();
     items.resize(8 + 92, 0);
     let mut aims = [vec![0; 1_280], vec![0; 768]];
-    aims[0][..5].copy_from_slice(&BLOW_AIMS.0);
-    aims[1][..3].copy_from_slice(&BLOW_AIMS.1);
+    aims[0][..5].fill(RANDOM_FOE);
+    aims[1][..3].fill(RANDOM_FOE);
     let [by_wit, by_instinct] = aims;
     let mut sections = HashMap::from([
         ("DamageTbl.bin", vec![0; SKILL_COUNT * 8]),

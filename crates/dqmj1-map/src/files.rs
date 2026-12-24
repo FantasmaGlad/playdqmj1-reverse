@@ -13,6 +13,7 @@ use crate::status::status;
 use crate::survey::{Survey, survey_rom};
 
 pub const FACTS: &str = "facts.json";
+pub const ACCESSES: &str = "accesses.json";
 pub const FLOW: &str = "flow.json";
 pub const STATUS: &str = "status.json";
 pub const NOTES: &str = "notes.json";
@@ -25,6 +26,10 @@ pub fn facts_path(map: &Path, module: Module) -> PathBuf {
 
 pub fn flow_path(map: &Path, module: Module) -> PathBuf {
     map.join(module.name()).join(FLOW)
+}
+
+pub fn accesses_path(map: &Path, module: Module) -> PathBuf {
+    map.join(module.name()).join(ACCESSES)
 }
 
 pub fn notes_path(map: &Path, module: Module) -> PathBuf {
@@ -72,6 +77,10 @@ pub fn write_reading(map: &Path, reading: &Reading) -> Result<(), MapError> {
     for flow in &reading.flows {
         let path = flow_path(map, flow.module);
         write(&path, one_entry_per_line(&flow.to_value()).as_bytes())?;
+    }
+    for found in &reading.accesses {
+        let path = accesses_path(map, found.module);
+        write(&path, one_entry_per_line(&found.to_value()).as_bytes())?;
     }
     Ok(())
 }

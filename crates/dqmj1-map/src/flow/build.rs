@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use super::accesses::{ModuleAccesses, accesses};
 use super::form::Word;
 use super::local::Demand;
 use super::solve::{Left, Node, solve};
@@ -72,13 +73,17 @@ pub const MODULES: [Module; 5] = [
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reading {
     pub flows: Vec<ModuleFlow>,
+    pub accesses: Vec<ModuleAccesses>,
 }
 
 pub fn read(survey: &Survey<'_>) -> Reading {
     let nodes = solve(survey, &MODULES);
     let territories = survey.territories.iter();
     let known = territories.filter(|territory| MODULES.contains(&territory.image.module));
-    let mut reading = Reading { flows: Vec::new() };
+    let mut reading = Reading {
+        flows: Vec::new(),
+        accesses: Vec::new(),
+    };
     for territory in known {
         let module = territory.image.module;
         let functions = territory.functions.iter().filter_map(|(&entry, function)| {
@@ -87,6 +92,13 @@ pub fn read(survey: &Survey<'_>) -> Reading {
             Some(found)
         });
         reading.flows.push(ModuleFlow {
+            module,
+            functions: functions.collect(),
+        });
+        let entries = territory.functions.keys();
+        let functions =
+            entries.map(|&entry| accesses(&survey.territories, (module, entry), &nodes));
+        reading.accesses.push(ModuleAccesses {
             module,
             functions: functions.collect(),
         });

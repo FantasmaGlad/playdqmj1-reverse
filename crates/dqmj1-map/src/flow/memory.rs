@@ -4,6 +4,7 @@ use super::kind::Kind;
 use super::local::{Demand, Local};
 use super::machine::{Context, lowest_place};
 use super::state::State;
+use super::touch::note;
 use super::value::Value;
 use crate::decode::{Access, Action, LINK, Operand, PROGRAM, Start, Transfer, bit};
 use crate::trace::{ARGUMENTS, KEPT_BY_CALLS};
@@ -34,6 +35,7 @@ pub fn transfer(context: &Context<'_>, state: &mut State, local: &mut Local) {
     };
     let base = context.get(state, transfer.base);
     let places = moved(context, state, &base, transfer.start);
+    note(context.address, &transfer, &places, &mut local.touches);
     let after = transfer
         .writes_back
         .map(|amount| moved(context, state, &base, amount));

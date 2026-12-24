@@ -29,7 +29,7 @@ pub(crate) fn read_list<T>(value: &Value, read: impl Fn(&Value) -> Option<T>) ->
 }
 
 impl Place {
-    fn to_value(self) -> Value {
+    pub(crate) fn to_value(self) -> Value {
         let module = self.module.map(|module| Value::text(module.name()));
         Value::object([
             ("module", module.unwrap_or(Value::Null)),
@@ -37,7 +37,7 @@ impl Place {
         ])
     }
 
-    fn read(value: &Value) -> Option<Self> {
+    pub(crate) fn read(value: &Value) -> Option<Self> {
         let module = match value.get("module")? {
             Value::Null => None,
             name => Some(Module::named(name.as_text()?)?),

@@ -61,6 +61,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "dqmj1-link"
+version = "0.1.0"
+dependencies = [
+ "dqmj1-extract",
+ "dqmj1-map",
+ "playdqmj1-core",
+]
+
+[[package]]
 name = "dqmj1-map"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,84 @@
+{
+  "schema": 1,
+  "name": "boot-to-title",
+  "rom": "9c6295eb95cdb72618dae45019b3aa02aa926f74368b2f79eaaa0d6e728368a7",
+  "start": {
+    "kind": "boot"
+  },
+  "steps": [
+    {
+      "repeat": 9,
+      "steps": [
+        {
+          "frames": 110
+        },
+        {
+          "press": [
+            "a"
+          ],
+          "frames": 10,
+          "record": true
+        },
+        {
+          "frames": 110
+        },
+        {
+          "press": [
+            "start"
+          ],
+          "frames": 10,
+          "record": true
+        }
+      ]
+    }
+  ],
+  "objects": [
+    {
+      "name": "random",
+      "module": "arm9",
+      "address": "0x0209a764",
+      "bytes": 8
+    }
+  ],
+  "reaches": [
+    {
+      "module": "arm9",
+      "address": "0x0203e650"
+    }
+  ],
+  "exclusions": [
+    "main-registers",
+    "cartridge-reading",
+    "position-of-tables",
+    "position-of-reading",
+    "position-of-page",
+    "position-of-sound-archive",
+    "file-table",
+    "header-checksum",
+    "header-copy",
+    "header-checksum-at-start",
+    "header-copy-at-start",
+    "main-stack",
+    "interrupt-stack"
+  ],
+  "expected": [
+    "4b1054480500226e292f5e4e4f92b4b3638d4c6e3acdd03e3956e7ee41af6cde",
+    "b555d99b7d22c7025cc7869c50844bafd0e8323aa081431850f9197a46ff096a",
+    "599e1bccc8a30c9dd24b5c4d7eb4fc018f135dda98f015eba7189296775d57ef",
+    "2de6f2c375c9235c8103094862437701105c70c140106a3d52ed25f4a6cec3bc",
+    "9c8d2544b647eb02e25b502aa65393dacd37b1ee01582f6eb672bd241f5f9cd5",
+    "67504f4ae65b04249c379c4c346bb26aa76001c82d3cb3a7c85b1076caa95e5e",
+    "3623c978ea183fdf2682d583d127b3e9c9c60debc6a95ea0aa947e2554b6060e",
+    "32374f99c481544ceb42de87bfe5ef8786f83b14dc865abaf5dd88bde1a035e4",
+    "fde0505d54dadaa54490ba2b19bc1a76d6eb974553552f11757e534ed1996504",
+    "eb3812eebcc98563189bf3c372e25919af30f48b7868d5dfe22160c729887779",
+    "19fa00094a981554215a75165dfa17a0699628245eeb6cbc9e56a4d4ab8803d1",
+    "d019dd9f9db00a7a03973b552deb870d12565d3b833f7f3fe39f71a5b93eecc4",
+    "d397189eaa9de1c064b2f0e0d29b15badc676d857a1b78382415bb304c82dbf5",
+    "a3ada1ee9698b18f660e0c9c71a9160f3260deef2ab4e4de20980bc53d4e1812",
+    "b4f0efc078f2a15adbfc03716c76f01e08b24e8128bb796d5de2f52d8f57c8bf",
+    "2aeb9fcdcc3cbd55ec9191bbe6027b6f3435b2b3da67e90a93fd6759842ef4b2",
+    "e0a01090a9a02f475ad569d8ecaa4f0553cc98c18ed41341d44cc553526b0695",
+    "081761343e4804499884542e8d96305faf0095e49ae6aeead4caaf3020220155"
+  ]
+}

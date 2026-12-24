@@ -34,6 +34,7 @@ impl Parameters {
         let aligned = [list, copied, offset].iter().all(|offset| offset % 4 == 0);
         let consistent = end as usize == code.len()
             && field(3)? == copied
+            && entries > 0
             && entries % COPY_BYTES == 0
             && offset.checked_add(PARAMETER_BYTES)? <= copied;
         (aligned && consistent).then_some(Self {

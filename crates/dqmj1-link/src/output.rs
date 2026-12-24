@@ -1,17 +1,21 @@
 use std::ffi::OsString;
 use std::fs::{self, File};
-use std::io::{self, BufWriter, Write};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process;
 
 use crate::LinkError;
 
 fn sibling(target: &Path, suffix: &str) -> Result<PathBuf, LinkError> {
-    let name = target.file_name();
+    let name = target.file_stem();
     let unnamed = || LinkError::refused(format!("{} names no file", target.display()));
     let mut sibling = OsString::from(".");
     sibling.push(name.ok_or_else(unnamed)?);
     sibling.push(format!(".{suffix}-{}", process::id()));
+    if let Some(extension) = target.extension() {
+        sibling.push(".");
+        sibling.push(extension);
+    }
     Ok(target.with_file_name(sibling))
 }
 
@@ -19,7 +23,7 @@ fn sibling(target: &Path, suffix: &str) -> Result<PathBuf, LinkError> {
 pub struct Staged {
     path: PathBuf,
     target: PathBuf,
-    file: BufWriter<File>,
+    file: File,
     kept: bool,
 }
 
@@ -30,7 +34,7 @@ impl Staged {
         Ok(Self {
             path,
             target: target.to_path_buf(),
-            file: BufWriter::new(file),
+            file,
             kept: false,
         })
     }
@@ -40,7 +44,7 @@ impl Staged {
     }
 
     pub fn publish(mut self) -> Result<(), LinkError> {
-        self.file.flush().map_err(LinkError::at(&self.path))?;
+        self.file.sync_all().map_err(LinkError::at(&self.path))?;
         fs::rename(&self.path, &self.target).map_err(LinkError::at(&self.target))?;
         self.kept = true;
         Ok(())

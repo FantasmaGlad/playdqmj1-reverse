@@ -8,11 +8,11 @@ use dqmj1_map::json::{Value, parse};
 use crate::rom::{ITCM, NOTHING, RETURN, call, jump, literal};
 use crate::sample::Sample;
 use crate::support::{TestResult, refusal, refuses};
-use crate::world::{FAR_CALL, NAMER, TAIL, VALUE, World, rom, value_of};
+use crate::world::{FAR_CALL, KIT, NAMER, TAIL, VALUE, World, rom, value_of};
 
-const HYBRID: [&str; 6] = ["hybrid", "game.nds", "tree", "out.nds", "--map", "map"];
+pub const HYBRID: [&str; 6] = ["hybrid", "game.nds", "tree", "out.nds", "--map", "map"];
 
-fn address(value: Option<&Value>) -> TestResult<u32> {
+pub fn address(value: Option<&Value>) -> TestResult<u32> {
     let text = value.and_then(Value::as_text).ok_or("no address")?;
     Ok(u32::from_str_radix(text.trim_start_matches("0x"), 16)?)
 }
@@ -45,7 +45,7 @@ pub fn apply(world: &World, memory: &mut Memory) -> TestResult<Value> {
     Ok(description)
 }
 
-fn word(memory: &Memory, module: Module, address: u32) -> Option<u32> {
+pub fn word(memory: &Memory, module: Module, address: u32) -> Option<u32> {
     memory.image(module)?.word(address)
 }
 
@@ -184,6 +184,16 @@ fn a_first_word_read_as_data_is_kept() -> TestResult {
     let world = World::of("first-word", &read)?;
     let expected = "overlay1 0x02100040 uses 0x02100010 inside overlay1 value_of";
     refuses(world.run(&HYBRID), expected)
+}
+
+#[test]
+fn a_body_that_the_header_enters_is_kept() -> TestResult {
+    let world = World::new("callback")?;
+    let symbol = format!("kit {KIT:#010x}\n");
+    world.scratch.put("tree/rom/eur/arm9.sym", symbol)?;
+    let kit = Sample::default().function("kit", &[RETURN], &[]);
+    world.object("battle/value", &kit.build())?;
+    refuses(world.run(&HYBRID), "the header names 0x02000824 inside kit")
 }
 
 #[test]

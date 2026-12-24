@@ -3,6 +3,7 @@ pub mod branch;
 pub mod cartridge;
 pub mod chart;
 pub mod cli;
+pub mod data;
 pub mod error;
 pub mod hybrid;
 pub mod linker;
@@ -11,7 +12,9 @@ pub mod object;
 pub mod output;
 pub mod place;
 pub mod reading;
+pub mod relocate;
 pub mod report;
 pub mod symbols;
+pub mod witness;
 
 pub use error::LinkError;

@@ -1,21 +1,27 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::path::Path;
 
 use dqmj1_extract::digest::sha256_hex;
 use dqmj1_map::check::{Checked, check_facts};
 use dqmj1_map::decode::Mode;
 use dqmj1_map::facts::{Facts, Span};
+use dqmj1_map::files::{notes_path, read_text};
 use dqmj1_map::image::{Module, Processor};
+use dqmj1_map::json::{Value, parse};
 
 use crate::LinkError;
 use crate::error::Refusals;
 use crate::memory::Memory;
+
+const NOT_THE_GAME: &str = "Not the game. ";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Function {
     pub span: Span,
     pub mode: Mode,
     pub is_game: bool,
+    pub is_settled: bool,
 }
 
 impl Function {
@@ -56,7 +62,7 @@ impl Chart {
                 continue;
             }
             if describes(facts, memory) {
-                chart.add(facts, &checked);
+                chart.add(facts, &checked, &outsiders(map, module)?);
             } else {
                 refusals.add(format!("the map of {module} describes another ROM"));
             }
@@ -70,14 +76,16 @@ impl Chart {
         Ok(chart)
     }
 
-    fn add(&mut self, facts: &Facts, checked: &Checked) {
+    fn add(&mut self, facts: &Facts, checked: &Checked, outsiders: &BTreeSet<u32>) {
         let module = facts.module;
         for function in &facts.functions {
             let span = function.span;
+            let is_game = checked.is_game(module, span.address);
             let known = Function {
                 span,
                 mode: function.mode,
-                is_game: checked.is_game(module, span.address),
+                is_game,
+                is_settled: is_game || outsiders.contains(&span.address),
             };
             self.functions.insert((module, span.address), known);
         }
@@ -141,6 +149,25 @@ impl Chart {
         let modules = self.covered.keys().copied();
         modules.filter(move |module| from.sees(*module))
     }
+}
+
+fn outsiders(map: &Path, module: Module) -> Result<BTreeSet<u32>, LinkError> {
+    let path = notes_path(map, module);
+    if !fs::exists(&path).map_err(LinkError::at(&path))? {
+        return Ok(BTreeSet::new());
+    }
+    let notes = parse(&read_text(&path)?);
+    let notes =
+        notes.map_err(|cause| LinkError::refused(format!("{}: {cause}", path.display())))?;
+    let entries = notes.get("entries").and_then(Value::as_list);
+    let outsiders = entries.unwrap_or_default().iter().filter_map(|note| {
+        let origin = |field| note.get("origin")?.get(field)?.as_text();
+        let named = matches!(origin("value")?, "sdk" | "library");
+        let address = note.get("address")?.as_text()?.strip_prefix("0x")?;
+        let address = u32::from_str_radix(address, 16).ok()?;
+        (named || origin("evidence")?.starts_with(NOT_THE_GAME)).then_some(address)
+    });
+    Ok(outsiders.collect())
 }
 
 fn describes(facts: &Facts, memory: &Memory) -> bool {

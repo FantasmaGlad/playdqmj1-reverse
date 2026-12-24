@@ -18,7 +18,13 @@ STORES = frozenset(
     )
 )
 MULTIPLE = frozenset((arm.ARM_INS_STM, arm.ARM_INS_STMDB, arm.ARM_INS_STMIB, arm.ARM_INS_STMDA))
-STRANGE = frozenset((arm.ARM_INS_MSR, arm.ARM_INS_MCR, arm.ARM_INS_MRC, arm.ARM_INS_SVC, arm.ARM_INS_CPS))
+STRANGE = frozenset(
+    (
+        arm.ARM_INS_MSR, arm.ARM_INS_MCR, arm.ARM_INS_MRC, arm.ARM_INS_SVC, arm.ARM_INS_CPS, arm.ARM_INS_MCRR,
+        arm.ARM_INS_MRRC, arm.ARM_INS_CDP, arm.ARM_INS_LDC, arm.ARM_INS_STC, arm.ARM_INS_BKPT,
+    )
+)
+UNREADABLE = 0
 STACK_REGISTERS = frozenset((arm.ARM_REG_SP,))
 PC, LR = arm.ARM_REG_PC, arm.ARM_REG_LR
 
@@ -40,6 +46,12 @@ class Instruction:
     @property
     def is_conditional(self) -> bool:
         return self.condition not in ALWAYS
+
+
+def strangers_in(content: bytes, start: int, is_thumb: bool) -> set[int]:
+    reader = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB if is_thumb else capstone.CS_MODE_ARM)
+    reader.skipdata = True
+    return {found.address for found in reader.disasm(content, start) if found.id == UNREADABLE or found.id in STRANGE}
 
 
 class Code:

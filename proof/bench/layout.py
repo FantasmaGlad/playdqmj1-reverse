@@ -16,6 +16,10 @@ class Layout:
     ranks: tuple[int, ...]
 
 
+def rank_of(argument: str) -> int:
+    return int(argument[1:]) if argument.startswith("r") else REGISTERS + int(argument.removeprefix("stack"))
+
+
 def lay_out(prototype: Prototype) -> Layout:
     result, words, ranks = prototype.result, [], []
     if result.form == "structure":

@@ -10,7 +10,7 @@ from bench.program import Closure
 from bench.types import shown
 from bench.workbench import Bench
 
-RULES = 2
+RULES = 3
 
 
 def _layout(layout: Layout) -> list:

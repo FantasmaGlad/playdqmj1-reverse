@@ -5,6 +5,7 @@ import json
 import shutil
 import subprocess
 import tempfile
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 from unittest import TestCase
@@ -12,7 +13,9 @@ from unittest import TestCase
 from bench.bounds import Bounds
 from bench.elf import read_elf
 from bench.gamemap import GameMap
+from bench.judge import PLANS, REAL, Judge, Plan, Trial
 from bench.program import Program
+from bench.search import Budget
 from bench.states import DTCM, ITCM, MAIN, Images, State
 from bench.symbols import Symbols
 from bench.tree import Tree
@@ -138,3 +141,14 @@ class Sample:
         bounds = Bounds(self.tree, game, symbols)
         program = Program(Tree(self.tree, COMPILER), game, symbols)
         return Bench(game, Images(self.images, game), symbols, bounds, program)
+
+    def judge(self) -> Judge:
+        return Judge(self.bench(), self.state)
+
+    def trial(self, name: str, mode: str = "simulated", cases: int = 1500, stops: Sequence[str] = ()) -> Trial:
+        plan = PLANS[mode]
+        budget = Budget(cases, 100.0, plan.budget.work, plan.budget.most)
+        return self.judge().try_out(name, mode, Plan(plan.seeds, budget, min(cases, 500 if mode == REAL else cases)), tuple(stops))
+
+    def verdict(self, name: str, mode: str = "simulated", cases: int = 1500) -> str:
+        return self.trial(name, mode, cases).report.verdict

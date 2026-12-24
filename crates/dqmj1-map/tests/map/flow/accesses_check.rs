@@ -12,7 +12,7 @@ use crate::support::{Scratch, TestResult, refusal};
 const FIRST: u32 = 0x0200_0000;
 const TABLE: u32 = 0x0200_0010;
 
-fn reach(base: Base) -> Reach {
+pub fn reach(base: Base) -> Reach {
     Reach {
         site: FIRST,
         base,

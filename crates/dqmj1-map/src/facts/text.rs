@@ -11,6 +11,14 @@ pub(crate) fn address(value: u32) -> Value {
     Value::Text(format!("{value:#010x}"))
 }
 
+pub(crate) fn read_digits(text: &str) -> Option<u32> {
+    let digits = text.strip_prefix("0x").filter(|digits| {
+        let mut bytes = digits.bytes();
+        digits.len() == 8 && bytes.all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    })?;
+    u32::from_str_radix(digits, 16).ok()
+}
+
 pub(crate) fn read_address(value: &Value) -> Option<u32> {
     let digits = value.as_text()?.strip_prefix("0x")?;
     u32::from_str_radix(digits, 16).ok()

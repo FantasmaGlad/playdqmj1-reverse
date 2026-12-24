@@ -137,12 +137,16 @@ pub fn write(path: &Path, bytes: &[u8]) -> Result<(), MapError> {
     fs::write(path, bytes).map_err(MapError::at(path))
 }
 
-pub fn read_text(path: &Path) -> Result<String, MapError> {
+pub fn read_file(path: &Path) -> Result<Vec<u8>, MapError> {
     let file = fs::File::open(path).map_err(MapError::at(path))?;
     let announced = file.metadata().map_err(MapError::at(path))?.len();
-    let refused = |reason: &str| MapError::Refused(vec![format!("{}: {reason}", path.display())]);
-    let bytes = read_at_most(file, announced, MAX_FILE_BYTES)
+    let reason = format!("{}: larger than {MAX_FILE_MEBIBYTES} MiB", path.display());
+    read_at_most(file, announced, MAX_FILE_BYTES)
         .map_err(MapError::at(path))?
-        .ok_or_else(|| refused(&format!("larger than {MAX_FILE_MEBIBYTES} MiB")))?;
-    String::from_utf8(bytes).map_err(|_| refused("not UTF-8"))
+        .ok_or_else(|| MapError::Refused(vec![reason]))
+}
+
+pub fn read_text(path: &Path) -> Result<String, MapError> {
+    let refused = |_| MapError::Refused(vec![format!("{}: not UTF-8", path.display())]);
+    String::from_utf8(read_file(path)?).map_err(refused)
 }

@@ -19,7 +19,8 @@ use std::path::Path;
 use playdqmj1_core::nds::Rom;
 
 use self::evidence::Claims;
-use self::ledger::{Key, Ledger};
+pub use self::ledger::Key;
+use self::ledger::Ledger;
 use self::notes::Note;
 use crate::MapError;
 use crate::facts::Facts;
@@ -197,6 +198,17 @@ fn check_accesses(
         }
     }
     Ok(())
+}
+
+pub fn read_accesses(map: &Path) -> Result<Vec<ModuleAccesses>, MapError> {
+    let modules = MODULES.into_iter().map(|module| {
+        let path = accesses_path(map, module);
+        let value = parse(&read_text(&path)?).ok();
+        let reason = format!("{}: not a list of accesses", path.display());
+        let found = value.as_ref().and_then(ModuleAccesses::read);
+        found.ok_or(MapError::Refused(vec![reason]))
+    });
+    modules.collect()
 }
 
 fn check_notes(

@@ -6,6 +6,8 @@ mod reach;
 mod results;
 mod settles;
 
+pub use accesses_check::reach;
+
 use std::collections::BTreeSet;
 
 use dqmj1_map::decode::Mode;

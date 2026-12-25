@@ -95,7 +95,7 @@ checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 [[package]]
 name = "playdqmj1-core"
 version = "0.1.0"
-source = "git+https://github.com/FantasmaGlad/playdqmj1-core?rev=9d7302ad3846e2529f933f1b7eba0f93b7c09243#9d7302ad3846e2529f933f1b7eba0f93b7c09243"
+source = "git+https://github.com/FantasmaGlad/playdqmj1-core?rev=2fb574842d1e362365e88b9cb253820372a8d90a#2fb574842d1e362365e88b9cb253820372a8d90a"
 dependencies = [
  "playdqmj1-formats",
  "playdqmj1-nds",
@@ -107,12 +107,12 @@ dependencies = [
 [[package]]
 name = "playdqmj1-formats"
 version = "0.1.0"
-source = "git+https://github.com/FantasmaGlad/playdqmj1-core?rev=9d7302ad3846e2529f933f1b7eba0f93b7c09243#9d7302ad3846e2529f933f1b7eba0f93b7c09243"
+source = "git+https://github.com/FantasmaGlad/playdqmj1-core?rev=2fb574842d1e362365e88b9cb253820372a8d90a#2fb574842d1e362365e88b9cb253820372a8d90a"
 
 [[package]]
 name = "playdqmj1-nds"
 version = "0.1.0"
-source = "git+https://github.com/FantasmaGlad/playdqmj1-core?rev=9d7302ad3846e2529f933f1b7eba0f93b7c09243#9d7302ad3846e2529f933f1b7eba0f93b7c09243"
+source = "git+https://github.com/FantasmaGlad/playdqmj1-core?rev=2fb574842d1e362365e88b9cb253820372a8d90a#2fb574842d1e362365e88b9cb253820372a8d90a"
 dependencies = [
  "sha2",
 ]
@@ -120,7 +120,7 @@ dependencies = [
 [[package]]
 name = "playdqmj1-proto"
 version = "0.1.0"
-source = "git+https://github.com/FantasmaGlad/playdqmj1-core?rev=9d7302ad3846e2529f933f1b7eba0f93b7c09243#9d7302ad3846e2529f933f1b7eba0f93b7c09243"
+source = "git+https://github.com/FantasmaGlad/playdqmj1-core?rev=2fb574842d1e362365e88b9cb253820372a8d90a#2fb574842d1e362365e88b9cb253820372a8d90a"
 dependencies = [
  "playdqmj1-sim",
  "sha2",
@@ -129,7 +129,7 @@ dependencies = [
 [[package]]
 name = "playdqmj1-save"
 version = "0.1.0"
-source = "git+https://github.com/FantasmaGlad/playdqmj1-core?rev=9d7302ad3846e2529f933f1b7eba0f93b7c09243#9d7302ad3846e2529f933f1b7eba0f93b7c09243"
+source = "git+https://github.com/FantasmaGlad/playdqmj1-core?rev=2fb574842d1e362365e88b9cb253820372a8d90a#2fb574842d1e362365e88b9cb253820372a8d90a"
 dependencies = [
  "playdqmj1-formats",
 ]
@@ -137,7 +137,7 @@ dependencies = [
 [[package]]
 name = "playdqmj1-sim"
 version = "0.1.0"
-source = "git+https://github.com/FantasmaGlad/playdqmj1-core?rev=9d7302ad3846e2529f933f1b7eba0f93b7c09243#9d7302ad3846e2529f933f1b7eba0f93b7c09243"
+source = "git+https://github.com/FantasmaGlad/playdqmj1-core?rev=2fb574842d1e362365e88b9cb253820372a8d90a#2fb574842d1e362365e88b9cb253820372a8d90a"
 dependencies = [
  "playdqmj1-formats",
 ]

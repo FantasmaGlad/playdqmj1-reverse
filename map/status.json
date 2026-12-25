@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "core_revision": "9d7302ad3846e2529f933f1b7eba0f93b7c09243",
+  "core_revision": "2fb574842d1e362365e88b9cb253820372a8d90a",
   "entries": [
     {"module": "arm9", "address": "0x020001a4", "value": "located"},
     {"module": "arm9", "address": "0x0200066a", "value": "located"},

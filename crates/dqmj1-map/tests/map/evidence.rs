@@ -374,7 +374,8 @@ fn a_function_of_the_kit_reaches_nothing_of_the_game() {
     let near = sdk(
         "Lies between arm9 0x02000000 and arm9 0x02000068, both of the kit. It reaches nothing of the game.",
     );
-    expect("kit-near", &near, &[], &[0, 13], "accepted");
+    let around = [0, 3, 8, 9, 13];
+    expect("kit-near", &near, &[], &around, "accepted");
     expect("kit-near-game", &near, &[], &[0], witness);
     let far = near.evidence.replace("0x02000068", "0x02000070");
     expect(
@@ -384,9 +385,9 @@ fn a_function_of_the_kit_reaches_nothing_of_the_game() {
         &[0, 14],
         "it does not lie between them, twelve functions apart at most",
     );
-    let shared = [Fact::Uses(1, TABLE), Fact::Uses(8, TABLE)];
+    let shared = [Fact::Uses(1, TABLE), Fact::Uses(14, TABLE)];
     let reaches = "it reaches data of the game";
-    expect("kit-near-shared", &near, &shared, &[0, 13], reaches);
+    expect("kit-near-shared", &near, &shared, &around, reaches);
     let register = sdk(
         "Reaches the register 0x04000208. It calls no function of the game and reaches none of its data.",
     );

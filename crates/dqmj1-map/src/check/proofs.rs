@@ -142,14 +142,18 @@ fn prove_by_neighbours(
 }
 
 fn between_game(ledger: &Ledger<'_>, own: Key, bounds: (Key, Key), shared: Option<Key>) -> Proof {
-    let count = ledger.functions_between(bounds.0, own, bounds.1);
-    require(
-        count.is_some_and(|count| count <= APART_IN_THE_GAME),
-        "it does not lie between them, seven functions apart at most",
-    )?;
+    let others = ledger
+        .others_between(bounds.0, own, bounds.1)
+        .filter(|others| others.len() < APART_IN_THE_GAME)
+        .ok_or("it does not lie between them, seven functions apart at most")?;
     require(
         ledger.is_game(bounds.0) && ledger.is_game(bounds.1),
         "the functions it cites are not both of the game",
+    )?;
+    let mut others = others.into_iter();
+    require(
+        !others.any(|other| ledger.is_noted_apart_from_the_game(other)),
+        "a function between them is not of the game",
     )?;
     let mut data = ledger.data_of(own);
     require(
@@ -212,13 +216,16 @@ fn kit_variable(ledger: &Ledger<'_>, own: Key, data: Key, user: Key) -> Proof {
 }
 
 fn between_kit(ledger: &Ledger<'_>, own: Key, first: Key, last: Key) -> Proof {
-    let count = ledger.functions_between(first, own, last);
-    require(
-        count.is_some_and(|count| count <= APART_IN_THE_KIT),
-        "it does not lie between them, twelve functions apart at most",
-    )?;
+    let others = ledger
+        .others_between(first, own, last)
+        .filter(|others| others.len() < APART_IN_THE_KIT)
+        .ok_or("it does not lie between them, twelve functions apart at most")?;
     from_outside(ledger, first)?;
     from_outside(ledger, last)?;
+    require(
+        !others.into_iter().any(|other| ledger.is_game(other)),
+        "a function between them is of the game",
+    )?;
     shares_nothing(ledger, own)
 }
 

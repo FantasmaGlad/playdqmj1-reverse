@@ -13,6 +13,7 @@ mod facts;
 mod flow;
 mod json;
 mod layout;
+mod neighbours;
 mod origins;
 mod overlays;
 mod pair;

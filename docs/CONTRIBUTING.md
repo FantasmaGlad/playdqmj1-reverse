@@ -104,7 +104,8 @@ dqmj1-map check map --rom eur.nds --jpn jpn.nds
 3. The evidence of a function of the kit or of a library names the product, a format of the kit, a register, a system call or a function outside the game. `check` judges it when it is one of those sentences. Any other passes `check`, and is read before the merge.
 4. A note says what the instructions show: its summary, inputs, outputs and random draws are read again in the code before the merge.
 5. `check` does not see the registers, nor the memory that the kit shares at `0x027e0000` and above. Read the instructions before writing that a function lies between two functions of the game and reaches neither: the order of the code alone proves nothing, and a function of the kit copied among those of the game would pass.
-6. A variable of the kit read by a function does not prove the kit when a header of the kit may give access to it, and a function that calls only the kit is not proven to be of the game. Both stay without origin until another proof is found.
+6. `check` refuses a note that places its function between two functions of the game when one that lies between them too is noted `sdk`, `library` or `unknown`, and between two functions of the kit when one is noted `game`. It accepts a function without a note between two of the game, on which 15 notes rest, and a function noted `unknown` between two of the kit, on which one note rests, `arm9_0200093c`, beside the start code. Read these functions too.
+7. A variable of the kit read by a function does not prove the kit when a header of the kit may give access to it, and a function that calls only the kit is not proven to be of the game. Both stay without origin until another proof is found.
 
 ## Proof
 

@@ -53,13 +53,17 @@ impl<'a> Ledger<'a> {
             .ok()
     }
 
-    pub fn functions_between(&self, first: Key, inside: Key, last: Key) -> Option<usize> {
+    pub fn others_between(&self, first: Key, inside: Key, last: Key) -> Option<Vec<Key>> {
         let ranks = [first, inside, last].map(|key| self.rank(key));
         let [Some(first_rank), Some(rank), Some(last_rank)] = ranks else {
             return None;
         };
         let ordered = first.0 == inside.0 && last.0 == inside.0;
-        (ordered && first_rank < rank && rank < last_rank).then(|| last_rank - first_rank - 1)
+        let functions = &self.charted.get(&inside.0)?.functions;
+        let between = functions.get(first_rank + 1..last_rank)?.iter();
+        let between = between.map(|function| (inside.0, function.span.address));
+        (ordered && first_rank < rank && rank < last_rank)
+            .then(|| between.filter(|key| *key != inside).collect())
     }
 
     pub fn origin(&self, key: Key) -> Option<&'a str> {
@@ -68,6 +72,10 @@ impl<'a> Ledger<'a> {
 
     pub fn is_game(&self, key: Key) -> bool {
         self.origin(key) == Some(GAME)
+    }
+
+    pub fn is_noted_apart_from_the_game(&self, key: Key) -> bool {
+        self.origin(key).is_some_and(|origin| origin != GAME)
     }
 
     pub fn is_kit(&self, key: Key) -> bool {

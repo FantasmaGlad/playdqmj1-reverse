@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import time
 import unittest
 from unittest import mock
 
@@ -74,6 +75,19 @@ class Commands(unittest.TestCase):
         code, text, _ = ran(*again, "--resume")
         self.assertEqual(code, 1)
         self.assertIn("two: real DIVERGES", text)
+
+    def test_the_time_given_holds_the_whole_command(self) -> None:
+        sample, at = self.sample, ["--at", str(self.sample.root / "work")]
+        self.assertEqual(ran("batch", self.name, *at, *self.whole)[0], 0)
+        apart = ["--copy", str(sample.root / "copy"), "--answer", str(sample.root / "answer.json")]
+        for action, words in (("check", ["batch", self.name, *at, *self.whole[:6], "--resume"]), ("check", ["trap", *at, *self.map, *apart])):
+            bench = str(sample.script(sleeps={action: 60}))
+            started = time.monotonic()
+            code, _, errors = ran(*words, "--bench", bench, "--within", "17")
+            with self.subTest(words[0]):
+                self.assertLess(time.monotonic() - started, 19)
+                self.assertEqual(code, 1)
+                self.assertIn("the time is over, give the same command again to go on", errors)
 
     def test_a_place_that_cannot_be_written_is_told(self) -> None:
         self.sample.write("file", "")

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import time
 from collections.abc import Sequence
 from functools import cached_property
 from pathlib import Path
@@ -11,6 +12,7 @@ from batching.errors import Misused, Refused
 from batching.files import as_json, write_whole
 from batching.folder import Folder
 from batching.gamemap import MODULES, GameMap, address_of
+from batching.launch import bounded
 from batching.listing import Images
 from batching.model import model_of
 from batching.order import ORDERS, ordered
@@ -81,7 +83,7 @@ def _parents() -> dict[str, argparse.ArgumentParser]:
     bench.add_argument("--bench", type=Path, default=REPOSITORY / "proof/run.py", help="program that compares the C with the game")
     bench.add_argument("--states", type=Path, default=path_from("PLAYDQMJ1_STATES"), help="folder of states, or PLAYDQMJ1_STATES")
     bench.add_argument("--jobs", type=_jobs, default=3, help="processes of the bench, 3 by default")
-    bench.add_argument("--within", type=_within, default=220.0, help="seconds left to the proofs, 220 by default")
+    bench.add_argument("--within", type=_within, default=220.0, help="most seconds that the command takes, 220 by default")
     return parts
 
 
@@ -138,7 +140,8 @@ def _batch(choice: Choice) -> int:
         return PASSED
     if folder.batch().name != choice.name:
         raise Misused(f"{choice.at} is the folder of {folder.batch().name}")
-    changed, missing = folder.changed(), missing_rows(folder.missing(choice.prover, choice.within, choice.only))
+    with bounded(choice.within, choice.at):
+        changed, missing = folder.changed(), missing_rows(folder.missing(choice.prover, choice.within, choice.only))
     told = [f"missing: {row.get('module', 'tree')} {row.get('address', '')} {row['name']}: {row['cause']}" for row in missing]
     lines = [f"changed: {name}" for name in changed] + told + [f"{len(folder.batch().functions)} functions, {len(missing)} missing"]
     _print(choice, {"schema": 1, "batch": choice.name, "changed": changed, "missing": missing}, lines)
@@ -146,8 +149,11 @@ def _batch(choice: Choice) -> int:
 
 
 def _trap(choice: Choice) -> int:
-    folder = Folder(choice.at, choice.game, choice.cut)
-    trapped = Trapper(folder, choice.prover, choice.listed, choice.seed, choice.faults, choice.within).run(choice.copy, choice.answer)
+    started = time.monotonic()
+    with bounded(choice.within, choice.at):
+        folder = Folder(choice.at, choice.game, choice.cut)
+        left = choice.within - (time.monotonic() - started)
+        trapped = Trapper(folder, choice.prover, choice.listed, choice.seed, choice.faults, left).run(choice.copy, choice.answer)
     _print(choice, trap_document(trapped), trap_table(trapped))
     return PASSED
 

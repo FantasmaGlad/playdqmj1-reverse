@@ -8,7 +8,7 @@ from unittest import mock
 
 from batching.csource import Edit, bodies_of, constants_in, with_helpers
 from batching.cut import cut_of
-from batching.errors import Misused, Refused
+from batching.errors import Late, Misused, Refused
 from batching.faults import DOMAINS as DOMAINS_LIST
 from batching.faults import INFEASIBLE as INFEASIBLE_LIST
 from batching.faults import JUSTIFICATIONS, Fault, loaded_at
@@ -240,6 +240,22 @@ class Traps(unittest.TestCase):
         with self.assertRaisesRegex(Unfinished, "3 proofs are waiting"):
             self.trap(rules=[waiting, *BOUND_RULES], faults=2)
 
+    def test_a_first_proof_that_waits_is_not_called_refused(self) -> None:
+        with self.assertRaisesRegex(Unfinished, "2 proofs are waiting, give the same command again"):
+            self.trap(verdicts={"two real": "WAITING", "one strict": "WAITING"})
+        with self.assertRaisesRegex(Refused, "not proved, two: real SHORT"):
+            self.trap(verdicts={"two real": "SHORT", "one strict": "WAITING"})
+        self.assertFalse(self.copy.exists() or self.answer.exists())
+
+    def test_a_probe_that_waits_leaves_no_fault_behind(self) -> None:
+        self.trap()
+        first = self.texts()
+        self.answer, self.copy = self.sample.root / "other/trap.json", self.sample.root / "second"
+        with self.assertRaisesRegex(Unfinished, "proofs are waiting"):
+            self.trap(rules=[{"name": "one", "path": "battle/one.c", "in": "== 51", "verdict": "WAITING"}, *BOUND_RULES])
+        self.trap()
+        self.assertEqual(self.texts(), first)
+
     def test_the_same_seed_gives_the_same_copy(self) -> None:
         self.trap()
         first, answer = self.texts(), self.answer.read_text()
@@ -289,7 +305,7 @@ class Traps(unittest.TestCase):
         self.assertFalse(self.copy.exists() or self.answer.exists())
 
     def test_the_time_that_ends_keeps_what_was_tried(self) -> None:
-        with self.assertRaises(Unfinished):
+        with self.assertRaisesRegex(Late, "the time is over, give the same command again"):
             self.trap(within=10)
         self.assertFalse(self.copy.exists())
         self.assertEqual(len(self.trap().planted), 3)

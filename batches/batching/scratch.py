@@ -22,9 +22,9 @@ RESULTS = Path(BUILD) / "proof"
 class Scratch:
     def __init__(self, root: Path, model: Tree, seed: int) -> None:
         self.root, self.model, self.reasons = root, model, Reasons(model, seed)
-        kept = root / BUILD
-        for path in root.iterdir() if root.is_dir() else ():
-            if path != kept:
+        kept = root / RESULTS
+        for path in (*root.iterdir(), *(root / BUILD).glob("*")) if root.is_dir() else ():
+            if path not in (kept, kept.parent):
                 shutil.rmtree(path) if path.is_dir() else path.unlink()
         model.copy(root)
         if not (root / RESULTS).exists() and (model.root / RESULTS).is_dir():

@@ -11,7 +11,7 @@ from unittest import mock
 
 from batching import launch as launches
 from batching.cut import cut_of
-from batching.errors import Misused, Refused
+from batching.errors import Late, Misused, Refused
 from batching.files import read_bytes, write_whole
 from batching.folder import CARD, FAULTS_LATER
 from batching.launch import launch
@@ -78,6 +78,13 @@ class Answers(Desk):
             self.sample.prover(stale=["one: old"], exit=0).check(self.sample.tree)
         with self.assertRaisesRegex(Refused, "against its own list"):
             self.sample.prover(missing=["one: no"], exit=0).record(self.sample.tree, ["one"])
+
+    def test_the_time_of_a_proof_holds_its_margin(self) -> None:
+        prover = self.sample.prover(sleeps={"prove": 60})
+        started = time.monotonic()
+        with self.assertRaises(Late):
+            prover.prove(self.sample.tree, ["one"], 2)
+        self.assertLess(time.monotonic() - started, 4)
 
     def test_a_bench_that_falls_or_is_missing_is_refused(self) -> None:
         program = self.sample.script()

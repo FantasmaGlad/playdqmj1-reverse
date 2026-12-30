@@ -9,10 +9,10 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from batching.errors import Misused, Refused
+from batching.errors import Late, Misused, Refused
 from batching.faults import BOUND, FAMILIES, JUSTIFIED, PLAIN, Fault, Planter
 from batching.files import as_json, read_json, write_whole
-from batching.folder import CARD, READ, TREE, Folder, rows_of_functions, write_pages
+from batching.folder import CARD, READ, TREE, Folder, Missing, rows_of_functions, write_pages
 from batching.listing import Images
 from batching.page import Pages
 from batching.prover import MODES, SIMULATED, Prover, Verdict
@@ -23,7 +23,8 @@ FEWEST = 2
 MOST_PROBES = 24
 MOST_EXCUSES = 4
 MOST_ROWS = 14
-PROBE_CASES, BOUND_CASES, PROBE_SECONDS, LEAST_LEFT = 2000, 10_000, 60.0, 15.0
+PROBE_CASES, BOUND_CASES = 2000, 10_000
+DELIVERY, LEAST_LEFT = 10.0, 5.0
 LARGEST_PROGRESS = 16 << 20
 TOLD = "bench.txt"
 EQUAL_LINE, AGAIN_LINE = "equal", "to run again"
@@ -52,6 +53,12 @@ class Unfinished(Refused):
     pass
 
 
+def _finished(verdicts: Sequence[Verdict | Missing], root: Path) -> None:
+    late = sum(each.is_waiting for each in verdicts)
+    if late:
+        raise Unfinished(root, 0, f"{late} proofs are waiting, give the same command again to go on")
+
+
 def _is_inside(path: Path, folder: Path) -> bool:
     return path.resolve().is_relative_to(folder.resolve())
 
@@ -71,11 +78,11 @@ class Trapper:
         self.seed, self.wanted, self.end = seed, faults, time.monotonic() + within
         self.batch = folder.batch()
 
-    def _left(self, most: float = float("inf")) -> float:
-        left = self.end - time.monotonic()
+    def _left(self) -> float:
+        left = self.end - DELIVERY - time.monotonic()
         if left < LEAST_LEFT:
-            raise Unfinished(self.folder.root, 0, "the time is over, give the same command again to go on")
-        return min(left, most)
+            raise Late(self.folder.root)
+        return left
 
     def run(self, copy: Path, answer: Path) -> Trapped:
         workshop = answer.with_name(f"{answer.name}.work")
@@ -87,8 +94,10 @@ class Trapper:
         progress = self._progress(workshop / "progress.json")
         if not progress["proved"]:
             missing = self.folder.missing(self.prover, self._left(), has_faults=False)
-            if missing:
-                raise Refused(self.folder.root, 0, f"not proved, {missing[0].name}: {missing[0].cause}")
+            refused = [each for each in missing if not each.is_waiting]
+            if refused:
+                raise Refused(self.folder.root, 0, f"not proved, {refused[0].name}: {refused[0].cause}")
+            _finished(missing, self.folder.root)
             progress["proved"] = True
             write_whole(workshop / "progress.json", as_json(progress))
         tree = self.folder.tree
@@ -97,8 +106,9 @@ class Trapper:
         scratch = Scratch(workshop / "tree", tree, self.seed)
         names = [written[place].name for place in self.batch.places]
         trapped = self._settled(scratch, planter.every(), names, progress, workshop / "progress.json")
-        self._deliver(scratch, trapped, names, copy)
+        partial = self._partial(scratch, trapped, names, copy)
         write_whole(answer, as_json(trap_document(trapped)))
+        os.rename(partial, copy)
         shutil.rmtree(workshop)
         return trapped
 
@@ -169,8 +179,8 @@ class Trapper:
         return self._typed(scratch, kept, fault)
 
     def _verdicts(self, scratch: Scratch, names: Sequence[str], modes: Sequence[str] = MODES, cases: int = PROBE_CASES) -> list[Verdict]:
-        found = self.prover.prove(scratch.root, names, self._left(PROBE_SECONDS), modes, cases)
-        self._left()
+        found = self.prover.prove(scratch.root, names, self._left(), modes, cases)
+        _finished(found, self.folder.root)
         return found
 
     def _is_refused(self, scratch: Scratch, fault: Fault) -> bool:
@@ -203,9 +213,7 @@ class Trapper:
     def _judged(self, scratch: Scratch, faults: list[Fault], names: list[str]) -> Trapped:
         scratch.plant(faults)
         verdicts = self.prover.prove(scratch.root, names, self._left())
-        late = [verdict for verdict in verdicts if verdict.word == "WAITING"]
-        if late:
-            raise Unfinished(self.folder.root, 0, f"{len(late)} proofs are waiting, give the same command again to go on")
+        _finished(verdicts, self.folder.root)
         refused = [verdict for verdict in verdicts if not verdict.is_equal]
         planted = tuple(Planted(fault, tuple(each for each in refused if each.name in fault.touched)) for fault in faults)
         strange = {each.name for each in refused} - {name for fault in faults for name in fault.touched}
@@ -215,7 +223,7 @@ class Trapper:
         others = sorted(set(names) - seen, key=lambda name: hashlib.sha256(f"{self.seed} {name}".encode()).digest())
         return Trapped(self.batch.name, self.seed, planted, tuple(sorted(seen | set(others[: len(seen)]))))
 
-    def _deliver(self, scratch: Scratch, trapped: Trapped, names: list[str], copy: Path) -> None:
+    def _partial(self, scratch: Scratch, trapped: Trapped, names: list[str], copy: Path) -> Path:
         partial = copy.with_name(f"{copy.name}.partial")
         if partial.exists():
             shutil.rmtree(partial)
@@ -230,7 +238,7 @@ class Trapper:
         write_whole(partial / TOLD, "".join(rows))
         for path in _deepest_first(partial):
             os.utime(path, (STAMP, STAMP))
-        os.rename(partial, copy)
+        return partial
 
 
 def _deepest_first(root: Path) -> Iterator[Path]:

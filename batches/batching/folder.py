@@ -4,7 +4,7 @@ import os
 import shutil
 import time
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +38,7 @@ class Missing:
     place: Place | None
     name: str
     cause: str
+    is_waiting: bool = False
 
 
 def page_name(place: Place) -> str:
@@ -126,14 +127,15 @@ class Folder:
         asked = [name for name in names if not only or name in only]
         silent = [Missing(place, name, NOT_ASKED) for name, place in names.items() if name not in asked]
         unproven = _unproven(prover, tree.root, asked, within - (time.monotonic() - started), has_faults)
-        return found + refused + silent + [Missing(names.get(name), name, cause) for name, cause in unproven]
+        return found + refused + silent + [replace(each, place=names.get(each.name)) for each in unproven]
 
 
-def _causes(verdicts: list[Verdict]) -> list[tuple[str, str]]:
-    return [(each.name, f"{each.mode} {each.word} {'; '.join(each.reasons[:3])}".rstrip()) for each in verdicts if not each.is_equal]
+def _causes(verdicts: list[Verdict]) -> list[Missing]:
+    refused = [each for each in verdicts if not each.is_equal]
+    return [Missing(None, each.name, f"{each.mode} {each.word} {'; '.join(each.reasons[:3])}".rstrip(), each.is_waiting) for each in refused]
 
 
-def _unproven(prover: Prover, tree: Path, names: list[str], within: float, has_faults: bool) -> list[tuple[str, str]]:
+def _unproven(prover: Prover, tree: Path, names: list[str], within: float, has_faults: bool) -> list[Missing]:
     if not names:
         return []
     started = time.monotonic()
@@ -141,13 +143,13 @@ def _unproven(prover: Prover, tree: Path, names: list[str], within: float, has_f
     if not has_faults:
         return found
     if found:
-        return [*found, ("", FAULTS_LATER)]
+        return [*found, Missing(None, "", FAULTS_LATER)]
     found = _causes(prover.mutants(tree, names, max(1.0, within - (time.monotonic() - started))))
-    known = {name for name, _ in found}
+    known = {each.name for each in found}
     for row in prover.record(tree, names):
         name, _, cause = row.partition(": ")
         if name not in names:
             raise Refused(prover.program, 0, f"record names {name}, which nobody asked for")
         if name not in known:
-            found.append((name, f"evidence not written: {cause}"))
+            found.append(Missing(None, name, f"evidence not written: {cause}"))
     return found

@@ -12,5 +12,10 @@ class Rejected(Refused):
     pass
 
 
+class Late(Refused):
+    def __init__(self, place: Path | str, cause: str = "the time is over") -> None:
+        super().__init__(place, 0, f"{cause}, give the same command again to go on")
+
+
 class Misused(Exception):
     pass

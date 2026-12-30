@@ -125,31 +125,3 @@ With a ROM of your own and a folder of states, `prove` runs both. `equal` holds 
 2. A type or a sign that is false both in the C and in its prototype.
 3. The cost in cycles, an interruption, and what a write to the hardware does. Only the order, the size and the value of these writes are compared.
 4. A case that the C adds on a constant that the original does not hold, as `if (skill == 0x1f5)`: the values played come from the original. Look for each constant of the C in the instructions.
-
-## Batches
-
-`batches/run.py` cuts the game into groups of consecutive functions, and prepares for each group a folder with the tree of the game in C and one page per function. `--help` lists every command.
-
-```bash
-dqmj1-map images eur.nds images
-export PLAYDQMJ1_IMAGES=$PWD/images
-python3 batches/run.py batches
-python3 batches/run.py batch pilot --at pilot --tree ../playdqmj1-decomp
-```
-
-`batch --resume` proves the group again and exits with status 0 only when every function of the group is judged and equal: with `--only`, the functions left aside are named. Functions without origin that enter no group are counted by module, with the functions of the groups that call them.
-
-`trap` copies a proved group for a reviewer, with two or three planted faults, and writes the answer to a file apart, with the addresses where the ARM shows each fault:
-
-```bash
-python3 batches/run.py trap --at pilot --copy review \
-  --answer answers/pilot.json --seed 7
-```
-
-The seed draws the faults of two families that the bench does not see: a result too narrow with a false justification, and a wrong sign in a prototype. A result that a field of the same name, a function of the same family or a value that the C returns contradicts is left, and so is one for which the lines of the tree give no reason. No bound is planted: one that hides a wrong constant always contradicts the C beside it. When fewer than two faults stay hidden, a constant or an order that the bench refuses is planted, and `bench.txt` calls its function `to run again`. A group that has fewer than two faults is refused. The copy is compiled before it is delivered. `--within` holds the whole command, from 40 seconds, and the same command goes on with what was proved.
-
-The tests need `make`, `binutils` and `gcc` for `arm-none-eabi`, and are skipped without them, except in the CI:
-
-```bash
-python3 -m unittest discover -s batches/tests -t batches
-```

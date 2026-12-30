@@ -264,7 +264,7 @@ class FaultTest(PlayBench):
             ("frozen", 1005, "frame 1005 and 2 more asked"), ("closed", 1005, "closed its output"),
             ("blind", 1005, "held: unreadable reply|await .*: unreadable reply"),
             ("chatter", 1005, "nobody asked for"), ("farewell", 1005, "status 4"),
-            ("protocol", 0, "expected 'READY protocol=2'"), ("stillborn", 0, "no such library"),
+            ("protocol", 0, "expected 'READY protocol=3'"), ("stillborn", 0, "no such library"),
             ("deaf", 1000, "the memory does not hold it"), ("partial", 1000, "3 bytes stored of 4"),
             ("endless", 1005, "endless reply"),
             ("ahead", 1005, "an instant at frame 1007, out of 1005 to 1005"),

@@ -12,9 +12,10 @@ from pathlib import Path
 from typing import Self
 
 from player.errors import EmulatorFault
+from player.pace import Turn, Unended
 from player.scene import KEYS
 
-PROTOCOL = 2
+PROTOCOL = 3
 READY = f"READY protocol={PROTOCOL}"
 SECONDS_TO_START = 30.0
 SECONDS_PER_ORDER = 30.0
@@ -25,6 +26,11 @@ LONGEST_READ = 1 << 20
 LONGEST_WRITE = 16 << 10
 SHOWN_ERRORS = 500
 HELD = re.compile(r"(rest|point)=(?:none|(\d{1,10}):([0-9a-f]{8}):([0-9a-f]{8}))")
+NUMBER = r"\d{1,16}"
+TURNS = re.compile(
+    rf"count=({NUMBER}) dropped=({NUMBER}) open=({NUMBER}(?::{NUMBER}){{2}})"
+    rf"((?: {NUMBER}(?::{NUMBER}){{4}})*)"
+)
 PICTURE_BYTES = 256 * 384 * 3
 
 
@@ -155,6 +161,20 @@ class Emulator:
                 told = f"an instant at frame {one.frame}, out of {since} to {self.frame}"
                 raise self._fault(order, told)
         return found
+
+    def turns(self, since: int) -> tuple[list[Turn], Unended]:
+        found = TURNS.fullmatch(self.ask("turns"))
+        if not found:
+            raise self._fault("turns", "unreadable reply")
+        count, dropped, unended, told = found.groups()
+        turns = [Turn(*map(int, one.split(":"))) for one in told.split()]
+        if int(dropped) or int(count) != len(turns):
+            raise self._fault("turns", f"{count} turns, {dropped} dropped, {len(turns)} told")
+        last = Unended(*map(int, unended.split(":")))
+        frames = [since, *(one.frame for one in turns), self.frame]
+        if frames != sorted(frames) or last.frame != self.frame:
+            raise self._fault("turns", f"a turn out of the frames {since} to {self.frame}")
+        return turns, last
 
     def _field(self, reply: str, name: str) -> int:
         found = re.search(rf"(?:^| ){name}=(\d{{1,16}})(?: |$)", reply)

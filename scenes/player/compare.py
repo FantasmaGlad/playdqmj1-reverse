@@ -9,12 +9,13 @@ from player.built import Built
 from player.cartridge import Cartridge
 from player.emulator import Emulator
 from player.function import Function
+from player.pace import Behind, Pace, behind, load_pace
 from player.rules import Finding, Rules
 from player.scene import Scene
 from player.session import EPILOGUE, Checkpoint, live_objects, read_word, walk
 
 MOST_LATE = 2
-EQUAL, DIVERGES, MUTE = "equal", "DIVERGES", "MUTE"
+EQUAL, DIVERGES, SLOWER, MUTE = "equal", "DIVERGES", "SLOWER", "MUTE"
 
 
 @dataclass
@@ -29,12 +30,19 @@ class Comparison:
     kinds: Counter[str] = field(default_factory=Counter)
     late: list[int] = field(default_factory=list)
     rested_alone: int = 0
+    paces: tuple[Pace, Pace] = field(default_factory=lambda: (Pace(), Pace()))
 
     @property
     def verdict(self) -> str:
         if self.diverging:
             return DIVERGES
+        if self.behind:
+            return SLOWER
         return MUTE if self.mute else EQUAL
+
+    @property
+    def behind(self) -> Behind | None:
+        return behind(*self.paces)
 
 
 def _objects(scene: Scene, left: Checkpoint, right: Checkpoint) -> list[Finding]:
@@ -61,11 +69,21 @@ def judge(scene: Scene, rules: Rules, left: Checkpoint, right: Checkpoint) -> li
     return findings + _objects(scene, left, right) + rules.memory(left, right)
 
 
+def _follow(paces: Sequence[Pace], pair: Sequence[Emulator], since: int) -> int:
+    for pace, emulator in zip(paces, pair):
+        pace.add(*emulator.turns(since))
+    return pair[0].frame
+
+
 def play(
     scene: Scene, rules: Rules, pair: Sequence[Emulator], cartridges: Sequence[Cartridge]
 ) -> Comparison:
-    result = Comparison(scene)
+    result, order = Comparison(scene), load_pace().order()
+    for emulator in pair:
+        emulator.ask(order)
+    seen = pair[0].frame
     for found in walk(scene, pair, cartridges, (*scene.steps, EPILOGUE)):
+        seen = _follow(result.paces, pair, seen)
         if not found:
             continue
         left, right = found
@@ -79,6 +97,8 @@ def play(
         findings = judge(scene, rules, left, right)
         if findings:
             result.diverging.append((left.index, left.frame, findings))
+    if not all(one.turns for one in result.paces):
+        result.mute.append("the main loop of the game never ended a turn")
     if not scene.steps or not scene.steps[-1].record:
         result.mute.append("the scene does not record its last frame")
     live = live_objects(scene, result.modules)

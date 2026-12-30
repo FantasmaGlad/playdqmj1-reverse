@@ -32,6 +32,7 @@ class Console:
         self.regions: dict[str, bytearray] = {}
         self.frame, self.keys, self.touched = 0, 0, 0
         self.watching = False
+        self.turns, self.elapsed, self.lost, self.paced = [], 0, 0, False
         self.due: dict[str, int] = {}
         self.held: dict[str, tuple[int, dict[str, bytes]]] = {}
         self.orders = (directory / "orders").open("a")
@@ -128,6 +129,7 @@ class Console:
             struct.pack_into("<I", main, SCORE, score)
             struct.pack_into("<I", main, TICKS, self.frame ^ self.broken("ticks"))
             self.hold()
+            self.turn()
         if self.fault["kind"] == "reload" and self.frame >= self.fault["frame"]:
             self.load_overlay()
         if self.broken("memory"):
@@ -139,6 +141,31 @@ class Console:
         if self.broken("graft"):
             main[FUNCTION:FUNCTION + 4] = self.rom_word(FUNCTION)
         return f"OK frame={self.frame + self.broken('frame')}"
+
+    def turn(self) -> None:
+        kind, start = self.fault["kind"], self.fault["frame"]
+        self.elapsed += not self.broken("stopped")
+        if kind == "loopless" or self.broken("hung") or self.broken("stopped"):
+            return
+        late = {"lost": self.faulty, "both-lose": True, "one-lost": not self.faulty,
+                "shifted": True}.get(kind, False)
+        due = start + 4 * (kind == "shifted" and self.faulty)
+        losing = late and self.frame >= due and not self.lost
+        if self.elapsed < 2 + losing:
+            return
+        self.lost += losing
+        since = 100_000 + 200_000 * self.broken("slow")
+        self.turns.append(f"{self.frame}:2:{self.elapsed}:{2 * losing}:{since}")
+        self.elapsed = 0
+
+    def told_turns(self) -> str:
+        turns, self.turns = self.turns, []
+        if not self.paced or self.broken("untold"):
+            return "OK count=0"
+        dropped, more = int(self.broken("overrun")), int(self.broken("miscounted"))
+        frame = self.frame + self.broken("astray")
+        head = f"OK count={len(turns) + more} dropped={dropped} open={frame}:2:{self.elapsed}"
+        return " ".join([head, *turns])
 
     def rom_word(self, at: int) -> bytes:
         return bytes(self.rom[word(self.rom, 0x20) + at:][:4])
@@ -185,6 +212,9 @@ class Console:
         if order in ("touch", "release"):
             self.touched = sum(map(int, words))
             return "OK"
+        if order == "pace":
+            self.paced = words == ["0209a348", "0209a754"]
+            return "OK"
         if order == "trace":
             self.watching = True
             return "OK"
@@ -195,7 +225,8 @@ class Console:
         if order == "info":
             return f"OK frame={self.frame} save=512"
         actions = {"patch": self.patch, "boot": self.boot, "step": self.step, "read": self.read,
-                   "write": self.write, "picture": self.picture, "writes": self.writes}
+                   "write": self.write, "picture": self.picture, "writes": self.writes,
+                   "turns": self.told_turns}
         return actions[order](*words)
 
 
@@ -206,7 +237,7 @@ def main() -> None:
     elif console.fault["kind"] == "stillborn":
         sys.exit("no such library")
     else:
-        print("READY protocol=2", flush=True)
+        print("READY protocol=3", flush=True)
     for line in sys.stdin:
         if line == "quit\n":
             print("BYE", flush=True)

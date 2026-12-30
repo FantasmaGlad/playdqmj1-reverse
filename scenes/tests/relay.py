@@ -7,6 +7,14 @@ from pathlib import Path
 MAIN_WORD, MAIN_READ = 0x300000, 1 << 20
 
 
+def losing(reply: str) -> str:
+    head, last = reply.rsplit(" ", 1)
+    if "=" in last:
+        return reply
+    frame, wanted, elapsed, rest = last.split(":", 3)
+    return f"{head} {frame}:{wanted}:{int(elapsed) + 1}:{rest}"
+
+
 def altered(kind: str, order: str, reply: str) -> str:
     if kind == "picture" and order == "picture":
         return reply[:-1] + ("0" if reply[-1] != "0" else "1")
@@ -14,6 +22,8 @@ def altered(kind: str, order: str, reply: str) -> str:
         return reply[:-1] + ("0" if reply[-1] != "0" else "1")
     if kind == "mute" and order.startswith("read itcm") and order.endswith(" 4"):
         return "OK 00000000"
+    if kind == "lost" and order == "turns":
+        return losing(reply)
     return reply
 
 

@@ -186,7 +186,7 @@ fn the_functions_without_origin_are_counted() -> TestResult {
         let (game, unsettled) = relocate::unwritten(&chart, &modules, &BTreeMap::new());
         (game.len(), unsettled.len())
     };
-    assert_eq!(count(Module::Arm9), (1_087, 452));
+    assert_eq!(count(Module::Arm9), (1_093, 352));
     assert_eq!(count(Module::Overlay0), (1_770, 100));
     assert_eq!(count(Module::Overlay1), (1_693, 0));
     assert_eq!(count(Module::Overlay2), (134, 353));

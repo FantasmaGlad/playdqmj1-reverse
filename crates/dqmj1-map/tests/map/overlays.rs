@@ -5,11 +5,11 @@ use crate::check::{Sample, function, place, span, unknown};
 use crate::evidence::{BENCH, note};
 use crate::support::{Scratch, TestResult};
 
-fn overlay_note(address: u32, evidence: &str) -> String {
+pub fn overlay_note(address: u32, evidence: &str) -> String {
     note(address, "function", "game", evidence)
 }
 
-fn check_overlay(name: &str, change: impl FnOnce(&mut Sample)) -> TestResult<String> {
+pub fn check_overlay(name: &str, change: impl FnOnce(&mut Sample)) -> TestResult<String> {
     let mut sample = Sample::new();
     change(&mut sample);
     let scratch = Scratch::new(name)?;

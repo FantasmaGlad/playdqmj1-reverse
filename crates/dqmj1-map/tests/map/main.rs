@@ -26,4 +26,5 @@ mod split;
 mod status;
 mod support;
 mod survey;
+mod table_words;
 mod tables;

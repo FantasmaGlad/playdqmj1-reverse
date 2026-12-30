@@ -543,6 +543,11 @@ fn a_numbered_name_is_an_entry_of_its_table() -> TestResult {
             "the table holds no entry 8",
         ),
         (
+            "entry-of-the-next-table",
+            vec![entry("4", "4", "0x02000080")],
+            "note condition_4: the table holds no entry 4",
+        ),
+        (
             "entry-huge",
             vec![entry("4000000000", "4000000000", "0x02000080")],
             "the table holds no entry 4000000000",

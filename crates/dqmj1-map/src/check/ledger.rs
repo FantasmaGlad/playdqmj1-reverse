@@ -147,15 +147,6 @@ impl<'a> Ledger<'a> {
         facts.is_some_and(|facts| self.bodies.get(facts.signature.as_str()) == Some(&1))
     }
 
-    pub fn holds_word(&self, key: Key) -> bool {
-        let facts = self.charted.get(&key.0);
-        key.1.is_multiple_of(4)
-            && facts.is_some_and(|facts| {
-                let mut spans = facts.data.iter();
-                spans.any(|span| span.address <= key.1 && key.1.saturating_add(4) <= span.end())
-            })
-    }
-
     pub fn holds_entry(&self, table: Key, word: Key) -> bool {
         let facts = self.charted.get(&table.0);
         table.0 == word.0

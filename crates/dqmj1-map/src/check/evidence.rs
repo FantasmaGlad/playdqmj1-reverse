@@ -150,12 +150,14 @@ fn table_entry(ledger: &Ledger<'_>, note: &Note) -> Result<Option<Key>, String> 
             "its summary gives the number {number}, its name another"
         ));
     }
-    let entry = number
+    held_entry(ledger, *table, number).map(Some)
+}
+
+fn held_entry(ledger: &Ledger<'_>, table: Key, number: u32) -> Result<Key, String> {
+    number
         .checked_mul(WORD)
-        .and_then(|offset| table.1.checked_add(offset));
-    entry
+        .and_then(|offset| table.1.checked_add(offset))
         .map(|address| (table.0, address))
-        .filter(|entry| ledger.holds_word(*entry))
-        .map(Some)
+        .filter(|entry| ledger.holds_entry(table, *entry))
         .ok_or_else(|| format!("the table holds no entry {number}"))
 }

@@ -154,6 +154,9 @@ fn table_entry(ledger: &Ledger<'_>, note: &Note) -> Result<Option<Key>, String> 
 }
 
 fn held_entry(ledger: &Ledger<'_>, table: Key, number: u32) -> Result<Key, String> {
+    if !ledger.starts_data(table) {
+        return Err(format!("no table starts at {:#010x}", table.1));
+    }
     number
         .checked_mul(WORD)
         .and_then(|offset| table.1.checked_add(offset))

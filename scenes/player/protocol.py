@@ -42,11 +42,21 @@ once it has started
                                   then for each a space and
                                   <source>:<frame>:<address>:<size>:<value>:<pc>:<lr>
                                   where the source is arm9, dma9 or arm7
+  pace <elapsed> <wanted>         watches the main loop by two words of the main memory: the
+                                  refreshes since its last turn, raised by the interrupt of the
+                                  refresh, and those that a turn takes. A turn ends when the ARM9
+                                  writes 0 in the first out of an interrupt, after it has read it
+                                  there; it has done its work at the first of these reads
+  turns                           gives the turns ended and forgets them: count=<turns>
+                                  dropped=<turns> open=<frame>:<wanted>:<elapsed>, as they are now,
+                                  then for each a space and
+                                  <frame>:<wanted>:<elapsed>:<elapsed, its work done>:<cycles of
+                                  33.5 MHz from the last refresh counted to there>
   quit                            leaves
 
 regions: main, 4 MiB at 0x02000000; itcm, 32 KiB at 0x01ff8000; dtcm, 16 KiB at 0x027e0000;
 save, the memory of the cartridge; and the same names after rest- or point-, to read what was
-held. The numbers of trace, writes and held, frames, counts and sizes apart, have eight lower
-case digits. The client writes at most 16 KiB at a time, and never sends
-an order before the answer to the one before.
+held. The numbers of trace, writes, pace and held, frames, counts and sizes apart, have eight
+lower case digits; those of turns are decimal. The client writes at most 16 KiB at a time, and
+never sends an order before the answer to the one before.
 """

@@ -1,0 +1,7 @@
+{
+  "schema": 1,
+  "elapsed": {"address": "0x0209a348",
+    "proof": "Refreshes of the screens since the main loop ended its last turn: raised by one by 0x0203de04, which 0x0203deac gives to the interrupt of the refresh, and set to 0 by 0x0203de94, in the last function that waits in the loop of 0x02000c2c. That function, 0x0203de34, keeps the count of the turn in 0x0209a75c just before."},
+  "wanted": {"address": "0x0209a754",
+    "proof": "Refreshes that a turn of the main loop takes: 0x0203de34 compares it with the count at 0x0203de48, and waits for a refresh with 0x02008a30 while the count is under it. Changed by 0x0203e5c0."}
+}

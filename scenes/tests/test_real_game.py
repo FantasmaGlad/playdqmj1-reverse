@@ -49,6 +49,7 @@ class RealGameTest(unittest.TestCase):
             with self.subTest(path.stem):
                 code, told, errors = self.compare(path)
                 self.assertEqual((code, told.get("verdict"), errors), (0, "equal", ""))
+                self.assertGreater(told["pace"]["original"]["turns"], 0)
 
     def test_two_passages_of_the_original_are_identical(self):
         code, told, _ = self.run_cli("repeat", BATTLE)
@@ -60,6 +61,11 @@ class RealGameTest(unittest.TestCase):
             first = told["divergences"][0]
             self.assertEqual((code, first["checkpoint"]), (1, 30))
             self.assertEqual([one["what"] for one in first["findings"]], [found])
+
+    def test_a_picture_lost_more_is_seen(self):
+        code, told, _ = self.relayed("lost")
+        self.assertEqual((code, told["verdict"], told["divergences"]), (1, "SLOWER", []))
+        self.assertGreater(told["behind"]["frame"], 0)
 
     def test_silent_counters_and_a_fallen_emulator_are_seen(self):
         code, told, _ = self.relayed("mute")

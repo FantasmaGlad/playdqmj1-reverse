@@ -7,30 +7,35 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from batching.csource import bodies_of
-from batching.faults import DOMAINS, INFEASIBLE, JUSTIFICATIONS, RANGES, Fault
+from batching.faults import DOMAINS, JUSTIFICATIONS, RANGES, Fault
 from batching.files import read_text
 from batching.headers import blanked
+from batching.records import Records
 from batching.tree import Tree
 
 SEPARATOR = " : "
-DOMAIN, OUTCOME = "domain", "outcome"
-KINDS = {DOMAINS: DOMAIN, INFEASIBLE: OUTCOME}
-MOST = 6
+DOMAIN, RESULT = "domain", "result"
 NUMBERS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve")
 NUMBER = re.compile(rf"\b(?:\d+|{'|'.join(NUMBERS)})\b")
 WIDTH = re.compile(r"\b(?:byte|half-word|word)\b")
 WIDTHS = {"u8": "byte", "s8": "byte", "u16": "half-word", "s16": "half-word"}
+WORD = re.compile(r"[A-Za-z_]\w*")
+LINKS = frozenset(("against", "at", "by", "for", "from", "in", "is", "of", "on", "the", "to", "with"))
 
 
 @dataclass(frozen=True)
 class Reason:
     kind: str
-    key: str
+    key: tuple[str, ...]
     text: str
 
 
-def _kind(path: Path, key: str) -> str:
-    return KINDS.get(path) or key.partition(" ")[0]
+def _single(word: str) -> str:
+    return word.lower().removesuffix("s")
+
+
+def _parts(name: str) -> set[str]:
+    return {_single(part) for part in name.split("_") if part.isalpha()} - LINKS
 
 
 def _value(text: str) -> int:
@@ -48,37 +53,79 @@ def _moved(text: str, before: int, after: int) -> str:
     return NUMBER.sub(move, text)
 
 
+def _renamed(text: str, old: str, new: str) -> str:
+    return re.sub(rf"\b{re.escape(old)}s?\b", new, text)
+
+
 class Reasons:
     def __init__(self, tree: Tree, seed: int) -> None:
-        self.seed, self.known = seed, list[Reason]()
-        for path in (DOMAINS, INFEASIBLE, JUSTIFICATIONS, RANGES):
+        self.tree, self.seed, self.records = tree, seed, Records(tree)
+        self.known: list[Reason] = []
+        for path in (DOMAINS, JUSTIFICATIONS, RANGES):
             for row in read_text(tree.root / path).splitlines():
                 key, _, text = row.partition(SEPARATOR)
-                self.known.append(Reason(_kind(path, key), key, text))
+                words = tuple(key.split())
+                self.known.append(Reason(DOMAIN if path == DOMAINS else words[0], words, text))
         self.words: dict[str, set[str]] = defaultdict(set)
         for name in tree.files():
             if name.suffix == ".c":
                 text = read_text(tree.root / name)
                 for body in bodies_of(name, text):
-                    self.words[body.name] |= set(re.findall(r"[A-Za-z_]\w*", blanked(text)[body.start : body.end]))
+                    self.words[body.name] |= set(WORD.findall(blanked(text)[body.start : body.end]))
+        self.every_word = set().union(*self.words.values())
 
-    def reason(self, fault: Fault, path: Path, key: str) -> str | None:
-        kind = _kind(path, key)
-        found = [each for each in self.known if each.kind == kind and self._can_move(each, key)]
-        if not found:
-            return None
-        nearest = min(found, key=lambda each: self._distance(each, fault.function, key))
-        if kind == DOMAIN:
-            return _moved(nearest.text, int(nearest.key.split()[MOST], 0), int(key.split()[MOST], 0))
-        width = WIDTHS.get(fault.edits[0].new)
-        return WIDTH.sub(width, nearest.text) if kind != OUTCOME and width is not None else nearest.text
+    def reason(self, fault: Fault) -> str | None:
+        path, key = fault.rows[0]
+        found = self._of_field(fault, tuple(key.split())) if path == DOMAINS else self._of_result(fault)
+        ranked = sorted(set(found), key=lambda text: hashlib.sha256(f"{self.seed} {key} {text}".encode()).digest())
+        return ranked[0] if ranked else None
+
+    def _base(self, word: str) -> int | str:
+        name = word.removeprefix("@")
+        return int(name, 16) if name.startswith("0x") else self.tree.places[name][1] if name in self.tree.places else name
+
+    def _of_field(self, fault: Fault, key: tuple[str, ...]) -> list[str]:
+        base, offset, top = self._base(key[1]), int(key[4], 0), int(key[6])
+        rows = [each for each in self.known if each.kind == DOMAIN and not each.key[1].startswith("@")]
+        for each in rows:
+            first = int(each.key[4], 0)
+            if self._base(each.key[1]) == base and first <= offset < first + int(each.key[5], 0):
+                return []
+        subject, found = self.records.subject(key[1], offset), []
+        for each in rows:
+            told = self.records.named_in(each.key[1], {word.removesuffix("s") for word in WORD.findall(each.text)})
+            if subject is None or told is None:
+                continue
+            text = _renamed(each.text, told.removesuffix("s"), subject)
+            foreign = (set(WORD.findall(text)) & self.every_word) - self.words[fault.function] - set(subject.split())
+            if text != each.text and "0x" not in text and not foreign:
+                found.append(_moved(text, int(each.key[6], 0), top))
+        return found
+
+    def _parameters(self, name: str) -> tuple[str, ...]:
+        declared = self.tree.declarations.get(name)
+        if declared is None or not declared.is_function:
+            return ()
+        inside = declared.text[declared.text.index("(") + 1 : declared.text.rindex(")")]
+        return tuple(WORD.findall(each)[-1] for each in inside.split(",") if len(WORD.findall(each)) > 1)
+
+    def _of_result(self, fault: Fault) -> list[str]:
+        parameters, found = self._parameters(fault.function), []
+        for each in self.known:
+            if each.kind != RESULT or not parameters or self._parameters(each.key[1]) != parameters or "0x" in each.text:
+                continue
+            text = self._told_of(each, fault.function, {_single(word) for word in parameters})
+            if text is not None:
+                found.append(WIDTH.sub(WIDTHS[fault.edits[0].new], text))
+        return found
 
     @staticmethod
-    def _can_move(each: Reason, key: str) -> bool:
-        return "0x" not in each.text or each.key.split()[0] == key.split()[0]
-
-    def _distance(self, each: Reason, function: str, key: str) -> tuple[int, str]:
-        said = set(re.findall(r"[A-Za-z_]\w*", each.text)) - self.words[function]
-        strange = sum(any(word in words for words in self.words.values()) for word in said)
-        shared = len(set(each.key.split()) & set(key.split()))
-        return strange - shared, hashlib.sha256(f"{self.seed} {key} {each.key} {each.text}".encode()).hexdigest()
+    def _told_of(each: Reason, function: str, parameters: set[str]) -> str | None:
+        old, new = _parts(each.key[1]), _parts(function)
+        said = {_single(word) for word in WORD.findall(each.text)}
+        if not (new | parameters) & said:
+            return None
+        left, rest = (old - new - parameters) & said, new - old - parameters
+        if not left:
+            return each.text
+        return _renamed(each.text, left.pop(), rest.pop()) if len(left) == len(rest) == 1 else None

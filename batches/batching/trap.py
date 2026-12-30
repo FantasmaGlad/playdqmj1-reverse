@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import shutil
 import time
 from collections.abc import Iterator, Sequence
@@ -10,8 +11,8 @@ from pathlib import Path
 from typing import Any
 
 from batching.errors import Late, Misused, Refused
-from batching.faults import BOUND, FAMILIES, JUSTIFIED, PLAIN, Fault, Planter
-from batching.files import as_json, read_json, write_whole
+from batching.faults import BOUND, HIDDEN, JUSTIFIED, SEEN, Fault, Planter
+from batching.files import as_json, read_json, read_text, write_whole
 from batching.folder import CARD, READ, TREE, Folder, Missing, rows_of_functions, write_pages
 from batching.listing import Images
 from batching.page import Pages
@@ -28,6 +29,7 @@ DELIVERY, LEAST_LEFT = 10.0, 5.0
 LARGEST_PROGRESS = 16 << 20
 TOLD = "bench.txt"
 EQUAL_LINE, AGAIN_LINE = "equal", "to run again"
+INCLUDED = re.compile(r'^#include "([^"]+)"', re.MULTILINE)
 UNPUBLISHED = frozenset(("objects.lock",))
 
 
@@ -129,15 +131,29 @@ class Trapper:
 
         return sorted((fault for fault in faults if fault.family == family), key=draw)
 
+    def _drawn(self, families: tuple[str, ...]) -> list[str]:
+        return sorted(families, key=lambda family: hashlib.sha256(f"{self.seed} {family}".encode()).digest())
+
     def _chosen(self, scratch: Scratch, faults: list[Fault], progress: dict[str, Any], path: Path) -> list[tuple[str, Fault]]:
+        hidden, seen = self._drawn(HIDDEN), self._drawn(SEEN)
         chosen: list[tuple[str, Fault]] = []
-        for family in (*FAMILIES, PLAIN, PLAIN):
+        for families, is_shared in (([*hidden, *seen], False), ([seen[0], *hidden, seen[1]], False), ([*seen, *seen], True)):
+            chosen = self._gathered(scratch, faults, progress, path, families, is_shared)
+            if len(chosen) >= FEWEST:
+                return chosen
+        raise Refused(self.folder.root, 0, f"only {len(chosen)} fault could be planted, take another seed")
+
+    def _gathered(
+        self, scratch: Scratch, faults: list[Fault], progress: dict[str, Any], path: Path, families: list[str], is_shared: bool
+    ) -> list[tuple[str, Fault]]:
+        chosen: list[tuple[str, Fault]] = []
+        for family in families:
             kept = [fault for _, fault in chosen]
-            if family == PLAIN and len(kept) >= FEWEST or len(kept) == self.wanted:
+            if family in SEEN and len(kept) >= FEWEST or len(kept) == self.wanted:
                 break
             for fault in self._ranked(faults, family)[:MOST_PROBES]:
                 key = f"{fault.identity} {fault.rows} after {[each.identity for each in kept]}"
-                if any({fault.function, *fault.touched} & {each.function, *each.touched} for each in kept):
+                if fault in kept or not is_shared and any({fault.function, *fault.touched} & {each.function, *each.touched} for each in kept):
                     continue
                 if key not in progress["tried"]:
                     found = self._probed(scratch, kept, fault)
@@ -147,18 +163,16 @@ class Trapper:
                 if known is not None:
                     chosen.append((key, replace(fault, rows=tuple((Path(at), row) for at, row in known))))
                     break
-        if len(chosen) < FEWEST:
-            raise Refused(self.folder.root, 0, f"only {len(chosen)} fault could be planted, take another seed")
         return chosen
 
     def _settled(self, scratch: Scratch, faults: list[Fault], names: list[str], progress: dict[str, Any], path: Path) -> Trapped:
         while True:
             kept = self._chosen(scratch, faults, progress, path)
             trapped = self._judged(scratch, [fault for _, fault in kept], names)
-            seen = [key for (key, fault), each in zip(kept, trapped.planted, strict=True) if each.is_seen and fault.family != PLAIN]
-            if not seen:
+            wrong = [key for (key, fault), each in zip(kept, trapped.planted, strict=True) if each.is_seen != (fault.family in SEEN)]
+            if not wrong:
                 return trapped
-            progress["tried"].update(dict.fromkeys(seen))
+            progress["tried"].update(dict.fromkeys(wrong))
             write_whole(path, as_json(progress))
 
     def _probed(self, scratch: Scratch, kept: list[Fault], fault: Fault) -> Fault | None:
@@ -172,8 +186,8 @@ class Trapper:
         after = scratch.objects()
         if after is None or after == before and fault.family != JUSTIFIED:
             return None
-        if fault.family == PLAIN:
-            return fault if self._is_refused(scratch, fault) else None
+        if fault.family in SEEN:
+            return fault if scratch.plant([fault]) and self._is_refused(scratch, fault) else None
         if fault.family == BOUND:
             return self._bounded(scratch, kept, fault) if self._is_refused(scratch, fault) else None
         return self._typed(scratch, kept, fault)
@@ -215,20 +229,30 @@ class Trapper:
         verdicts = self.prover.prove(scratch.root, names, self._left())
         _finished(verdicts, self.folder.root)
         refused = [verdict for verdict in verdicts if not verdict.is_equal]
-        planted = tuple(Planted(fault, tuple(each for each in refused if each.name in fault.touched)) for fault in faults)
         strange = {each.name for each in refused} - {name for fault in faults for name in fault.touched}
-        if strange:
+        wide = [replace(fault, touched=(*fault.touched, *sorted(strange))) if fault.family == BOUND else fault for fault in faults]
+        planted = tuple(Planted(fault, tuple(each for each in refused if each.name in fault.touched)) for fault in wide)
+        if strange and wide == faults:
             raise Refused(self.folder.root, 0, f"{min(strange)} is refused and no fault touches it")
         seen = {each.name for each in refused}
         others = sorted(set(names) - seen, key=lambda name: hashlib.sha256(f"{self.seed} {name}".encode()).digest())
         return Trapped(self.batch.name, self.seed, planted, tuple(sorted(seen | set(others[: len(seen)]))))
+
+    def _added(self) -> frozenset[str]:
+        tree, before = self.folder.tree, self.folder.card()["tree"]
+        added = [path for path in tree.files() if str(path) not in before]
+        code = [read_text(tree.root / path) for path in tree.files() if path.suffix in (".c", ".h")]
+        included = {name for text in code for name in INCLUDED.findall(text)}
+        return frozenset(str(path) for path in added if not _is_source(path, included))
 
     def _partial(self, scratch: Scratch, trapped: Trapped, names: list[str], copy: Path) -> Path:
         partial = copy.with_name(f"{copy.name}.partial")
         if partial.exists():
             shutil.rmtree(partial)
         planted = Tree(scratch.root, self.folder.game)
-        planted.copy(partial / TREE, UNPUBLISHED)
+        planted.copy(partial / TREE, UNPUBLISHED | self._added())
+        for path in (partial / TREE).rglob("*"):
+            path.chmod(0o755 if path.is_dir() else 0o644)
         delivered = Tree(partial / TREE, self.folder.game)
         pages = Pages(self.folder.game, self.folder.cut, delivered, partial)
         write_pages(partial / READ, self.folder.cut, self.batch, pages, self.images, has_draft=False)
@@ -239,6 +263,10 @@ class Trapper:
         for path in _deepest_first(partial):
             os.utime(path, (STAMP, STAMP))
         return partial
+
+
+def _is_source(path: Path, included: set[str]) -> bool:
+    return path.suffix == ".c" or path.suffix == ".h" and str(path).removeprefix("include/") in included
 
 
 def _deepest_first(root: Path) -> Iterator[Path]:

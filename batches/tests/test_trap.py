@@ -6,18 +6,15 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from batching.csource import Edit, bodies_of, constants_in, with_helpers
+from batching.csource import bodies_of, constants_in, orders_in, with_helpers
 from batching.cut import cut_of
 from batching.errors import Late, Misused, Refused
-from batching.faults import DOMAINS as DOMAINS_LIST
-from batching.faults import INFEASIBLE as INFEASIBLE_LIST
-from batching.faults import JUSTIFICATIONS, Fault, loaded_at
+from batching.faults import Fault, Planter, loaded_at
 from batching.folder import Folder
 from batching.gamemap import Function
 from batching.listing import Images, Line, Listing
 from batching.prover import Verdict
-from batching.reasons import Reasons
-from batching.scratch import outcomes_to_excuse, refusals_of
+from batching.scratch import Scratch, outcomes_to_excuse, refusals_of
 from batching.trap import Trapped, Trapper, Unfinished
 from batching.tree import Tree
 from tests.needs import tools_only
@@ -25,14 +22,17 @@ from tests.sample import RETURN, Sample
 
 ARM9, START, FIELDS = 0x02000000, 0x02184B40, 0x02100000
 LOADED, COMPARED = 0xE5D10000, 0xE3500032
-DOMAINS = "* 0x02100000 0x1 1 0x0 1 60 : a count stops at 60\n* @0x02100010 4 8 0x2 1 7 : a battle holds eight fighters\n"
+DOMAINS = "* @0x02100010 4 8 0x2 1 7 : a battle holds eight fighters\n* gauge 1 1 0 1 60 : the only writers of the gauge stop at 60\n"
 INFEASIBLE = "two 0x02184b50 passed : stunned is not zero at 0x2184b4c\nzoom 0x02000000 taken : aid is never below zero\n"
 JUSTIFIED = """result aid : the amount is a byte and is given back untouched
+result give_back : every caller of give keeps a byte and nothing above it
 result zoom : power only holds a half-word
 strict two battle+0x8 0x02184b50 : the name goes to the text buffer
 """
 HEADER = """#include "types.h"
 extern u8 table[8];
+extern u8 gauge;
+u32 give_back(int a);
 s16 give(int a);
 u16 count(u8 a);
 int one(int a);
@@ -44,7 +44,7 @@ TWO = '#include "game.h"\nint two(int a)\n{\n\treturn give(a) < 0 ? 1 : give(a) 
 THREE = '#include "game.h"\nint three(int a)\n{\n\treturn count(a) / 3;\n}\n'
 NEVER = [f"never seen: {START + 4:#010x} taken", f"comparisons never seen at equality: {START + 4:#010x}"]
 BOUND_RULES = [
-    {"name": "one", "path": "battle/one.c", "in": r"== 51", "hidden": r"(?m)^one 0x02100000 .* 49 : ", "verdict": "DIVERGES"},
+    {"name": "one", "path": "battle/one.c", "in": r"== 51", "hidden": r"(?m)^\* table 1 1 0 1 49 : ", "verdict": "DIVERGES"},
     {"name": "one", "path": "battle/one.c", "in": r"== 51", "hidden": r"one 0x02184b44 taken : ", "verdict": "PARTIAL", "reasons": NEVER},
 ]
 REFUSALS = [
@@ -100,38 +100,19 @@ class Sources(unittest.TestCase):
         self.assertEqual([body.name for body in found], ["deep", "aid", "one"])
         self.assertEqual([each.text for body in found for each in constants_in(body, text)], ["3", "7"])
 
+    def orders(self, line: str) -> list[str]:
+        text = f"int one(int a, int b)\n{{\n\t{line}\n}}\n"
+        return [each.sign for body in bodies_of(Path("one.c"), text) for each in orders_in(body, text)]
 
-class Wording(unittest.TestCase):
-    def said(self, function: str, new: str, path: Path, key: str, seed: int = 1) -> str | None:
-        sample = Sample(self)
-        sample.function("arm9", ARM9)
-        body = "int {0}(int {1})\n{{\n\treturn {1};\n}}\n".format
-        lists = {"domains.txt": DOMAINS, "infeasible.txt": INFEASIBLE, "justified.txt": JUSTIFIED}
-        files = {"battle/a.c": body("zoom", "power") + body("other", "aid") + body("one", "a")}
-        tree = sample.plant_tree({}, files | {f"rom/eur/{name}": text for name, text in lists.items()})
-        fault = Fault("any", function, "", (Edit(Path("battle/a.c"), 0, "", new),))
-        return Reasons(tree, seed).reason(fault, path, key)
+    def test_an_order_is_read_apart_from_shifts_and_arrows(self) -> None:
+        self.assertEqual(self.orders("return a < b || a >= 3 || p->c > b || f(a) <= b;"), ["<", ">=", ">", "<="])
+        self.assertEqual(self.orders("return a << 2 | a >> b | p->c | (a == b);"), [])
 
-    def test_a_width_follows_the_type_that_is_planted(self) -> None:
-        for new, width in (("u8", "byte"), ("u16", "half-word")):
-            for seed in range(4):
-                found = self.said("one", new, JUSTIFICATIONS, "result one", seed)
-                self.assertEqual(found, f"the amount is a {width} and is given back untouched")
-        self.assertEqual(self.said("zoom", "s16", JUSTIFICATIONS, "result zoom"), "power only holds a half-word")
-
-    def test_a_bound_moves_with_the_number_above_it(self) -> None:
-        found = self.said("one", "51", DOMAINS_LIST, "one 0x02100010 0x4 8 0x2 1 7")
-        self.assertEqual(found, "a battle holds eight fighters")
-        found = self.said("one", "51", DOMAINS_LIST, "one @0x02100010 4 8 0x2 1 5")
-        self.assertEqual(found, "a battle holds six fighters")
-
-    def test_an_address_stays_with_its_function(self) -> None:
-        key = "0x02184b50 passed"
-        self.assertEqual(self.said("one", "51", INFEASIBLE_LIST, f"one {key}"), "aid is never below zero")
-        self.assertEqual(self.said("two", "51", INFEASIBLE_LIST, f"two {key}"), "stunned is not zero at 0x2184b4c")
-
-    def test_no_line_of_the_same_kind_gives_no_reason(self) -> None:
-        self.assertIsNone(self.said("one", "u8", JUSTIFICATIONS, "mutants one"))
+    def test_what_the_c_alone_gives_away_is_never_planted(self) -> None:
+        self.assertEqual(self.orders("for (int s = 0; s < 2; s++) a++; return a < COUNT || LAST >= a;"), [])
+        text = "int one(int a)\n{\n\tfor (; a < 2; a++)\n\t\ta++;\n\tif (a == 6)\n\t\treturn element_6;\n\treturn a == 8;\n}\n"
+        body = next(bodies_of(Path("one.c"), text))
+        self.assertEqual([each.text for each in constants_in(body, text)], ["8"])
 
 
 @tools_only
@@ -150,7 +131,7 @@ class Traps(unittest.TestCase):
         sample.function("overlay1", START + 12, calls=[give])
         sample.function("overlay1", START + 20, calls=[count])
         symbols = {
-            "arm9": [("give", ARM9), ("count", ARM9 + 2052), ("table", FIELDS)],
+            "arm9": [("give", ARM9), ("count", ARM9 + 2052), ("table", FIELDS), ("gauge", FIELDS + 0x100)],
             "overlay1": [("one", START), ("two", START + 12), ("three", START + 20)],
         }
         files = {"include/game.h": HEADER, "battle/one.c": ONE, "battle/two.c": TWO, "battle/three.c": THREE}
@@ -177,7 +158,7 @@ class Traps(unittest.TestCase):
         self.assertEqual(trapped.to_run_again, ())
         texts = self.texts()
         self.assertIn("table[a] == 51", texts["tree/battle/one.c"])
-        self.assertRegex(texts["tree/rom/eur/domains.txt"], r"(?m)^one 0x02100000 0x1 1 0x0 1 49 : ")
+        self.assertRegex(texts["tree/rom/eur/domains.txt"], r"(?m)^\* table 1 1 0 1 49 : ")
         self.assertEqual(texts["tree/rom/eur/infeasible.txt"].count("one 0x02184b44 "), 1)
         self.assertRegex(texts["tree/rom/eur/justified.txt"], r"(?m)^result give : ")
         self.assertIn("u16 count(s8 a);", texts["tree/include/game.h"])
@@ -208,8 +189,8 @@ class Traps(unittest.TestCase):
             rows = texts[f"tree/rom/eur/{name}.txt"].splitlines()
             self.assertEqual(rows, sorted(rows))
             planted += sorted(set(rows) - set(before.splitlines()))
-        self.assertEqual(planted[0], "one 0x02100000 0x1 1 0x0 1 49 : a count stops at 49")
-        self.assertRegex(planted[-1], "^result give : (the amount is a (byte|half-word) and is given back untouched|power only holds a (byte|half-word))$")
+        self.assertEqual(planted[0], "* table 1 1 0 1 49 : the only writers of the table stop at 49")
+        self.assertRegex(planted[-1], "^result give : every caller of give keeps a (byte|half-word) and nothing above it$")
         self.assertEqual(len(planted), 3)
         for row in planted:
             words = row.partition(" : ")[2].split()
@@ -220,7 +201,7 @@ class Traps(unittest.TestCase):
     def test_a_list_without_any_reason_receives_no_line(self) -> None:
         for name in ("domains", "infeasible", "justified"):
             self.sample.write(f"folder/tree/rom/eur/{name}.txt", "")
-        self.assertEqual({each.fault.family for each in self.trap().planted}, {"type", "plain"})
+        self.assertEqual({each.fault.family for each in self.trap().planted}, {"type", "constant"})
 
     def test_a_field_that_is_only_written_has_no_bound(self) -> None:
         self.prepare(is_write=True)
@@ -231,14 +212,14 @@ class Traps(unittest.TestCase):
         self.assertEqual({each.fault.family for each in self.trap().planted}, {"bound", "justified"})
 
     def test_a_refusal_that_no_fault_explains_stops_the_trap(self) -> None:
-        strange = {"name": "three", "path": "battle/one.c", "in": "== 51", "verdict": "DIVERGES", "late": True}
+        strange = {"name": "three", "path": "include/game.h", "in": "u16 give|u8 give", "verdict": "DIVERGES", "late": True}
         with self.assertRaisesRegex(Refused, "three is refused and no fault touches it"):
-            self.trap(rules=[*BOUND_RULES, strange], faults=2)
+            self.trap(rules=[*BOUND_RULES, strange])
 
     def test_a_proof_that_waits_is_no_verdict(self) -> None:
         waiting = {"name": "one", "path": "battle/one.c", "in": "== 51", "verdict": "WAITING", "late": True}
         with self.assertRaisesRegex(Unfinished, "3 proofs are waiting"):
-            self.trap(rules=[waiting, *BOUND_RULES], faults=2)
+            self.trap(rules=[waiting, *BOUND_RULES])
 
     def test_a_first_proof_that_waits_is_not_called_refused(self) -> None:
         with self.assertRaisesRegex(Unfinished, "2 proofs are waiting, give the same command again"):
@@ -256,6 +237,98 @@ class Traps(unittest.TestCase):
         self.trap()
         self.assertEqual(self.texts(), first)
 
+    def test_the_seed_draws_the_families(self) -> None:
+        drawn = set()
+        for seed in range(1, 7):
+            self.answer, self.copy = self.sample.root / f"{seed}/trap.json", self.sample.root / f"copy-{seed}"
+            drawn.add(frozenset(each.fault.family for each in self.trap(seed=seed, faults=2).planted))
+        self.assertGreaterEqual(len(drawn), 2)
+        self.assertTrue(all(len(families) == 2 for families in drawn))
+
+    def test_a_batch_of_one_function_without_a_line_is_trapped(self) -> None:
+        body = '#include "game.h"\nint one(int a)\n{\n\tif (gauge == 50)\n\t\treturn 7;\n\treturn a < gauge;\n}\n'
+        self.prepare(one=body, two=TWO, three=THREE)
+        self.sample.pilot.write_text(f"overlay1 {START:#010x}\n")
+        self.cut = cut_of(self.game, self.sample.pilot)
+        self.folder = Folder(self.sample.root / "alone", self.game, self.cut)
+        self.folder.create("pilot", self.tree, self.images, self.sample.tree / "code")
+        for name in ("domains", "infeasible", "justified"):
+            self.sample.write(f"alone/tree/rom/eur/{name}.txt", "")
+        rules = [{"name": "one", "path": "battle/one.c", "in": "== 51|a <= gauge", "verdict": "DIVERGES"}]
+        trapped = self.trap(rules=rules)
+        self.assertEqual(sorted((each.fault.family, each.is_seen) for each in trapped.planted), [("constant", True), ("order", True)])
+        self.assertEqual(self.texts()["bench.txt"], "one  to run again\n")
+
+    def test_a_hidden_fault_is_kept_beside_the_only_function_that_has_constants(self) -> None:
+        hidden = [Fault("justified", name, "", (), (), (name,)) for name in ("one", "two")]
+        plain = Fault("constant", "one", "", (), (), ("one",))
+        trapper = Trapper(self.folder, self.sample.prover(), self.images, 1, 3, 200)
+        for first in (hidden, hidden[::-1]):
+            with mock.patch.object(trapper, "_probed", side_effect=lambda _scratch, _kept, fault: fault):
+                with mock.patch.object(trapper, "_ranked", side_effect=lambda _all, family: [each for each in (*first, plain) if each.family == family]):
+                    chosen = trapper._chosen(mock.Mock(), [], {"tried": {}}, self.sample.root / "progress.json")
+            self.assertEqual({(each.family, each.function) for _, each in chosen}, {("justified", "two"), ("constant", "one")})
+
+    def test_two_faults_of_one_function_never_undo_each_other(self) -> None:
+        body = '#include "game.h"\nint one(int a)\n{\n\tif (gauge > 50)\n\t\treturn 7;\n\tif (a < 9)\n\t\treturn 8;\n\treturn a;\n}\n'
+        self.prepare(one=body, two=TWO.replace("give(a) < 0", "give(a)"))
+        for name in ("domains", "infeasible", "justified"):
+            self.sample.write(f"folder/tree/rom/eur/{name}.txt", "")
+        rules = [{"name": "one", "path": "battle/one.c", "in": r"> 51|>= 50|< 10|<= 9", "verdict": "DIVERGES"}]
+        rules += [{"name": "three", "path": "include/game.h", "in": "count.s8", "verdict": "DIVERGES"}]
+        for seed in range(1, 4):
+            self.answer, self.copy = self.sample.root / f"{seed}/trap.json", self.sample.root / f"copy-{seed}"
+            with self.subTest(seed):
+                trapped = self.trap(seed, rules=rules)
+                self.assertEqual([each.is_seen for each in trapped.planted], [True, True])
+                self.assertNotRegex(self.texts()["tree/battle/one.c"], ">= 51|<= 10")
+
+    def test_a_bound_that_another_function_feels_leaves_its_place(self) -> None:
+        felt = {"name": "two", "path": "rom/eur/domains.txt", "in": r"table 1 1 0 1 49", "verdict": "PARTIAL", "late": True}
+        for seed in range(1, 4):
+            self.answer, self.copy = self.sample.root / f"{seed}/trap.json", self.sample.root / f"copy-{seed}"
+            with self.subTest(seed):
+                self.assertNotIn("bound", {each.fault.family for each in self.trap(seed, 2, rules=[*BOUND_RULES, felt]).planted})
+
+    def planted(self) -> list[Fault]:
+        tree = self.folder.tree
+        return Planter(self.game, tree, tree.written(), self.images.listings(self.folder.batch().functions)).every()
+
+    def test_a_bound_never_leaves_a_greater_value_in_the_c(self) -> None:
+        self.assertIn("bound", {each.family for each in self.planted()})
+        self.prepare(one=ONE.replace("\treturn a;", "\tif (table[a] == 90)\n\t\treturn 8;\n\treturn a;"))
+        self.assertNotIn("bound", {each.family for each in self.planted()})
+
+    def test_a_tree_taken_again_is_compiled_again(self) -> None:
+        root = self.sample.root / "scratch"
+        scratch = Scratch(root, self.folder.tree, 1)
+        before = scratch.objects()
+        self.assertTrue(scratch.plant([each for each in self.planted() if each.family == "constant" and each.function == "one"][:1]))
+        self.assertNotEqual(scratch.objects(), before)
+        self.assertEqual(Scratch(root, self.folder.tree, 1).objects(), before)
+
+    def test_a_fault_in_a_helper_touches_every_function_that_uses_it(self) -> None:
+        shared = "static int near(int a)\n{\n\treturn a == 60;\n}\n"
+        two = TWO.replace("int two", f"{shared}int two") + "int three(int a)\n{\n\treturn near(count(a));\n}\n"
+        self.prepare(two=two.replace("? 1", "? near(a)"))
+        (self.folder.root / "tree/battle/three.c").unlink()
+        found = {each.touched for each in self.planted() if "in place of 60" in each.told}
+        self.assertEqual(found, {("two", "three")})
+
+    def test_nothing_that_the_writer_left_goes_into_the_copy(self) -> None:
+        kept = '#include "game.h"\n#include "more.h"\n'
+        self.sample.write("folder/tree/battle/three.c", THREE.replace('#include "game.h"\n', kept))
+        left = ("battle/one.c.orig", "notes.txt", "include/before.h", "rom/eur/answer.txt", "build/proof/kept.json", "code/one.c")
+        for name in ("include/more.h", *left):
+            self.sample.write(f"folder/tree/{name}", "\n")
+        (self.folder.root / "tree/battle/two.c").chmod(0o600)
+        self.trap()
+        names = {name.removeprefix("tree/") for name in self.texts()}
+        self.assertIn("include/more.h", names)
+        self.assertFalse(names & set(left))
+        modes = {path.stat().st_mode & 0o777 for path in (self.copy / "tree").rglob("*") if path.is_file()}
+        self.assertEqual(modes, {0o644})
+
     def test_the_same_seed_gives_the_same_copy(self) -> None:
         self.trap()
         first, answer = self.texts(), self.answer.read_text()
@@ -271,7 +344,7 @@ class Traps(unittest.TestCase):
         self.answer, self.copy = self.sample.root / "other/trap.json", self.sample.root / "second"
         trapped = self.trap(rules=[plain], refusals=[{"name": "give", "path": "include/game.h", "in": "u16 give|u8 give"}], faults=2)
         seen = {each.fault.family: each.is_seen for each in trapped.planted}
-        self.assertEqual(seen, {"type": False, "plain": True})
+        self.assertEqual(seen, {"type": False, "constant": True})
         self.assertIn("one", trapped.to_run_again)
         self.assertEqual(len(trapped.to_run_again), 2)
         self.assertEqual(self.texts()["bench.txt"].count("to run again"), 2)

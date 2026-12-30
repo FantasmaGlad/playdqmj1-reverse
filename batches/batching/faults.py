@@ -4,21 +4,23 @@ import bisect
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
+from functools import cached_property
 from pathlib import Path
 
-from batching.csource import Body, Constant, Edit, bodies_of, constants_in, parameter_types, result_type, with_helpers
+from batching.csource import Body, Constant, Edit, bodies_of, constants_in, orders_in, parameter_types, result_type, with_helpers
 from batching.files import read_text
 from batching.gamemap import Function, GameMap, Place
 from batching.listing import Listing
+from batching.records import Field, Records
 from batching.tree import ROM, Tree, Written
 
-TYPE, BOUND, JUSTIFIED, PLAIN = "type", "bound", "justified", "plain"
-FAMILIES = (BOUND, JUSTIFIED, TYPE)
+TYPE, BOUND, JUSTIFIED, CONSTANT, ORDER = "type", "bound", "justified", "constant", "order"
+HIDDEN, SEEN = (BOUND, JUSTIFIED, TYPE), (CONSTANT, ORDER)
+OTHER_ORDER = {"<": "<=", "<=": "<", ">": ">=", ">=": ">"}
 OTHER_SIGN = {"u8": "s8", "s8": "u8", "u16": "s16", "s16": "u16"}
 NARROWER = {"u16": "u8", "s16": "u8", "int": "s16", "s32": "s16", "u32": "u16"}
 RANGES, DOMAINS = ROM / "ranges.txt", ROM / "domains.txt"
 INFEASIBLE, JUSTIFICATIONS = ROM / "infeasible.txt", ROM / "justified.txt"
-MOST_ELEMENTS = 256
 COMPARED = re.compile(r"cmp\w*\t(?P<register>\w+), #(?P<value>\d+)")
 INDEXED = re.compile(r"\w+\tpc, \[?pc, (?P<register>\w+)")
 WRITTEN = re.compile(r"(?P<name>\w+)\t(?P<register>\w+)(?:, (?P<from>\w+))?")
@@ -45,17 +47,6 @@ class Fault:
         return replace(self, rows=(*self.rows, *rows))
 
 
-@dataclass(frozen=True)
-class Field:
-    base: int
-    step: int
-    count: int
-    offset: int
-
-    def row(self, function: str, most: int) -> str:
-        return f"{function} {self.base:#010x} {self.step:#x} {self.count} {self.offset:#x} 1 {most}"
-
-
 def loaded_at(listing: Listing, at: int, register: str) -> int | None:
     for before in range(at - 4, max(listing.function.address, at - 4 * FARTHEST_LOAD) - 4, -4):
         if listing.lines[before].is_call and register in CLOBBERED:
@@ -74,9 +65,10 @@ def loaded_at(listing: Listing, at: int, register: str) -> int | None:
 class Planter:
     def __init__(self, game: GameMap, tree: Tree, written: dict[Place, Written], listings: dict[Place, Listing]) -> None:
         self.game, self.tree, self.written, self.listings = game, tree, written, listings
-        self.places = list(listings)
+        self.places, self.records = list(listings), Records(tree)
         self.texts: dict[Path, str] = {}
         self.bodies: dict[Path, list[Body]] = {}
+        self.beside: dict[Path, dict[str, list[Body]]] = {}
         self.data = {module: [] for module, _ in tree.names}
         for module, address in sorted(tree.names):
             if not tree.is_function((module, address)):
@@ -142,34 +134,53 @@ class Planter:
             fault = fault.with_rows((JUSTIFICATIONS, f"result {name}"))
         yield fault
 
+    def _callers(self, body: Body, source: Path) -> tuple[str, ...]:
+        if source not in self.beside:
+            names = [self.written[each].name for each in self.places if self.written[each].source == source]
+            self.beside[source] = {name: with_helpers(name, self.bodies_in(source), self.text(source)) for name in names}
+        return tuple(name for name, bodies in self.beside[source].items() if body in bodies)
+
     def _constants(self, place: Place) -> Iterator[Fault]:
         written = self.written[place]
         text = self.text(written.source)
         for body in with_helpers(written.name, self.bodies_in(written.source), text):
-            for each in constants_in(body, text):
+            users = self._callers(body, written.source)
+            for order in orders_in(body, text):
+                line, new = text.count("\n", 0, order.start) + 1, OTHER_ORDER[order.sign]
+                told = f"{new} in place of {order.sign} at {written.source}:{line}"
+                yield Fault(ORDER, written.name, told, (Edit(body.path, order.start, order.sign, new),), (), users)
+            constants = list(constants_in(body, text))
+            for each in constants:
                 new = f"{each.value + 1:#x}" if each.text.startswith("0x") else str(each.value + 1)
                 line = text.count("\n", 0, each.start) + 1
                 told = f"{each.sign} {new} in place of {each.text} at {written.source}:{line}"
-                fault = Fault(PLAIN, written.name, told, (Edit(each.path, each.start, each.text, new),), (), (written.name,))
+                fault = Fault(CONSTANT, written.name, told, (Edit(each.path, each.start, each.text, new),), (), users)
                 yield fault
-                yield from self._hidden(place, fault, each)
+                if each.value == max(other.value for other in constants):
+                    yield from self._hidden(place, fault, each)
 
     def _hidden(self, place: Place, fault: Fault, constant: Constant) -> Iterator[Fault]:
         most = constant.value if constant.sign in (">", "<=", "...") else constant.value - 1
         if not 0 < most < 255:
             return
         for field in self._fields(place, constant.value):
-            yield replace(fault, family=BOUND).with_rows((DOMAINS, field.row(fault.function, most)))
+            readers = tuple(self.written[each].name for each in self.places if (field.symbol, field.offset) in self._read[each])
+            yield replace(fault, family=BOUND, touched=tuple(dict.fromkeys([*fault.touched, *readers]))).with_rows((DOMAINS, field.row(most)))
+
+    @cached_property
+    def _read(self) -> dict[Place, set[tuple[str, int]]]:
+        found = {}
+        for place in self.places:
+            fields = [self._reached(each) for each in self.game.accesses(place)]
+            found[place] = {(each.symbol, each.offset) for each in fields if each is not None}
+        return found
 
     def _fields(self, place: Place, value: int) -> list[Field]:
         loads = {int(each["at"], 16): each for each in self.game.accesses(place)}
         found = []
         for at, register in self._compared(place, value):
             access = loads.get(loaded_at(self.listings[place], at, register) or 0)
-            if access is None or access["write"] or access["width"] != 1 or len(access["steps"]) > 1:
-                continue
-            base = access["base"]
-            field = self._field(base["module"], int(base["address"], 16), access) if base["kind"] == "fixed" and base["module"] else None
+            field = self._reached(access) if access is not None else None
             found += [field] if field is not None else []
         return list(dict.fromkeys(found))
 
@@ -184,17 +195,15 @@ class Planter:
                 exact.append((at, read["register"]))
         return exact
 
-    def _field(self, module: str, base: int, access: dict) -> Field | None:
-        starts = self.data.get(module, [])
-        rank = bisect.bisect_right(starts, base) - 1
+    def _reached(self, access: dict) -> Field | None:
+        base = access["base"]
+        if access["write"] or access["width"] != 1 or len(access["steps"]) > 1 or base["kind"] != "fixed" or not base["module"]:
+            return None
+        starts, address = self.data.get(base["module"], []), int(base["address"], 16)
+        rank = bisect.bisect_right(starts, address) - 1
         if rank < 0:
             return None
-        start = starts[rank]
-        offset = base - start + int(access["offset"], 16)
-        if not access["steps"]:
-            return Field(start + offset, 1, 1, 0) if offset >= 0 else None
-        step = access["steps"][0]
-        room = (starts[rank + 1] - start) // step if rank + 1 < len(starts) else 0
-        if step < 2 or not 0 < room or not 0 <= offset < step:
-            return None
-        return Field(start, step, min(room, MOST_ELEMENTS), offset)
+        start, end = starts[rank], starts[rank + 1] if rank + 1 < len(starts) else None
+        offset = address - start + int(access["offset"], 16)
+        room = end - start if end is not None else None
+        return self.records.field(self.tree.names[base["module"], start], offset, access["steps"], room)

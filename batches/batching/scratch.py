@@ -39,8 +39,9 @@ class Scratch:
         if len(set(places)) != len(places):
             return False
         lists = {path: read_text(self.model.root / path).splitlines() for path in {path for _, path, _ in rows}}
+        reasons = {fault: self.reasons.reason(fault) for fault in chosen if fault.rows}
         for fault, path, key in rows:
-            reason = self.reasons.reason(fault, path, key)
+            reason = reasons[fault]
             if reason is None or any(row.partition(SEPARATOR)[0] == key for row in lists[path]):
                 return False
             lists[path].append(f"{key}{SEPARATOR}{reason}")

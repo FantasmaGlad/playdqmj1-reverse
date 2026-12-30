@@ -120,7 +120,18 @@ python3 batches/run.py batches
 python3 batches/run.py batch pilot --at pilot --tree ../playdqmj1-decomp
 ```
 
-`batch --resume` proves the group again and exits with status 0 only when every function of the group is judged and equal: with `--only`, the functions left aside are named. Functions without origin that enter no group are counted by module, with the functions of the groups that call them. The tests need `make`, `binutils` and `gcc` for `arm-none-eabi`, and are skipped without them, except in the CI:
+`batch --resume` proves the group again and exits with status 0 only when every function of the group is judged and equal: with `--only`, the functions left aside are named. Functions without origin that enter no group are counted by module, with the functions of the groups that call them.
+
+`trap` copies a proved group for a reviewer, with two or three faults that only a reading of the ARM finds, and writes the answer to a file apart:
+
+```bash
+python3 batches/run.py trap --at pilot --copy review \
+  --answer answers/pilot.json --seed 7
+```
+
+The seed draws the families: a bound that hides a wrong constant, a result too narrow with a false justification, a wrong sign in a prototype. The reason of a planted line comes from the lines of the tree and names the field or the function at fault: without such a line, the family is left. When fewer than two faults stay hidden, a constant or an order that the bench refuses is planted, and `bench.txt` calls its function `to run again`. `--within` holds the whole command, and the same command goes on with what was proved.
+
+The tests need `make`, `binutils` and `gcc` for `arm-none-eabi`, and are skipped without them, except in the CI:
 
 ```bash
 python3 -m unittest discover -s batches/tests -t batches

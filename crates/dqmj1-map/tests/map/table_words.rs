@@ -1,7 +1,7 @@
 use dqmj1_map::image::Module;
 
 use crate::check::{Sample, function, place, span};
-use crate::evidence::BENCH;
+use crate::evidence::{BENCH, note};
 use crate::overlays::{check_overlay, overlay_note};
 use crate::support::TestResult;
 
@@ -9,6 +9,8 @@ const BASE: u32 = 0x0210_0000;
 const OWN: u32 = BASE;
 const READER: u32 = BASE + 8;
 const TABLE: u32 = BASE + 16;
+const RESIDENT_READER: u32 = 0x0200_0000;
+const RESIDENT_TABLE: u32 = 0x0200_0010;
 const NO_WORD: &str = "note note_2100000: the table holds no such word";
 
 fn table_in_overlay0(word: &str) -> impl Fn(&mut Sample) {
@@ -91,5 +93,63 @@ fn the_bounds_lie_in_the_module_of_the_function() -> TestResult {
         let expected = "note overlay0_note_2100008: it does not lie between them, seven functions apart at most";
         assert!(found.contains(expected), "{name}: {found}");
     }
+    Ok(())
+}
+
+fn alone_in_overlay0(map: &mut Sample) {
+    for facts in &mut map.modules {
+        if matches!(facts.module, Module::Overlay1 | Module::Overlay2) {
+            facts.functions.remove(0);
+            facts.data.insert(0, span(BASE, 8));
+        }
+    }
+}
+
+#[test]
+fn a_resident_word_aims_at_the_function_of_a_single_overlay() -> TestResult {
+    let expected = "note note_2100000: another module has a function at the same address";
+    for (side, origin, free) in [("game", "game", BENCH), ("kit", "sdk", "It names nothing.")] {
+        let judged = |name: &str, alone: bool| {
+            check_overlay(&format!("resident-{side}-{name}"), |map| {
+                let evidence = format!(
+                    "The table at arm9 {RESIDENT_TABLE:#010x}, which arm9 {RESIDENT_READER:#010x} of the {side} reads, holds its address at arm9 {RESIDENT_TABLE:#010x}."
+                );
+                map.first().functions[0].reads = vec![place(Module::Arm9, RESIDENT_TABLE)];
+                let reader = note(RESIDENT_READER, "function", origin, free);
+                map.annotate(Module::Arm9, &[&reader]);
+                let own = note(OWN, "function", origin, &evidence);
+                map.annotate(Module::Overlay0, &[&own]);
+                if alone {
+                    alone_in_overlay0(map);
+                }
+            })
+        };
+        assert_eq!(judged("alone", true)?, "accepted");
+        let found = judged("shared", false)?;
+        assert!(found.contains(expected), "{found}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_resident_entry_aims_at_the_function_of_a_single_overlay() -> TestResult {
+    let judged = |name, alone: bool| {
+        check_overlay(name, |map| {
+            let entry = overlay_note(OWN, BENCH)
+                .replace("note_2100000", "condition_1")
+                .replace(
+                    "A sample.",
+                    "Condition 1. The table at arm9 0x02000010 holds it.",
+                );
+            map.annotate(Module::Overlay0, &[&entry]);
+            if alone {
+                alone_in_overlay0(map);
+            }
+        })
+    };
+    assert_eq!(judged("resident-entry-alone", true)?, "accepted");
+    let found = judged("resident-entry-shared", false)?;
+    let expected = "note condition_1: another module has a function at the same address";
+    assert!(found.contains(expected), "{found}");
     Ok(())
 }

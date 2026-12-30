@@ -16,6 +16,7 @@ const CITED_UNUSED: &str = "the function it cites does not use it";
 const REACHED: &str = "a function that is not of the game reaches the data";
 const REACHES: &str = "it reaches data of the game";
 
+pub const SHARED_ADDRESS: &str = "another module has a function at the same address";
 pub const TABLE_OF_THE_GAME: &str =
     "The table at @, which @ of the game reads, holds its address at @.";
 pub const TABLE_OF_THE_KIT: &str =
@@ -36,7 +37,7 @@ pub fn require(holds: bool, reason: &'static str) -> Proof {
 }
 
 pub fn prove(ledger: &Ledger<'_>, own: Key, sentence: &str, places: &[Key]) -> (Side, Proof) {
-    if let Some(proven) = prove_by_table(ledger, sentence, places) {
+    if let Some(proven) = prove_by_table(ledger, own, sentence, places) {
         return proven;
     }
     let of_the_game = prove_by_use(ledger, own, sentence, places)
@@ -48,7 +49,12 @@ pub fn prove(ledger: &Ledger<'_>, own: Key, sentence: &str, places: &[Key]) -> (
         .map_or((Side::Free, Ok(())), |proof| (Side::Outside, proof))
 }
 
-fn prove_by_table(ledger: &Ledger<'_>, sentence: &str, places: &[Key]) -> Option<(Side, Proof)> {
+fn prove_by_table(
+    ledger: &Ledger<'_>,
+    own: Key,
+    sentence: &str,
+    places: &[Key],
+) -> Option<(Side, Proof)> {
     let [table, user, word] = places else {
         return None;
     };
@@ -61,7 +67,8 @@ fn prove_by_table(ledger: &Ledger<'_>, sentence: &str, places: &[Key]) -> Option
         ledger.holds_entry(*table, *word),
         "the table holds no such word",
     );
-    Some((side, read.and(held)))
+    let alone = require(ledger.aims_at_one_function(table.0, own), SHARED_ADDRESS);
+    Some((side, read.and(held).and(alone)))
 }
 
 fn prove_by_use(ledger: &Ledger<'_>, own: Key, sentence: &str, places: &[Key]) -> Option<Proof> {

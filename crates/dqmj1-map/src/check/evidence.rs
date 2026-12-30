@@ -4,7 +4,9 @@ use super::Refusals;
 use super::citation::{Citation, cite};
 use super::ledger::{Key, Ledger};
 use super::notes::Note;
-use super::proofs::{Proof, Side, TABLE_OF_THE_GAME, TABLE_OF_THE_KIT, prove, require};
+use super::proofs::{
+    Proof, SHARED_ADDRESS, Side, TABLE_OF_THE_GAME, TABLE_OF_THE_KIT, prove, require,
+};
 
 const RUNTIME: &str = "Lies in the runtime library of the compiler, a closed range of the image. ";
 const NOT_THE_GAME: &str = "Not the game. ";
@@ -150,7 +152,10 @@ fn table_entry(ledger: &Ledger<'_>, note: &Note) -> Result<Option<Key>, String> 
             "its summary gives the number {number}, its name another"
         ));
     }
-    held_entry(ledger, *table, number).map(Some)
+    let entry = held_entry(ledger, *table, number)?;
+    let own = (note.module, note.address);
+    require(ledger.aims_at_one_function(entry.0, own), SHARED_ADDRESS)?;
+    Ok(Some(entry))
 }
 
 fn held_entry(ledger: &Ledger<'_>, table: Key, number: u32) -> Result<Key, String> {

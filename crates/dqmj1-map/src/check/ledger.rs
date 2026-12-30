@@ -163,6 +163,11 @@ impl<'a> Ledger<'a> {
             })
     }
 
+    pub fn aims_at_one_function(&self, from: Module, target: Key) -> bool {
+        let mut others = self.charted.keys().filter(|module| **module != target.0);
+        !others.any(|module| from.sees(*module) && self.function((*module, target.1)).is_some())
+    }
+
     pub fn is_in_memory(&self, address: u32) -> bool {
         let mut modules = self.charted.values();
         modules.any(|facts| covers(facts, address))

@@ -126,20 +126,3 @@ With a ROM of your own and a folder of states, `prove` runs both. `equal` holds 
 2. A type or a sign that is false both in the C and in its prototype.
 3. The cost in cycles, an interruption, and what a write to the hardware does. Only the order, the size and the value of these writes are compared.
 4. A case that the C adds on a constant that the original does not hold, as `if (skill == 0x1f5)`: the values played come from the original. Look for each constant of the C in the instructions.
-
-## Batches
-
-`batches/run.py` cuts the game into groups of consecutive functions, and prepares for each group a folder with the tree of the game in C and one page per function. `--help` lists every command.
-
-```bash
-dqmj1-map images eur.nds images
-export PLAYDQMJ1_IMAGES=$PWD/images
-python3 batches/run.py batches
-python3 batches/run.py batch pilot --at pilot --tree ../playdqmj1-decomp
-```
-
-`batch --resume` proves the group again and exits with status 0 only when every function of the group is judged and equal: with `--only`, the functions left aside are named. Functions without origin that enter no group are counted by module, with the functions of the groups that call them. The tests need `make`, `binutils` and `gcc` for `arm-none-eabi`, and are skipped without them, except in the CI:
-
-```bash
-python3 -m unittest discover -s batches/tests -t batches
-```

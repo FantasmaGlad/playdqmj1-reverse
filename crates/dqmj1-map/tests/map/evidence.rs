@@ -7,13 +7,13 @@ use crate::support::{Scratch, TestResult};
 
 const BASE: u32 = 0x0200_0000;
 const FUNCTIONS: u32 = 16;
-const TABLE: u32 = BASE + FUNCTIONS * 8;
+pub const TABLE: u32 = BASE + FUNCTIONS * 8;
 const VARIABLE: u32 = TABLE + 16;
 const UNIQUE: &str = "00000000000000000000000000000000000000000000000000000000000000ff";
 pub const BENCH: &str = "The test bench compares it with the rules of the game: sample.";
 
 #[derive(Clone, Copy)]
-enum Fact {
+pub enum Fact {
     Calls(u32, u32),
     Uses(u32, u32),
     Writes(u32, u32),
@@ -22,7 +22,7 @@ enum Fact {
     IsUnique(u32),
 }
 
-const fn at(index: u32) -> u32 {
+pub const fn at(index: u32) -> u32 {
     BASE + index * 8
 }
 
@@ -67,7 +67,7 @@ fn apply(facts: &mut Facts, fact: Fact) {
     }
 }
 
-fn judge(name: &str, facts: &[Fact], notes: &mut [(u32, String)]) -> TestResult<String> {
+pub fn judge(name: &str, facts: &[Fact], notes: &mut [(u32, String)]) -> TestResult<String> {
     let mut sample = Sample::new();
     let arm9 = sample.first();
     arm9.image.size = FUNCTIONS * 8 + 32;
@@ -257,6 +257,7 @@ fn a_table_or_a_pointer_of_the_game_proves_the_game() {
     for (name, word) in [
         ("table-code", "0x02000078"),
         ("table-odd", "0x02000082"),
+        ("table-next", "0x02000090"),
         ("table-end", "0x020000a0"),
     ] {
         let evidence = table.evidence.replace("0x02000084", word);
@@ -373,7 +374,8 @@ fn a_function_of_the_kit_reaches_nothing_of_the_game() {
     let near = sdk(
         "Lies between arm9 0x02000000 and arm9 0x02000068, both of the kit. It reaches nothing of the game.",
     );
-    expect("kit-near", &near, &[], &[0, 13], "accepted");
+    let around = [0, 3, 8, 9, 13];
+    expect("kit-near", &near, &[], &around, "accepted");
     expect("kit-near-game", &near, &[], &[0], witness);
     let far = near.evidence.replace("0x02000068", "0x02000070");
     expect(
@@ -383,9 +385,9 @@ fn a_function_of_the_kit_reaches_nothing_of_the_game() {
         &[0, 14],
         "it does not lie between them, twelve functions apart at most",
     );
-    let shared = [Fact::Uses(1, TABLE), Fact::Uses(8, TABLE)];
+    let shared = [Fact::Uses(1, TABLE), Fact::Uses(14, TABLE)];
     let reaches = "it reaches data of the game";
-    expect("kit-near-shared", &near, &shared, &[0, 13], reaches);
+    expect("kit-near-shared", &near, &shared, &around, reaches);
     let register = sdk(
         "Reaches the register 0x04000208. It calls no function of the game and reaches none of its data.",
     );
@@ -539,6 +541,16 @@ fn a_numbered_name_is_an_entry_of_its_table() -> TestResult {
             "entry-outside",
             vec![entry("8", "8", "0x02000080")],
             "the table holds no entry 8",
+        ),
+        (
+            "entry-of-the-next-table",
+            vec![entry("4", "4", "0x02000080")],
+            "note condition_4: the table holds no entry 4",
+        ),
+        (
+            "entry-of-a-shifted-table",
+            vec![entry("1", "1", "0x02000084")],
+            "note condition_1: no table starts at 0x02000084",
         ),
         (
             "entry-huge",

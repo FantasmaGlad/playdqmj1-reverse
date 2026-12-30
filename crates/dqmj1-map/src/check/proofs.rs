@@ -16,11 +16,19 @@ const CITED_UNUSED: &str = "the function it cites does not use it";
 const REACHED: &str = "a function that is not of the game reaches the data";
 const REACHES: &str = "it reaches data of the game";
 
+pub const SHARED_ADDRESS: &str = "another module has a function at the same address";
+const ON_A_TABLE: &str = "The table at ";
+pub const TABLE_OF_THE_GAME: &str =
+    "The table at @, which @ of the game reads, holds its address at @.";
+pub const TABLE_OF_THE_KIT: &str =
+    "The table at @, which @ of the kit reads, holds its address at @.";
+
 pub type Proof = Result<(), &'static str>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
     Game,
+    Kit,
     Outside,
     Free,
 }
@@ -30,13 +38,47 @@ pub fn require(holds: bool, reason: &'static str) -> Proof {
 }
 
 pub fn prove(ledger: &Ledger<'_>, own: Key, sentence: &str, places: &[Key]) -> (Side, Proof) {
+    if let Some(proven) = prove_by_table(ledger, own, sentence, places) {
+        return proven;
+    }
     let of_the_game = prove_by_use(ledger, own, sentence, places)
         .or_else(|| prove_by_neighbours(ledger, own, sentence, places));
     if let Some(proof) = of_the_game {
         return (Side::Game, proof);
     }
-    prove_outside(ledger, own, sentence, places)
-        .map_or((Side::Free, Ok(())), |proof| (Side::Outside, proof))
+    prove_outside(ledger, own, sentence, places).map_or_else(
+        || (Side::Free, free(sentence)),
+        |proof| (Side::Outside, proof),
+    )
+}
+
+fn free(sentence: &str) -> Proof {
+    require(
+        !sentence.starts_with(ON_A_TABLE),
+        "its evidence on a table is not a sentence that the check knows",
+    )
+}
+
+fn prove_by_table(
+    ledger: &Ledger<'_>,
+    own: Key,
+    sentence: &str,
+    places: &[Key],
+) -> Option<(Side, Proof)> {
+    let [table, user, word] = places else {
+        return None;
+    };
+    let (side, read) = match sentence {
+        TABLE_OF_THE_GAME => (Side::Game, used_by_game(ledger, *table, *user)),
+        TABLE_OF_THE_KIT => (Side::Kit, used_by_kit(ledger, *table, *user)),
+        _ => return None,
+    };
+    let held = require(
+        ledger.holds_entry(*table, *word),
+        "the table holds no such word",
+    );
+    let alone = require(ledger.aims_at_one_function(table.0, own), SHARED_ADDRESS);
+    Some((side, read.and(held).and(alone)))
 }
 
 fn prove_by_use(ledger: &Ledger<'_>, own: Key, sentence: &str, places: &[Key]) -> Option<Proof> {
@@ -57,13 +99,6 @@ fn prove_by_use(ledger: &Ledger<'_>, own: Key, sentence: &str, places: &[Key]) -
             "Uses the data at @, among those of the game, which no function of the kit reaches.",
             [data],
         ) => reads(*data).and_then(|()| kept(*data)),
-        (
-            "The table at @, which @ of the game reads, holds its address at @.",
-            [table, user, word],
-        ) => used_by_game(ledger, *table, *user).and_then(|()| {
-            let inside = table.0 == word.0 && table.1 <= word.1 && ledger.holds_word(*word);
-            require(inside, "the table holds no such word")
-        }),
         ("@, a function of the game, takes its address.", [user]) => {
             used_by_game(ledger, own, *user)
         }
@@ -95,6 +130,14 @@ fn used_by_game(ledger: &Ledger<'_>, data: Key, user: Key) -> Proof {
     require(ledger.is_game(user), NOT_OF_THE_GAME)
 }
 
+fn used_by_kit(ledger: &Ledger<'_>, data: Key, user: Key) -> Proof {
+    require(ledger.uses(user, data), CITED_UNUSED)?;
+    require(
+        ledger.is_kit(user),
+        "the function it cites is not of the kit",
+    )
+}
+
 fn prove_by_neighbours(
     ledger: &Ledger<'_>,
     own: Key,
@@ -116,14 +159,18 @@ fn prove_by_neighbours(
 }
 
 fn between_game(ledger: &Ledger<'_>, own: Key, bounds: (Key, Key), shared: Option<Key>) -> Proof {
-    let count = ledger.functions_between(bounds.0, own, bounds.1);
-    require(
-        count.is_some_and(|count| count <= APART_IN_THE_GAME),
-        "it does not lie between them, seven functions apart at most",
-    )?;
+    let others = ledger
+        .others_between(bounds.0, own, bounds.1)
+        .filter(|others| others.len() < APART_IN_THE_GAME)
+        .ok_or("it does not lie between them, seven functions apart at most")?;
     require(
         ledger.is_game(bounds.0) && ledger.is_game(bounds.1),
         "the functions it cites are not both of the game",
+    )?;
+    let mut others = others.into_iter();
+    require(
+        !others.any(|other| ledger.is_noted_apart_from_the_game(other)),
+        "a function between them is not of the game",
     )?;
     let mut data = ledger.data_of(own);
     require(
@@ -186,13 +233,16 @@ fn kit_variable(ledger: &Ledger<'_>, own: Key, data: Key, user: Key) -> Proof {
 }
 
 fn between_kit(ledger: &Ledger<'_>, own: Key, first: Key, last: Key) -> Proof {
-    let count = ledger.functions_between(first, own, last);
-    require(
-        count.is_some_and(|count| count <= APART_IN_THE_KIT),
-        "it does not lie between them, twelve functions apart at most",
-    )?;
+    let others = ledger
+        .others_between(first, own, last)
+        .filter(|others| others.len() < APART_IN_THE_KIT)
+        .ok_or("it does not lie between them, twelve functions apart at most")?;
     from_outside(ledger, first)?;
     from_outside(ledger, last)?;
+    require(
+        !others.into_iter().any(|other| ledger.is_game(other)),
+        "a function between them is of the game",
+    )?;
     shares_nothing(ledger, own)
 }
 

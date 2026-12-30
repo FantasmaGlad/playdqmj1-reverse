@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use super::functions::{covers, function_over};
+use super::functions::{contains, covers, function_over};
 use super::notes::Note;
 use super::{Charted, GAME, START_CODE};
 use crate::facts::{FunctionFacts, Place};
@@ -8,6 +8,7 @@ use crate::image::Module;
 
 pub type Key = (Module, u32);
 
+const KIT: &str = "sdk";
 const NOT_THE_GAME: &str = "Not the game. ";
 
 #[derive(Debug)]
@@ -52,13 +53,17 @@ impl<'a> Ledger<'a> {
             .ok()
     }
 
-    pub fn functions_between(&self, first: Key, inside: Key, last: Key) -> Option<usize> {
+    pub fn others_between(&self, first: Key, inside: Key, last: Key) -> Option<Vec<Key>> {
         let ranks = [first, inside, last].map(|key| self.rank(key));
         let [Some(first_rank), Some(rank), Some(last_rank)] = ranks else {
             return None;
         };
         let ordered = first.0 == inside.0 && last.0 == inside.0;
-        (ordered && first_rank < rank && rank < last_rank).then(|| last_rank - first_rank - 1)
+        let functions = &self.charted.get(&inside.0)?.functions;
+        let between = functions.get(first_rank + 1..last_rank)?.iter();
+        let between = between.map(|function| (inside.0, function.span.address));
+        (ordered && first_rank < rank && rank < last_rank)
+            .then(|| between.filter(|key| *key != inside).collect())
     }
 
     pub fn origin(&self, key: Key) -> Option<&'a str> {
@@ -67,6 +72,14 @@ impl<'a> Ledger<'a> {
 
     pub fn is_game(&self, key: Key) -> bool {
         self.origin(key) == Some(GAME)
+    }
+
+    pub fn is_noted_apart_from_the_game(&self, key: Key) -> bool {
+        self.origin(key).is_some_and(|origin| origin != GAME)
+    }
+
+    pub fn is_kit(&self, key: Key) -> bool {
+        self.origin(key) == Some(KIT)
     }
 
     pub fn is_outsider(&self, key: Key) -> bool {
@@ -134,13 +147,25 @@ impl<'a> Ledger<'a> {
         facts.is_some_and(|facts| self.bodies.get(facts.signature.as_str()) == Some(&1))
     }
 
-    pub fn holds_word(&self, key: Key) -> bool {
+    pub fn starts_data(&self, key: Key) -> bool {
         let facts = self.charted.get(&key.0);
-        key.1.is_multiple_of(4)
+        facts.is_some_and(|facts| facts.data.iter().any(|span| span.address == key.1))
+    }
+
+    pub fn holds_entry(&self, table: Key, word: Key) -> bool {
+        let facts = self.charted.get(&table.0);
+        table.0 == word.0
+            && word.1.is_multiple_of(4)
             && facts.is_some_and(|facts| {
                 let mut spans = facts.data.iter();
-                spans.any(|span| span.address <= key.1 && key.1.saturating_add(4) <= span.end())
+                let span = spans.find(|span| contains(**span, table.1));
+                span.is_some_and(|span| table.1 <= word.1 && word.1.saturating_add(4) <= span.end())
             })
+    }
+
+    pub fn aims_at_one_function(&self, from: Module, target: Key) -> bool {
+        let mut others = self.charted.keys().filter(|module| **module != target.0);
+        !others.any(|module| from.sees(*module) && self.function((*module, target.1)).is_some())
     }
 
     pub fn is_in_memory(&self, address: u32) -> bool {

@@ -4,7 +4,9 @@ use super::Refusals;
 use super::citation::{Citation, cite};
 use super::ledger::{Key, Ledger};
 use super::notes::Note;
-use super::proofs::{Proof, Side, prove, require};
+use super::proofs::{
+    Proof, SHARED_ADDRESS, Side, TABLE_OF_THE_GAME, TABLE_OF_THE_KIT, prove, require,
+};
 
 const RUNTIME: &str = "Lies in the runtime library of the compiler, a closed range of the image. ";
 const NOT_THE_GAME: &str = "Not the game. ";
@@ -84,7 +86,7 @@ fn judge(ledger: &Ledger<'_>, note: &Note, claims: &mut Claims) -> Result<Vec<Ke
     };
     let own = (note.module, note.address);
     match (sentence.as_str(), places.as_slice()) {
-        ("The table at @, which @ of the game reads, holds its address at @.", [_, _, word]) => {
+        (TABLE_OF_THE_GAME | TABLE_OF_THE_KIT, [_, _, word]) => {
             claims.words.push((*word, own));
         }
         ("Names a file of the cartridge, whose name is at @.", [name]) => {
@@ -116,6 +118,7 @@ fn side(note: &Note, found: Side) -> Proof {
     let game = note.origin == "game";
     match found {
         Side::Game => require(game, "its evidence proves the game"),
+        Side::Kit => require(note.origin == "sdk", "its evidence proves the kit"),
         Side::Outside => require(!game, "its evidence does not prove the game"),
         Side::Free => require(
             !game || note.kind != "function",
@@ -149,12 +152,20 @@ fn table_entry(ledger: &Ledger<'_>, note: &Note) -> Result<Option<Key>, String> 
             "its summary gives the number {number}, its name another"
         ));
     }
-    let entry = number
+    let entry = held_entry(ledger, *table, number)?;
+    let own = (note.module, note.address);
+    require(ledger.aims_at_one_function(entry.0, own), SHARED_ADDRESS)?;
+    Ok(Some(entry))
+}
+
+fn held_entry(ledger: &Ledger<'_>, table: Key, number: u32) -> Result<Key, String> {
+    if !ledger.starts_data(table) {
+        return Err(format!("no table starts at {:#010x}", table.1));
+    }
+    number
         .checked_mul(WORD)
-        .and_then(|offset| table.1.checked_add(offset));
-    entry
+        .and_then(|offset| table.1.checked_add(offset))
         .map(|address| (table.0, address))
-        .filter(|entry| ledger.holds_word(*entry))
-        .map(Some)
+        .filter(|entry| ledger.holds_entry(table, *entry))
         .ok_or_else(|| format!("the table holds no entry {number}"))
 }

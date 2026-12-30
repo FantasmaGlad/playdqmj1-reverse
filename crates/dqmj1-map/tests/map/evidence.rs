@@ -7,13 +7,13 @@ use crate::support::{Scratch, TestResult};
 
 const BASE: u32 = 0x0200_0000;
 const FUNCTIONS: u32 = 16;
-const TABLE: u32 = BASE + FUNCTIONS * 8;
+pub const TABLE: u32 = BASE + FUNCTIONS * 8;
 const VARIABLE: u32 = TABLE + 16;
 const UNIQUE: &str = "00000000000000000000000000000000000000000000000000000000000000ff";
 pub const BENCH: &str = "The test bench compares it with the rules of the game: sample.";
 
 #[derive(Clone, Copy)]
-enum Fact {
+pub enum Fact {
     Calls(u32, u32),
     Uses(u32, u32),
     Writes(u32, u32),
@@ -22,7 +22,7 @@ enum Fact {
     IsUnique(u32),
 }
 
-const fn at(index: u32) -> u32 {
+pub const fn at(index: u32) -> u32 {
     BASE + index * 8
 }
 
@@ -67,7 +67,7 @@ fn apply(facts: &mut Facts, fact: Fact) {
     }
 }
 
-fn judge(name: &str, facts: &[Fact], notes: &mut [(u32, String)]) -> TestResult<String> {
+pub fn judge(name: &str, facts: &[Fact], notes: &mut [(u32, String)]) -> TestResult<String> {
     let mut sample = Sample::new();
     let arm9 = sample.first();
     arm9.image.size = FUNCTIONS * 8 + 32;

@@ -109,17 +109,21 @@ fn the_rom_holds_the_addresses_of_the_tables() -> TestResult {
             "Condition 2. The table at 0x02100010 holds it.",
         );
     let table = note("game", TABLE).replace("\"0x02100000\"", "\"0x02100028\"");
+    let kit = TABLE.replace("of the game", "of the kit");
+    let kit = note("sdk", &kit).replace("\"0x02100000\"", "\"0x02100028\"");
+    let of_the_kit = note("sdk", "It names nothing.");
     let function = &TARGET.to_le_bytes();
     let thumb = &(TARGET + 1).to_le_bytes();
     let other = &OVERLAY.to_le_bytes();
-    for (index, note) in [entry, table].iter().enumerate() {
+    let cases = [(&reader, entry), (&reader, table), (&of_the_kit, kit)];
+    for (index, (reader, note)) in cases.iter().enumerate() {
         for (name, word, accepted) in [
             ("arm", function, true),
             ("thumb", thumb, true),
             ("other", other, false),
         ] {
             let data = [other, other, word, other];
-            let result = judge(&format!("table-{index}-{name}"), data, &[&reader, note])?;
+            let result = judge(&format!("table-{index}-{name}"), data, &[reader, note])?;
             if accepted {
                 assert_eq!(result, Ok(()), "{name}");
             } else {

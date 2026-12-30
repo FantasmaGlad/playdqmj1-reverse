@@ -8,6 +8,7 @@ use crate::image::Module;
 
 pub type Key = (Module, u32);
 
+const KIT: &str = "sdk";
 const NOT_THE_GAME: &str = "Not the game. ";
 
 #[derive(Debug)]
@@ -67,6 +68,10 @@ impl<'a> Ledger<'a> {
 
     pub fn is_game(&self, key: Key) -> bool {
         self.origin(key) == Some(GAME)
+    }
+
+    pub fn is_kit(&self, key: Key) -> bool {
+        self.origin(key) == Some(KIT)
     }
 
     pub fn is_outsider(&self, key: Key) -> bool {

@@ -4,7 +4,7 @@ use super::Refusals;
 use super::citation::{Citation, cite};
 use super::ledger::{Key, Ledger};
 use super::notes::Note;
-use super::proofs::{Proof, Side, prove, require};
+use super::proofs::{Proof, Side, TABLE_OF_THE_GAME, TABLE_OF_THE_KIT, prove, require};
 
 const RUNTIME: &str = "Lies in the runtime library of the compiler, a closed range of the image. ";
 const NOT_THE_GAME: &str = "Not the game. ";
@@ -84,7 +84,7 @@ fn judge(ledger: &Ledger<'_>, note: &Note, claims: &mut Claims) -> Result<Vec<Ke
     };
     let own = (note.module, note.address);
     match (sentence.as_str(), places.as_slice()) {
-        ("The table at @, which @ of the game reads, holds its address at @.", [_, _, word]) => {
+        (TABLE_OF_THE_GAME | TABLE_OF_THE_KIT, [_, _, word]) => {
             claims.words.push((*word, own));
         }
         ("Names a file of the cartridge, whose name is at @.", [name]) => {
@@ -116,6 +116,7 @@ fn side(note: &Note, found: Side) -> Proof {
     let game = note.origin == "game";
     match found {
         Side::Game => require(game, "its evidence proves the game"),
+        Side::Kit => require(note.origin == "sdk", "its evidence proves the kit"),
         Side::Outside => require(!game, "its evidence does not prove the game"),
         Side::Free => require(
             !game || note.kind != "function",

@@ -3,7 +3,7 @@ from pathlib import Path
 
 from player import cli
 from player.errors import Refused
-from player.pace import Behind, Counters, Pace, Turn, Unended, behind, load_pace, slowest
+from player.pace import Behind, Counters, Pace, Turn, Unended, behind, load_pace, slowest, unpaired
 from player.scene import load
 from player.suite import share, shared
 from tests import fabric
@@ -67,22 +67,38 @@ class LostTest(Bench):
     def test_the_slowest_turn_is_compared_with_the_same_turn(self):
         original = Pace([Turn(2, 2, 2, 0, 0), Turn(4, 2, 2, 0, FULL // 2), Turn(9, 2, 2, 0, 0)])
         other = Pace([Turn(2, 2, 2, 0, FULL // 10), Turn(4, 2, 2, 1, 0), Turn(6, 2, 2, 1, FULL)])
-        self.assertEqual(slowest(original, other), (4, 0.5))
+        self.assertEqual(slowest(original, other), (6, 2.0))
         self.assertIsNone(slowest(original, Pace()))
 
-    def test_the_picture_named_is_the_first_that_the_original_does_not_lose(self):
+    def test_a_loss_stays_when_the_next_turn_opens_at_the_same_picture(self):
+        self.assertEqual(pace((8, 2), (11, 3), unended=Unended(11, 2, 0)).lost(), {11: 1})
+
+    def test_each_turn_is_compared_with_the_same_turn(self):
         slow = steady((10, 3), (20, 5), (30, 3))
         for original, other, expected in (
-            (slow, slow, None), (steady((10, 2)), steady((10, 3)), Behind(10, 1)),
-            (steady((12, 3)), steady((10, 3), (12, 2)), None),
-            (steady((10, 3)), steady((10, 2), (12, 3)), None),
-            (steady((12, 3), (30, 2)), steady((10, 3), (12, 2), (30, 4)), Behind(30, 2)),
+            (slow, slow, None), (steady((10, 2)), steady((10, 3)), Behind(2, 10, 1, 1)),
             (steady((10, 3)), steady((10, 2)), None),
-            (steady((26, 3)), steady((12, 3), (28, 3)), Behind(12, 1)),
-            (steady((8, 9), (26, 3)), steady((10, 9), (24, 3), (30, 3)), Behind(30, 1)),
-            (steady(), steady((20, 4), (24, 3)), Behind(20, 3)),
+            (steady((12, 3)), steady((10, 3)), Behind(2, 10, 1, 1)),
+            (steady((10, 125)), steady((10, 124), (20, 3)), Behind(7, 20, 1, 1)),
+            (steady((10, 125)), steady((10, 100), (20, 3)), Behind(7, 20, 1, 1)),
+            (steady((12, 3)), steady((12, 4), (30, 4)), Behind(3, 12, 3, 2)),
+            (pace((8, 2)), pace((8, 2), (11, 3)), Behind(2, 11, 1, 1)),
+            (pace((8, 2)), pace((8, 2), unended=Unended(16, 2, 8)), Behind(2, 16, 6, 1)),
+            (pace((8, 9), (10, 2)), pace((8, 9)), None),
         ):
             self.assertEqual(behind(original, other), expected)
+
+    def test_turns_that_do_not_pair_are_named(self):
+        four = Pace([Turn(8, 2, 2, 0, 0), Turn(12, 4, 4, 0, 0), Turn(16, 4, 4, 0, 0)])
+        self.assertEqual(unpaired(steady((10, 3)), steady()), [])
+        self.assertEqual(unpaired(pace((8, 2), (10, 2)), four), [
+            "pictures that turn 2 wants, at picture 12: 2, then 4",
+            "turns ended by the main loop: 2, then 3"])
+
+    def test_the_largest_counter_is_counted_at_once(self):
+        flooded = pace((8, 2), (10, 0xFFFFFFFF))
+        self.assertEqual(behind(steady(), flooded), Behind(2, 10, 0xFFFFFFFD, 1))
+        self.assertIsNone(behind(flooded, flooded))
 
 
 class PlayedPaceTest(PlayBench):
@@ -101,15 +117,36 @@ class PlayedPaceTest(PlayBench):
         self.assertEqual(status, 1)
         self.assertTrue(told.startswith("made-up SLOWER "), told)
         self.assertIn("  pictures lost: 0, then 1;", told)
-        line = "  made-up loses 1 pictures more than the original, the first at picture 1009\n"
+        line = "  made-up loses 1 picture more than the original, at turn 4, picture 1009\n"
         self.assertIn(line, told)
 
     def test_the_pictures_that_the_original_loses_are_not_faults(self):
-        for kind, lost in (("both-lose", (1, 1)), ("one-lost", (1, 0)), ("shifted", (1, 1))):
-            self.bench.fault(kind, 1007)
-            status, told, _ = self.compare()
-            found = tuple(told["pace"][name]["lost"] for name in ("original", "other"))
-            self.assertEqual((status, told["verdict"], found), (0, "equal", lost), kind)
+        self.bench.fault("both-lose", 1007)
+        status, told, _ = self.compare()
+        found = tuple(told["pace"][name]["lost"] for name in ("original", "other"))
+        self.assertEqual((status, told["verdict"], found), (0, "equal", (1, 1)))
+
+    def test_a_picture_gained_does_not_pay_for_one_lost_in_another_turn(self):
+        self.bench.fault("shifted", 1007)
+        path, built = self.settled(), self.bench.build()
+        status, told, _ = self.run_cli("compare", path, "--built", built)
+        self.assertEqual(status, 1)
+        self.assertTrue(told.startswith("made-up SLOWER "), told)
+        self.assertIn("  pictures lost: 1, then 1;", told)
+        self.assertRegex(told, "  made-up loses 1 picture more than the original, "
+                               r"at turn \d+, picture 101\d\n")
+
+    def test_turns_that_differ_are_refused_and_named(self):
+        for kind, reason in (
+            ("wanting", r"pictures that turn \d+ wants, at picture 100\d: 2, then 4"),
+            ("hurried", r"turns ended by the main loop: \d+, then \d+"),
+        ):
+            self.bench.fault(kind, 1005)
+            path, built = self.settled(), self.bench.build()
+            status, told, _ = self.run_cli("compare", path, "--built", built)
+            self.assertEqual(status, 1, kind)
+            self.assertTrue(told.startswith("made-up UNPAIRED "), told)
+            self.assertRegex(told, f"  made-up does not keep the turns of the original, {reason}\n")
 
     def test_a_loop_that_stops_is_refused(self):
         for kind in ("hung", "stopped"):
@@ -122,6 +159,12 @@ class PlayedPaceTest(PlayBench):
         self.bench.fault("loopless")
         status, told, _ = self.compare()
         self.assertEqual((status, told["verdict"]), (1, "MUTE"))
+        self.assertEqual(told["mute"], ["the main loop of the game never ended a turn"])
+
+    def test_a_loop_never_seen_on_one_rom_is_slower_and_proves_nothing(self):
+        self.bench.fault("hung")
+        status, told, _ = self.compare()
+        self.assertEqual((status, told["verdict"]), (1, "SLOWER"))
         self.assertEqual(told["mute"], ["the main loop of the game never ended a turn"])
 
     def test_a_smaller_margin_is_told_before_a_picture_is_lost(self):
@@ -137,7 +180,9 @@ class PlayedPaceTest(PlayBench):
         for kind, reason in (
             ("untold", "turns: unreadable reply"), ("overrun", "turns, 1 dropped"),
             ("miscounted", "1 turns, 0 dropped, 0 told|2 turns, 0 dropped, 1 told"),
-            ("astray", "a turn out of the frames"),
+            ("astray", "a turn out of the frames"), ("backward", "a turn out of the frames"),
+            ("disordered", "a turn out of the frames"),
+            ("flooded", "4294967295 refreshes counted since the last turn, the console has drawn"),
         ):
             self.bench.fault(kind, 1005)
             status, told, errors = self.compare()
@@ -171,10 +216,14 @@ class SuiteTest(PlayBench):
         status, out, errors = self.run_cli("suite", *paths, "--built", built)
         self.assertEqual((status, errors), (0, ""))
         self.assertIn("scenes=3 equal=3 refused=0\n", out)
+        self.assertEqual(out.count("  functions written="), 3)
         self.bench.fault("lost", 1009)
         status, out, _ = self.run_cli("suite", *paths, "--built", built, "--json")
         told = json.loads(out)
         self.assertEqual((status, len(told["scenes"])), (1, 3))
+        digest = fabric.digest(built.read_bytes())
+        self.assertEqual([one["built"] for one in told["scenes"]], [digest] * 3)
+        self.assertTrue(all(one["functions"] for one in told["scenes"]))
         first = told["scenes"][0]
         self.assertEqual((first["scene"], first["verdict"]), ("scene-2", "SLOWER"))
 
@@ -185,6 +234,27 @@ class SuiteTest(PlayBench):
         status, out, errors = self.run_cli("suite", *paths, "--built", self.bench.build())
         self.assertEqual(status, 1)
         self.assertIn("does not show what is expected", errors)
+        self.assertIn("scenes=2 equal=1 refused=1\n", out)
+
+    def test_an_unreadable_scene_is_refused_in_one_share_and_hides_no_other(self):
+        paths = list(self.scenes(4, 6))
+        broken = self.bench.directory / "broken.json"
+        broken.write_text("{")
+        built = self.bench.build()
+        status, out, errors = self.run_cli("suite", broken, *paths, "--built", built)
+        self.assertEqual(status, 1)
+        self.assertIn("scenes=3 equal=2 refused=1\n", out)
+        self.assertRegex(errors, r"^error: broken: .*broken\.json")
+        parts = [shared([broken, *paths], which, 2) for which in (1, 2)]
+        self.assertEqual(sorted(path for part in parts for path in part), sorted([broken, *paths]))
+
+    def test_a_flooded_counter_refuses_its_scene_and_hides_no_other(self):
+        paths = list(self.scenes(4, 40))
+        built = self.bench.build()
+        self.bench.fault("flooded", 1030)
+        status, out, errors = self.run_cli("suite", *paths, "--built", built)
+        self.assertEqual(status, 1)
+        self.assertRegex(errors, "^error: scene-1: .*4294967295 refreshes counted")
         self.assertIn("scenes=2 equal=1 refused=1\n", out)
 
     def test_an_empty_share_is_a_wrong_usage(self):

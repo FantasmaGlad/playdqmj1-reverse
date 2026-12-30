@@ -49,6 +49,7 @@ def compared(
         "mute": result.mute, "instants": dict(result.kinds), "late": result.late,
         "rested_alone": result.rested_alone,
         "behind": asdict(result.behind) if result.behind else None,
+        "unpaired": result.unpaired,
         "pace": {name: _paced(one) for name, one in zip(("original", "other"), result.paces)},
         "slowest": None if slow is None else {"frame": slow[0], "margin": round(slow[1], 4)},
     }
@@ -89,6 +90,15 @@ def _divergence_lines(told: dict[str, object]) -> list[str]:
     return lines
 
 
+def _behind_line(told: dict[str, object]) -> str:
+    behind = told["behind"]
+    pictures = "1 picture" if behind["pictures"] == 1 else f"{behind['pictures']} pictures"
+    where = f"at turn {behind['turn']}, picture {behind['frame']}"
+    if behind["turns"] > 1:
+        where = f"in {behind['turns']} turns, the first {where}"
+    return f"  {told['scene']} loses {pictures} more than the original, {where}"
+
+
 def _pace_lines(told: dict[str, object]) -> list[str]:
     original, other = told["pace"]["original"], told["pace"]["other"]
     lines = [f"  pictures lost: {original['lost']}, then {other['lost']}"]
@@ -102,8 +112,9 @@ def _pace_lines(told: dict[str, object]) -> list[str]:
         lines.append(f"  the turn that slows down most gives up {told['slowest']['margin']:.4f} "
                      f"pictures of margin, at picture {told['slowest']['frame']}")
     if told["behind"]:
-        lines.append(f"  {told['scene']} loses {told['behind']['pictures']} pictures more than the "
-                     f"original, the first at picture {told['behind']['frame']}")
+        lines.append(_behind_line(told))
+    lines += [f"  {told['scene']} does not keep the turns of the original, {reason}"
+              for reason in told["unpaired"]]
     return lines
 
 

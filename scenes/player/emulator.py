@@ -174,6 +174,10 @@ class Emulator:
         frames = [since, *(one.frame for one in turns), self.frame]
         if frames != sorted(frames) or last.frame != self.frame:
             raise self._fault("turns", f"a turn out of the frames {since} to {self.frame}")
+        for one in (*turns, last):
+            if one.elapsed > one.frame:
+                told = f"{one.elapsed} refreshes counted since the last turn"
+                raise self._fault("turns", f"{told}, the console has drawn {one.frame} pictures")
         return turns, last
 
     def _field(self, reply: str, name: str) -> int:

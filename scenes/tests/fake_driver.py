@@ -151,15 +151,21 @@ class Console:
                 "shifted": True}.get(kind, False)
         due = start + 4 * (kind == "shifted" and self.faulty)
         losing = late and self.frame >= due and not self.lost
-        if self.elapsed < 2 + losing:
+        if self.elapsed < 2 + losing - self.broken("hurried"):
             return
         self.lost += losing
         since = 100_000 + 200_000 * self.broken("slow")
-        self.turns.append(f"{self.frame}:2:{self.elapsed}:{2 * losing}:{since}")
+        frame = 1001 if self.broken("backward") else self.frame
+        wanted, elapsed = 2 + 2 * self.broken("wanting"), self.elapsed
+        if self.broken("flooded"):
+            elapsed = 0xFFFFFFFF
+        self.turns.append(f"{frame}:{wanted}:{elapsed}:{2 * losing}:{since}")
         self.elapsed = 0
 
     def told_turns(self) -> str:
         turns, self.turns = self.turns, []
+        if self.broken("disordered"):
+            turns.reverse()
         if not self.paced or self.broken("untold"):
             return "OK count=0"
         dropped, more = int(self.broken("overrun")), int(self.broken("miscounted"))

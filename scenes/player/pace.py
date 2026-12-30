@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass, field
+from itertools import zip_longest
 from pathlib import Path
 from statistics import median
 
@@ -12,7 +13,6 @@ SCHEMA = 1
 LARGEST_FILE = 64 << 10
 PACE = Path(__file__).resolve().parents[1] / "pace.json"
 CYCLES_PER_PICTURE = 560_190
-NEVER = 1 << 62
 
 
 @dataclass(frozen=True)
@@ -53,12 +53,19 @@ class Pace:
         self.turns += turns
         self.unended = unended
 
-    def lost(self) -> Counter[int]:
-        found, before = Counter(), None
+    def losses(self) -> list[tuple[int, int]]:
+        found, before = [], None
         for one in (*self.turns, *([self.unended] if self.unended else [])):
             played = 0 if before is None else one.frame - before - 1
-            found[one.frame] += max(max(one.elapsed, played) - max(one.wanted, 1), 0)
+            lost = max(max(one.elapsed, played) - max(one.wanted, 1), 0)
+            found.append((one.frame, lost))
             before = one.frame
+        return found
+
+    def lost(self) -> Counter[int]:
+        found = Counter()
+        for frame, pictures in self.losses():
+            found[frame] += pictures
         return +found
 
     def margins(self) -> tuple[float, float] | None:
@@ -69,34 +76,38 @@ class Pace:
 
 @dataclass(frozen=True)
 class Behind:
+    turn: int
     frame: int
     pictures: int
-
-
-def _first_added(mine: list[int], theirs: list[int]) -> int:
-    best = {0: (0, NEVER)}
-    for index, frame in enumerate(theirs):
-        ways = {}
-        for added, (cost, first) in best.items():
-            if index - added < len(mine):
-                ways.setdefault(added, []).append((cost + abs(frame - mine[index - added]), first))
-            if added < len(theirs) - len(mine):
-                ways.setdefault(added + 1, []).append((cost, min(first, frame)))
-        best = {added: min(found) for added, found in ways.items()}
-    return best[len(theirs) - len(mine)][1]
+    turns: int
 
 
 def behind(original: Pace, other: Pace) -> Behind | None:
-    mine, theirs = (sorted(one.lost().elements()) for one in (original, other))
-    if len(theirs) <= len(mine):
+    pairs = zip_longest(original.losses(), other.losses(), fillvalue=(0, 0))
+    more = [(turn, frame, lost - allowed)
+            for turn, ((_, allowed), (frame, lost)) in enumerate(pairs, 1) if lost > allowed]
+    if not more:
         return None
-    return Behind(_first_added(mine, theirs), len(theirs) - len(mine))
+    turn, frame, _ = more[0]
+    return Behind(turn, frame, sum(pictures for *_, pictures in more), len(more))
+
+
+def unpaired(original: Pace, other: Pace) -> list[str]:
+    reasons = [
+        f"pictures that turn {turn} wants, at picture {theirs.frame}: "
+        f"{mine.wanted}, then {theirs.wanted}"
+        for turn, (mine, theirs) in enumerate(zip(original.turns, other.turns), 1)
+        if mine.wanted != theirs.wanted
+    ][:1]
+    if len(original.turns) != len(other.turns):
+        reasons.append("turns ended by the main loop: "
+                       f"{len(original.turns)}, then {len(other.turns)}")
+    return reasons
 
 
 def slowest(original: Pace, other: Pace) -> tuple[int, float] | None:
-    kept = {one.frame: one.margin for one in original.turns}
-    given_up = [(kept[one.frame] - one.margin, one.frame)
-                for one in other.turns if one.frame in kept]
+    given_up = [(mine.margin - theirs.margin, theirs.frame)
+                for mine, theirs in zip(original.turns, other.turns)]
     if not given_up:
         return None
     margin, frame = max(given_up)

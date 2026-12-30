@@ -43,8 +43,10 @@ limits:
   A ROM that reaches it at another picture is told, and refused beyond two pictures.
   A ROM that rests where the original does not is told too.
   A picture is lost when a turn of the main loop takes a refresh of the screens more than the
-  game wants (scenes/pace.json). A ROM that loses more of them than the original in a scene is
-  refused. The margin is what is left before the refresh that the loop waits for, once its work
+  game wants (scenes/pace.json). The turns of the two ROMs are compared one by one: a ROM that
+  loses more of them in a turn than the original in the same turn is refused, whatever it gains
+  elsewhere. So is a ROM that ends another number of turns or whose turn wants another number of
+  pictures. The margin is what is left before the refresh that the loop waits for, once its work
   is done: it is told, with the turn that gives up most of it, and refuses nothing. Both are
   those of the emulator, not of a console.
   Each word that differs between the two ROMs is explained before the scene, or the ROM is

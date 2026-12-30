@@ -9,13 +9,14 @@ from player.built import Built
 from player.cartridge import Cartridge
 from player.emulator import Emulator
 from player.function import Function
-from player.pace import Behind, Pace, behind, load_pace
+from player.pace import Behind, Pace, behind, load_pace, unpaired
 from player.rules import Finding, Rules
 from player.scene import Scene
 from player.session import EPILOGUE, Checkpoint, live_objects, read_word, walk
 
 MOST_LATE = 2
 EQUAL, DIVERGES, SLOWER, MUTE = "equal", "DIVERGES", "SLOWER", "MUTE"
+UNPAIRED = "UNPAIRED"
 
 
 @dataclass
@@ -38,11 +39,17 @@ class Comparison:
             return DIVERGES
         if self.behind:
             return SLOWER
+        if self.unpaired:
+            return UNPAIRED
         return MUTE if self.mute else EQUAL
 
     @property
     def behind(self) -> Behind | None:
         return behind(*self.paces)
+
+    @property
+    def unpaired(self) -> list[str]:
+        return unpaired(*self.paces)
 
 
 def _objects(scene: Scene, left: Checkpoint, right: Checkpoint) -> list[Finding]:

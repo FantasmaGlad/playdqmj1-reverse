@@ -17,6 +17,7 @@ const REACHED: &str = "a function that is not of the game reaches the data";
 const REACHES: &str = "it reaches data of the game";
 
 pub const SHARED_ADDRESS: &str = "another module has a function at the same address";
+const ON_A_TABLE: &str = "The table at ";
 pub const TABLE_OF_THE_GAME: &str =
     "The table at @, which @ of the game reads, holds its address at @.";
 pub const TABLE_OF_THE_KIT: &str =
@@ -45,8 +46,17 @@ pub fn prove(ledger: &Ledger<'_>, own: Key, sentence: &str, places: &[Key]) -> (
     if let Some(proof) = of_the_game {
         return (Side::Game, proof);
     }
-    prove_outside(ledger, own, sentence, places)
-        .map_or((Side::Free, Ok(())), |proof| (Side::Outside, proof))
+    prove_outside(ledger, own, sentence, places).map_or_else(
+        || (Side::Free, free(sentence)),
+        |proof| (Side::Outside, proof),
+    )
+}
+
+fn free(sentence: &str) -> Proof {
+    require(
+        !sentence.starts_with(ON_A_TABLE),
+        "its evidence on a table is not a sentence that the check knows",
+    )
 }
 
 fn prove_by_table(

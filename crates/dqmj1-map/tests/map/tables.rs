@@ -75,6 +75,26 @@ fn a_table_of_the_kit_holds_the_word() {
 }
 
 #[test]
+fn a_sentence_on_a_table_is_never_free() {
+    let unfinished = OF_THE_KIT.trim_end_matches('.');
+    let unsettled = format!(
+        "Not the game. {unfinished} Whether it is the kit or a library linked with it is not established."
+    );
+    for (name, origin, evidence) in [
+        ("kit-table-unfinished", "sdk", unfinished),
+        ("kit-table-unfinished-library", "library", unfinished),
+        ("kit-table-unfinished-unsettled", "unknown", &unsettled),
+    ] {
+        expect(
+            name,
+            &[READ],
+            [own(origin, evidence), reader("sdk", FREE)],
+            "note note_2000008: its evidence on a table is not a sentence that the check knows",
+        );
+    }
+}
+
+#[test]
 fn a_table_of_the_kit_proves_the_kit_alone() {
     let unsettled = format!(
         "Not the game. {OF_THE_KIT} Whether it is the kit or a library linked with it is not established."

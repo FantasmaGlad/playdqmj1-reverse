@@ -61,7 +61,7 @@ fn prove_by_use(ledger: &Ledger<'_>, own: Key, sentence: &str, places: &[Key]) -
             "The table at @, which @ of the game reads, holds its address at @.",
             [table, user, word],
         ) => used_by_game(ledger, *table, *user).and_then(|()| {
-            let inside = table.0 == word.0 && table.1 <= word.1 && ledger.holds_word(*word);
+            let inside = ledger.holds_entry(*table, *word);
             require(inside, "the table holds no such word")
         }),
         ("@, a function of the game, takes its address.", [user]) => {

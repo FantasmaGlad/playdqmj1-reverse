@@ -257,6 +257,7 @@ fn a_table_or_a_pointer_of_the_game_proves_the_game() {
     for (name, word) in [
         ("table-code", "0x02000078"),
         ("table-odd", "0x02000082"),
+        ("table-next", "0x02000090"),
         ("table-end", "0x020000a0"),
     ] {
         let evidence = table.evidence.replace("0x02000084", word);

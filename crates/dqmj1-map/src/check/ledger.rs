@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use super::functions::{covers, function_over};
+use super::functions::{contains, covers, function_over};
 use super::notes::Note;
 use super::{Charted, GAME, START_CODE};
 use crate::facts::{FunctionFacts, Place};
@@ -140,6 +140,17 @@ impl<'a> Ledger<'a> {
             && facts.is_some_and(|facts| {
                 let mut spans = facts.data.iter();
                 spans.any(|span| span.address <= key.1 && key.1.saturating_add(4) <= span.end())
+            })
+    }
+
+    pub fn holds_entry(&self, table: Key, word: Key) -> bool {
+        let facts = self.charted.get(&table.0);
+        table.0 == word.0
+            && word.1.is_multiple_of(4)
+            && facts.is_some_and(|facts| {
+                let mut spans = facts.data.iter();
+                let span = spans.find(|span| contains(**span, table.1));
+                span.is_some_and(|span| table.1 <= word.1 && word.1.saturating_add(4) <= span.end())
             })
     }
 

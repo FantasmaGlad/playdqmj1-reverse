@@ -76,6 +76,20 @@ class Commands(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("two: real DIVERGES", text)
 
+    def test_every_reason_of_a_verdict_is_counted_and_written(self) -> None:
+        at, body = ["--at", str(self.sample.root / "work")], '#include "game.h"\nint one(void)\n{\n\treturn 1;\n}\n'
+        self.assertEqual(ran("batch", self.name, *at, *self.whole)[0], 0)
+        self.sample.write("work/tree/battle/one.c", body)
+        for count, last, more in ((1, 1, ""), (6, 6, ""), (12, 12, ""), (15, 12, "; and 3 more")):
+            reasons = [f"never seen: case {rank}" for rank in range(1, count + 1)]
+            rule = {"name": "one", "path": "battle/one.c", "in": "return 1", "verdict": "PARTIAL", "reasons": reasons}
+            whole = [*self.whole[:-1], str(self.sample.script(rules=[rule]))]
+            with self.subTest(count):
+                told = f"one: real PARTIAL, {count} reason{'s' if count > 1 else ''}: {'; '.join(reasons[:last])}{more}\n"
+                self.assertIn(told, ran("batch", self.name, *at, *whole, "--resume")[1])
+                rows = json.loads(ran("batch", self.name, *at, *whole, "--resume", "--json")[1])["missing"]
+                self.assertEqual([row["reasons"] for row in rows if row["cause"].startswith("real PARTIAL")], [reasons])
+
     def test_the_time_given_holds_the_whole_command(self) -> None:
         sample, at = self.sample, ["--at", str(self.sample.root / "work")]
         self.assertEqual(ran("batch", self.name, *at, *self.whole)[0], 0)

@@ -20,6 +20,7 @@ from batching.tree import Tree
 
 TREE, READ, CARD = Path("tree"), Path("read"), "batch.json"
 LARGEST_CARD = 16 << 20
+MOST_SHOWN = 12
 NOT_ASKED = "not asked for, so not judged"
 FAULTS_LATER = "faults are planted once every function asked for is equal"
 FIELDS = frozenset(("schema", "batch", "functions", "map", "tree"))
@@ -39,6 +40,7 @@ class Missing:
     name: str
     cause: str
     is_waiting: bool = False
+    reasons: tuple[str, ...] = ()
 
 
 def page_name(place: Place) -> str:
@@ -130,9 +132,16 @@ class Folder:
         return found + refused + silent + [replace(each, place=names.get(each.name)) for each in unproven]
 
 
+def _told(reasons: tuple[str, ...]) -> str:
+    if not reasons:
+        return ""
+    more = [f"and {len(reasons) - MOST_SHOWN} more"] if len(reasons) > MOST_SHOWN else []
+    return f", {len(reasons)} reason{'s' if len(reasons) > 1 else ''}: {'; '.join([*reasons[:MOST_SHOWN], *more])}"
+
+
 def _causes(verdicts: list[Verdict]) -> list[Missing]:
     refused = [each for each in verdicts if not each.is_equal]
-    return [Missing(None, each.name, f"{each.mode} {each.word} {'; '.join(each.reasons[:3])}".rstrip(), each.is_waiting) for each in refused]
+    return [Missing(None, each.name, f"{each.mode} {each.word}{_told(each.reasons)}", each.is_waiting, each.reasons) for each in refused]
 
 
 def _unproven(prover: Prover, tree: Path, names: list[str], within: float, has_faults: bool) -> list[Missing]:

@@ -4,10 +4,11 @@ import argparse
 import json
 import os
 import sys
+import time
 from collections.abc import Sequence
 from pathlib import Path
 
-from player import compare, report
+from player import compare, report, suite
 from player.built import Built, open_built
 from player.capture import capture
 from player.cartridge import Cartridge, identify
@@ -41,6 +42,13 @@ limits:
   thread waits for the next picture and nothing is being drawn or read (scenes/instants.json).
   A ROM that reaches it at another picture is told, and refused beyond two pictures.
   A ROM that rests where the original does not is told too.
+  A picture is lost when a turn of the main loop takes a refresh of the screens more than the
+  game wants (scenes/pace.json). The turns of the two ROMs are compared one by one: a ROM that
+  loses more of them in a turn than the original in the same turn is refused, whatever it gains
+  elsewhere. So is a ROM that ends another number of turns or whose turn wants another number of
+  pictures. The margin is what is left before the refresh that the loop waits for, once its work
+  is done: it is told, with the turn that gives up most of it, and refuses nothing. Both are
+  those of the emulator, not of a console.
   Each word that differs between the two ROMs is explained before the scene, or the ROM is
   refused. Space given up by the listed functions, and fast code past the original, belong to
   the C: a fault of the C or of its linking that has no visible effect in the scene is not
@@ -65,6 +73,18 @@ def _patience(text: str) -> float:
     return value
 
 
+def _add_players(to: argparse.ArgumentParser) -> None:
+    to.add_argument("--rom", type=Path, help="the original ROM, opened read-only")
+    to.add_argument("--patience", type=_patience, default=1.0, help="factor on every time limit")
+
+
+def _add_built(to: argparse.ArgumentParser) -> None:
+    to.add_argument("--built", type=Path, required=True,
+                    help="the built ROM, its listing beside it")
+    to.add_argument("--map", type=Path, default=MAP,
+                    help="the map that gives the size of each function")
+
+
 def parser() -> argparse.ArgumentParser:
     top = argparse.ArgumentParser(
         prog=PROGRAM, epilog=EPILOG, formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -76,9 +96,7 @@ def parser() -> argparse.ArgumentParser:
     shared.add_argument("scene", type=Path, help="a scene of scenes/library")
     shared.add_argument("--json", action="store_true", help="one JSON document on the output")
     played = argparse.ArgumentParser(add_help=False, parents=[shared])
-    played.add_argument("--rom", type=Path, help="the original ROM, opened read-only")
-    played.add_argument("--patience", type=_patience, default=1.0,
-                        help="factor on every time limit")
+    _add_players(played)
     actions.add_parser("check", parents=[shared], help="read a scene, without a ROM")
     record = actions.add_parser("record", parents=[played], help="fingerprints of each checkpoint")
     record.add_argument("--pictures", type=Path,
@@ -89,10 +107,16 @@ def parser() -> argparse.ArgumentParser:
         each.add_argument("--values", action="store_true",
                           help="show the values that differ, never to publish")
         if name == "compare":
-            each.add_argument("--built", type=Path, required=True,
-                              help="the built ROM, its listing beside it")
-            each.add_argument("--map", type=Path, default=MAP,
-                              help="the map that gives the size of each function")
+            _add_built(each)
+    several = actions.add_parser("suite", help="compare several scenes, or a share of them")
+    several.add_argument("scenes", type=Path, nargs="+", help="scenes of scenes/library")
+    several.add_argument("--share", type=suite.share, default=(1, 1), metavar="K/N",
+                         help="the scenes of part K of N, of about the same length")
+    several.add_argument("--json", action="store_true", help="one JSON document on the output")
+    several.add_argument("--values", action="store_true",
+                         help="show the values that differ, never to publish")
+    _add_players(several)
+    _add_built(several)
     stored = actions.add_parser("capture", parents=[played],
                                 help="store the memory at the end of a step")
     stored.add_argument("--name", required=True, help="name of the state")
@@ -108,8 +132,8 @@ def parser() -> argparse.ArgumentParser:
 
 
 class Stage:
-    def __init__(self, options: argparse.Namespace) -> None:
-        self.scene = load(options.scene, drafted=options.action == "record")
+    def __init__(self, options: argparse.Namespace, scene: Path) -> None:
+        self.scene = load(scene, drafted=options.action == "record")
         rom, driver = options.rom or os.environ.get(ROM), os.environ.get(DRIVER)
         if not rom:
             raise Usage(f"no ROM, give --rom or set {ROM}")
@@ -157,8 +181,10 @@ def _check(options: argparse.Namespace) -> int:
     return DONE
 
 
-def _pair(options: argparse.Namespace, built_path: Path | None) -> int:
-    stage = Stage(options)
+def _played(
+    options: argparse.Namespace, scene: Path, built_path: Path | None
+) -> dict[str, object]:
+    stage = Stage(options, scene)
     built = open_built(built_path, stage.original, options.map) if built_path else None
     rules = Rules(stage.original, stage.scene, built)
     other = built.cartridge if built else stage.original
@@ -168,7 +194,34 @@ def _pair(options: argparse.Namespace, built_path: Path | None) -> int:
         result = compare.play(stage.scene, rules, (one, two), (stage.original, other))
         if built:
             compare.count_passages(result, built, two)
-    return _settle(report.compared(result, rules, built, options.values), options)
+    return report.compared(result, rules, built, options.values)
+
+
+def _pair(options: argparse.Namespace, built_path: Path | None) -> int:
+    return _settle(_played(options, options.scene, built_path), options)
+
+
+def _suite(options: argparse.Namespace) -> int:
+    chosen, told, refused = suite.shared(options.scenes, *options.share), [], 0
+    if not chosen:
+        raise Usage("this share holds no scene")
+    for path in chosen:
+        started = time.monotonic()
+        try:
+            one = _played(options, path, options.built)
+        except Refused as error:
+            refused += 1
+            print(f"error: {path.stem}: {error}", file=sys.stderr)
+            continue
+        told.append(one | {"seconds": round(time.monotonic() - started, 1)})
+        if not options.json:
+            print("\n".join([*report.lines(one), f"  seconds={told[-1]['seconds']}"]), flush=True)
+    equal = sum(report.succeeded(one) for one in told)
+    if options.json:
+        _print({"schema": report.SCHEMA, "scenes": told, "refused": refused})
+    else:
+        print(f"scenes={len(chosen)} equal={equal} refused={refused}")
+    return DONE if equal == len(chosen) else FAILED
 
 
 def _store_picture(directory: Path, index: int, picture: bytes) -> None:
@@ -180,7 +233,7 @@ def _store_picture(directory: Path, index: int, picture: bytes) -> None:
 
 
 def _record(options: argparse.Namespace) -> int:
-    stage = Stage(options)
+    stage = Stage(options, options.scene)
     told = []
     with stage.emulator("original") as emulator:
         stage.prepare(emulator)
@@ -207,7 +260,7 @@ def _capture(options: argparse.Namespace) -> int:
     into = options.into or os.environ.get(STATES)
     if not into:
         raise Usage(f"no directory of states, give --into or set {STATES}")
-    stage = Stage(options)
+    stage = Stage(options, options.scene)
     with stage.emulator("original") as emulator:
         stage.prepare(emulator)
         after = stage.scene.frames if options.after is None else options.after
@@ -224,7 +277,7 @@ def _capture(options: argparse.Namespace) -> int:
 def _trace(options: argparse.Namespace) -> int:
     if not 1 <= options.bytes <= LONGEST_WATCH:
         raise Usage(f"--bytes goes from 1 to {LONGEST_WATCH}")
-    stage = Stage(options)
+    stage = Stage(options, options.scene)
     writes, dropped = [], 0
     with stage.emulator("original") as emulator:
         stage.prepare(emulator)
@@ -246,7 +299,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
     options = parser().parse_args(arguments)
     actions = {
         "protocol": _protocol, "check": _check, "record": _record, "capture": _capture,
-        "trace": _trace,
+        "trace": _trace, "suite": _suite,
         "repeat": lambda chosen: _pair(chosen, None),
         "compare": lambda chosen: _pair(chosen, chosen.built),
     }

@@ -44,7 +44,7 @@ A change that narrows a known gap also updates its record in `diff-harness/harne
 
 ## Scenes
 
-A ROM built from the C is compared with the original on the short scenes of `scenes/library`. A scene is a script of keys and stylus that `scenes/run.py` plays on both ROMs. At each checkpoint `scenes/run.py` compares both screens, then the main memory, the fast memories of the ARM9 and the save.
+A ROM built from the C is compared with the original on the short scenes of `scenes/library`. A scene is a script of keys and stylus that `scenes/run.py` plays on both ROMs. At each checkpoint `scenes/run.py` compares both screens, then the main memory, the fast memories of the ARM9 and the save. It counts the pictures that each ROM loses, too.
 
 ```bash
 python3 scenes/run.py --help
@@ -62,13 +62,28 @@ python3 scenes/run.py compare \
   scenes/library/battle-scout.json --built /roms/built.nds
 ```
 
+`suite` compares every scene that it is given, or one share of them. Three commands side by side play the library, each with two emulators and less than 2 GiB of memory:
+
+```bash
+for share in 1/3 2/3 3/3; do
+  python3 scenes/run.py suite scenes/library/*.json \
+    --built /roms/built.nds --share $share > suite-${share%/3}.log &
+done
+wait
+```
+
+`wait` alone hides a failure: read the last line of each log, `scenes=<n> equal=<n> refused=0`.
+
 1. A difference is a fault of the built ROM until the code of the game proves otherwise. Its place, its rule and its proof then enter `scenes/exclusions.json`.
 2. A new scene starts without fingerprints: `record --json` gives those of `expected`, and refuses a checkpoint after which the game does not come to rest, as while it loads.
 3. The counter of a function is set aside only past the fast code of the original, behind the relay that its entry goes through. Any other counter is refused.
 4. Before a scene is played, each word that differs between the built ROM and the original is explained, or the ROM is refused. A function that is moved, a function left in place and a table keep the words of the original, but for the branches and addresses that follow what moved; one that still names an old place is refused too. `map/` gives the place and the size of each function. A function that is moved and not written is also refused when it reads or computes an address beside its own body from the program counter, or when it runs into the next function without a branch and that one does not move with it. A function that another one runs into, or reads that way, is neither replaced nor moved alone.
 5. Free of that rule are the space that the listed functions gave up and the fast code past the original, because nothing but the C leads there. In the space given up, code that no function of the listing holds and no other code names is refused. An unconditional ARM call that the C makes into the programs arrives at the start of a function, or is refused.
 6. A word of the program that falls inside a moved function of an overlay, and not at its start, is read as a number: it stays, and `compare` lists its address. An address that starts a function in two overlays, one of them moved, is refused.
-7. A written function with a new entry has a counter. A fault of the C or of its linking that has no visible effect in the scene is not found.
+7. The main loop of the game, at `0x02000c2c`, ends each turn in `0x0203de34`: it waits there until the refreshes counted since its last turn reach the number that the game wants, two almost everywhere. When drawing is still left after that, it waits for one refresh more, at `0x0203de78`. `scenes/pace.json` gives both words and their proof. Each refresh above that number, that last one too, is a picture lost, as while the game loads. The turns of the two ROMs are compared one by one: the built ROM is `SLOWER` when one of its turns loses a picture more than the same turn of the original, even if it gains as many while the game loads. It is `UNPAIRED` when it ends another number of turns, or when one of its turns wants another number of refreshes.
+8. The margin is the time left before the refresh that the loop waits for, once the work of the turn is done. It is negative without a loss when the work waits for a refresh itself, as on the island. A fall of the margin is told and refuses nothing: look at the turn that `compare` names.
+9. The pictures lost and the margin are those of the emulator, and the counters of the functions take their share of the time.
+10. A written function with a new entry has a counter. A fault of the C or of its linking that has no visible effect in the scene is not found.
 
 ## Map
 

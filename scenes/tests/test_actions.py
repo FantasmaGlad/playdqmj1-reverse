@@ -83,7 +83,8 @@ class OtherActionTest(PlayBench):
         with contextlib.redirect_stdout(out):
             self.assertEqual(cli.main(["protocol"]), 0)
         for order in ("open", "patch", "save", "boot", "load-state", "step", "keys", "touch",
-                      "read", "write", "picture", "info", "await", "held", "trace", "writes", "quit"):
+                      "read", "write", "picture", "info", "await", "held", "trace", "writes", "pace",
+                       "turns", "quit"):
             self.assertRegex(out.getvalue(), rf"(?m)^  {order} ?")
 
     def test_record_gives_the_same_fingerprints_twice(self):

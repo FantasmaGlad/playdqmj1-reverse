@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import time
 import unittest
 from unittest import mock
 
@@ -75,6 +76,43 @@ class Commands(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("two: real DIVERGES", text)
 
+    def test_every_reason_of_a_verdict_is_counted_and_written(self) -> None:
+        at, body = ["--at", str(self.sample.root / "work")], '#include "game.h"\nint one(void)\n{\n\treturn 1;\n}\n'
+        self.assertEqual(ran("batch", self.name, *at, *self.whole)[0], 0)
+        self.sample.write("work/tree/battle/one.c", body)
+        for count, last, more in ((1, 1, ""), (6, 6, ""), (12, 12, ""), (15, 12, "; and 3 more")):
+            reasons = [f"never seen: case {rank}" for rank in range(1, count + 1)]
+            rule = {"name": "one", "path": "battle/one.c", "in": "return 1", "verdict": "PARTIAL", "reasons": reasons}
+            whole = [*self.whole[:-1], str(self.sample.script(rules=[rule]))]
+            with self.subTest(count):
+                told = f"one: real PARTIAL, {count} reason{'s' if count > 1 else ''}: {'; '.join(reasons[:last])}{more}\n"
+                self.assertIn(told, ran("batch", self.name, *at, *whole, "--resume")[1])
+                rows = json.loads(ran("batch", self.name, *at, *whole, "--resume", "--json")[1])["missing"]
+                self.assertEqual([row["reasons"] for row in rows if row["cause"].startswith("real PARTIAL")], [reasons])
+
+    def test_the_time_given_holds_the_whole_command(self) -> None:
+        sample, at = self.sample, ["--at", str(self.sample.root / "work")]
+        self.assertEqual(ran("batch", self.name, *at, *self.whole)[0], 0)
+        apart = ["--copy", str(sample.root / "copy"), "--answer", str(sample.root / "answer.json")]
+        for action, within, words in (
+            ("check", "10", ["batch", self.name, *at, *self.whole[:6], "--resume"]), ("check", "40", ["trap", *at, *self.map, *apart]),
+        ):
+            bench = str(sample.script(sleeps={action: 110}))
+            started = time.monotonic()
+            code, _, errors = ran(*words, "--bench", bench, "--within", within)
+            with self.subTest(words[0]):
+                self.assertLess(time.monotonic() - started, 100)
+                self.assertEqual(code, 1)
+                self.assertIn("the time is over, give the same command again to go on", errors)
+
+    def test_a_trap_asks_for_the_time_that_it_keeps(self) -> None:
+        apart = ["--copy", str(self.sample.root / "copy"), "--answer", str(self.sample.root / "answer.json")]
+        for within in ("10", "39.9", "236"):
+            with self.subTest(within):
+                code, _, errors = ran("trap", "--at", "work", *self.map, *apart, "--within", within)
+                self.assertEqual(code, 2)
+                self.assertIn("argument --within: from 40 to 235 seconds", errors)
+
     def test_a_place_that_cannot_be_written_is_told(self) -> None:
         self.sample.write("file", "")
         inside = str(self.sample.root / "file/plan")
@@ -95,6 +133,7 @@ class Commands(unittest.TestCase):
             [], ["cut"], ["batches", "--order", "none"], ["pick", "overlay1", "2184b40"],
             ["pick", "overlay1", "0x02184b44", *self.whole[:6]], ["batch", "x", *at, *self.whole, "--within", "900"],
             ["status", *self.whole[:6], "--bench", "none.py"],
+            ["status", *self.whole, "--within", "60"], ["batch", self.name, *at, *self.whole, "--within", "60"],
         ):
             with self.subTest(words):
                 self.assertEqual(ran(*words)[0], 2)

@@ -15,11 +15,11 @@ from batching.launch import launch
 REPOSITORY = Path(__file__).resolve().parents[2]
 SIMULATED, STRICT, REAL, MUTANTS = "simulated", "strict", "real", "mutants"
 MODES = (SIMULATED, STRICT, REAL)
-EQUAL = "equal"
-VERDICTS = frozenset((EQUAL, "SHORT", "PARTIAL", "DIVERGES", "CRASHED", "PROTOTYPE", "unstable", "WAITING"))
+EQUAL, WAITING = "equal", "WAITING"
+VERDICTS = frozenset((EQUAL, "SHORT", "PARTIAL", "DIVERGES", "CRASHED", "PROTOTYPE", "unstable", WAITING))
 PASSED, FAILED = 0, 1
 REJECTION = "error: "
-MARGIN = 30.0
+MARGIN, MOST_MARGIN = 0.25, 30.0
 LARGEST_PROGRAM = 4 << 20
 
 
@@ -33,6 +33,10 @@ class Verdict:
     @property
     def is_equal(self) -> bool:
         return self.word == EQUAL
+
+    @property
+    def is_waiting(self) -> bool:
+        return self.word == WAITING
 
     def __str__(self) -> str:
         why = f": {self.reasons[0]}" if self.reasons else ""
@@ -104,7 +108,8 @@ class Prover:
     ) -> list[Verdict]:
         if not names:
             return []
-        code, told = self._ask(action, tree, names, [*options, "--within", f"{within:.0f}"], within + MARGIN)
+        inside = within - min(MOST_MARGIN, within * MARGIN)
+        code, told = self._ask(action, tree, names, [*options, "--within", f"{inside:.1f}"], within)
         found: dict[tuple[str, str], Verdict] = {}
         try:
             for row in told["reports"]:

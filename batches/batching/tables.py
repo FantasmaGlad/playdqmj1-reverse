@@ -110,8 +110,8 @@ def _place(place: Place | None) -> dict[str, str]:
     return {} if place is None else {"module": place[0], "address": f"{place[1]:#010x}"}
 
 
-def missing_rows(missing: Sequence[Missing]) -> list[dict[str, str]]:
-    return [{**_place(each.place), "name": each.name, "cause": each.cause} for each in missing]
+def missing_rows(missing: Sequence[Missing]) -> list[dict[str, Any]]:
+    return [{**_place(each.place), "name": each.name, "cause": each.cause, "reasons": list(each.reasons)} for each in missing]
 
 
 def status_document(status: Status) -> dict[str, Any]:

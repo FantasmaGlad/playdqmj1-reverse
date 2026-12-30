@@ -4,6 +4,7 @@ import argparse
 import json
 import re
 import sys
+import time
 from pathlib import Path
 
 MODES = ("simulated", "strict", "real")
@@ -53,6 +54,7 @@ def main() -> int:
     choice = _choice()
     tree = Path(choice.tree)
     script = json.loads(Path(__file__).with_name("script.json").read_text())
+    time.sleep(script.get("sleeps", {}).get(choice.action, 0))
     if choice.action == "check":
         return _check(script, tree)
     if choice.action == "record":

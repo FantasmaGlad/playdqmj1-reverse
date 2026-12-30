@@ -11,6 +11,10 @@ DEFINITION = re.compile(r"\s*(?P<static>static\b)?[\w\s*]*?\b(?P<name>[A-Za-z_]\
 PARAMETER = re.compile(r"\s*(?:const\s+)?(?P<type>\w+)\s+\w+\s*")
 CONSTANT = re.compile(r"(?P<sign>case|\.\.\.|==|!=|>=|<=|(?<!<)<(?!<)|(?<![->])>(?!>))\s*(?P<number>0x[0-9a-fA-F]+|\d+)\b(?=\s*(?P<next>\.\.\.)?)")
 
+ORDERED = re.compile(r"(?P<left>\w+|[)\]])\s*(?<![-<>])(?P<sign><=|>=|<(?![<=])|>(?![>=]))\s*(?P<right>\w*)")
+LOOP = re.compile(r"\bfor \([^;]*;[^;]*;[^{;]*\)")
+NAMED = re.compile(r"[A-Z][A-Z0-9_]+")
+
 
 @dataclass(frozen=True)
 class Edit:
@@ -41,6 +45,12 @@ class Constant:
         return int(self.text, 0)
 
 
+@dataclass(frozen=True)
+class Order:
+    start: int
+    sign: str
+
+
 def bodies_of(path: Path, text: str) -> Iterator[Body]:
     clean = blanked(text)
     for start, end in statements(path, text):
@@ -63,10 +73,25 @@ def with_helpers(name: str, bodies: list[Body], text: str) -> list[Body]:
     return sorted(found.values(), key=lambda body: body.start)
 
 
+def _loops(body: Body, text: str) -> list[range]:
+    return [range(*found.span()) for found in LOOP.finditer(blanked(text), body.start, body.end)]
+
+
 def constants_in(body: Body, text: str) -> Iterator[Constant]:
+    loops, words = _loops(body, text), re.findall(r"\w+", text[body.start : body.end])
+    named = {part for word in words if not word[0].isdigit() for part in word.split("_")}
     for found in CONSTANT.finditer(blanked(text), body.start, body.end):
-        if found["next"] is None:
-            yield Constant(body.path, found.start("number"), found["sign"], found["number"])
+        at = found.start("number")
+        if found["next"] is None and found["number"] not in named and not any(at in loop for loop in loops):
+            yield Constant(body.path, at, found["sign"], found["number"])
+
+
+def orders_in(body: Body, text: str) -> Iterator[Order]:
+    loops = _loops(body, text)
+    for found in ORDERED.finditer(blanked(text), body.start, body.end):
+        at = found.start("sign")
+        if not any(NAMED.fullmatch(found[side]) for side in ("left", "right")) and not any(at in loop for loop in loops):
+            yield Order(at, found["sign"])
 
 
 def parameter_types(text: str, start: int, end: int) -> list[tuple[int, str] | None]:

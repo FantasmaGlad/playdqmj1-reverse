@@ -1,21 +1,18 @@
 from __future__ import annotations
 
-import re
 import shutil
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable
 from pathlib import Path
 
 from batching.csource import edited
 from batching.errors import Rejected
-from batching.faults import INFEASIBLE, Fault
+from batching.faults import Fault
 from batching.files import digest_of, read_bytes, read_text, write_whole
 from batching.launch import launch
-from batching.prover import Prover, Verdict
+from batching.prover import Prover
 from batching.reasons import SEPARATOR, Reasons
 from batching.tree import BUILD, LARGEST_FILE, Tree
 
-SEEN = re.compile(r"never seen: (0x[0-9a-f]{8}) (?:(taken|passed)|case (\d+))")
-LEVEL = re.compile(r"comparisons never seen at equality: ((?:0x[0-9a-f]{8} ?)+)")
 RESULTS = Path(BUILD) / "proof"
 
 
@@ -60,25 +57,6 @@ class Scratch:
             return None
         found = (path for path in sorted((self.root / BUILD).rglob("*.o")) if RESULTS not in path.relative_to(self.root).parents)
         return {str(path.relative_to(self.root)): digest_of(read_bytes(path, LARGEST_FILE)) for path in found}
-
-
-def outcomes_to_excuse(verdicts: Sequence[Verdict], function: str, tables: dict[int, int]) -> list[tuple[Path, str]] | None:
-    branches: list[tuple[Path, str]] = []
-    levels: list[tuple[Path, str]] = []
-    for verdict in verdicts:
-        if verdict.is_equal:
-            continue
-        if verdict.word != "PARTIAL" or verdict.name != function:
-            return None
-        for reason in verdict.reasons:
-            branch, level = SEEN.fullmatch(reason), LEVEL.fullmatch(reason)
-            if branch is not None and branch[2]:
-                branches.append((INFEASIBLE, f"{function} {branch[1]} {branch[2]}"))
-            elif branch is not None and int(branch[1], 16) in tables:
-                branches.append((INFEASIBLE, f"{function} {tables[int(branch[1], 16)] + 4 * int(branch[3]):#010x} taken"))
-            elif level is not None:
-                levels += [(INFEASIBLE, f"{function} {address} equal") for address in level[1].split()]
-    return list(dict.fromkeys(branches or levels)) or None
 
 
 def refusals_of(prover: Prover, scratch: Scratch) -> set[str]:

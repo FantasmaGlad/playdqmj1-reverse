@@ -94,14 +94,24 @@ class Commands(unittest.TestCase):
         sample, at = self.sample, ["--at", str(self.sample.root / "work")]
         self.assertEqual(ran("batch", self.name, *at, *self.whole)[0], 0)
         apart = ["--copy", str(sample.root / "copy"), "--answer", str(sample.root / "answer.json")]
-        for action, words in (("check", ["batch", self.name, *at, *self.whole[:6], "--resume"]), ("check", ["trap", *at, *self.map, *apart])):
-            bench = str(sample.script(sleeps={action: 60}))
+        for action, within, words in (
+            ("check", "10", ["batch", self.name, *at, *self.whole[:6], "--resume"]), ("check", "40", ["trap", *at, *self.map, *apart]),
+        ):
+            bench = str(sample.script(sleeps={action: 110}))
             started = time.monotonic()
-            code, _, errors = ran(*words, "--bench", bench, "--within", "17")
+            code, _, errors = ran(*words, "--bench", bench, "--within", within)
             with self.subTest(words[0]):
-                self.assertLess(time.monotonic() - started, 19)
+                self.assertLess(time.monotonic() - started, 100)
                 self.assertEqual(code, 1)
                 self.assertIn("the time is over, give the same command again to go on", errors)
+
+    def test_a_trap_asks_for_the_time_that_it_keeps(self) -> None:
+        apart = ["--copy", str(self.sample.root / "copy"), "--answer", str(self.sample.root / "answer.json")]
+        for within in ("10", "39.9", "236"):
+            with self.subTest(within):
+                code, _, errors = ran("trap", "--at", "work", *self.map, *apart, "--within", within)
+                self.assertEqual(code, 2)
+                self.assertIn("argument --within: from 40 to 235 seconds", errors)
 
     def test_a_place_that_cannot_be_written_is_told(self) -> None:
         self.sample.write("file", "")
@@ -123,6 +133,7 @@ class Commands(unittest.TestCase):
             [], ["cut"], ["batches", "--order", "none"], ["pick", "overlay1", "2184b40"],
             ["pick", "overlay1", "0x02184b44", *self.whole[:6]], ["batch", "x", *at, *self.whole, "--within", "900"],
             ["status", *self.whole[:6], "--bench", "none.py"],
+            ["status", *self.whole, "--within", "60"], ["batch", self.name, *at, *self.whole, "--within", "60"],
         ):
             with self.subTest(words):
                 self.assertEqual(ran(*words)[0], 2)

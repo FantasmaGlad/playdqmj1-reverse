@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 import sys
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from functools import cached_property
 from pathlib import Path
 
@@ -19,19 +19,22 @@ from batching.order import ORDERS, ordered
 from batching.prover import REPOSITORY, Prover, path_from
 from batching.status import Reader
 from batching.tables import missing_rows, pages_table, plan_document, plan_table, status_document, status_table
-from batching.trap import Trapper, trap_document, trap_table
+from batching.trap import LEAST_SECONDS, Trapper, trap_document, trap_table
 from batching.tree import Tree
 
 PASSED, FAILED, MISUSED = 0, 1, 2
 MOST_JOBS = 16
-MOST_SECONDS = 235.0
+MOST_SECONDS, USUAL_SECONDS = 235.0, 220.0
 
 
-def _within(text: str) -> float:
-    value = float(text)
-    if not 10 <= value <= MOST_SECONDS:
-        raise argparse.ArgumentTypeError(f"from 10 to {MOST_SECONDS:.0f} seconds")
-    return value
+def _seconds(least: float) -> Callable[[str], float]:
+    def read(text: str) -> float:
+        value = float(text)
+        if not least <= value <= MOST_SECONDS:
+            raise argparse.ArgumentTypeError(f"from {least:.0f} to {MOST_SECONDS:.0f} seconds")
+        return value
+
+    return read
 
 
 def _jobs(text: str) -> int:
@@ -83,7 +86,6 @@ def _parents() -> dict[str, argparse.ArgumentParser]:
     bench.add_argument("--bench", type=Path, default=REPOSITORY / "proof/run.py", help="program that compares the C with the game")
     bench.add_argument("--states", type=Path, default=path_from("PLAYDQMJ1_STATES"), help="folder of states, or PLAYDQMJ1_STATES")
     bench.add_argument("--jobs", type=_jobs, default=3, help="processes of the bench, 3 by default")
-    bench.add_argument("--within", type=_within, default=220.0, help="most seconds that the command takes, 220 by default")
     return parts
 
 
@@ -99,6 +101,7 @@ def parser() -> argparse.ArgumentParser:
     batch.add_argument("--at", type=Path, required=True, metavar="FOLDER", help="folder of the batch")
     batch.add_argument("--drafts", type=Path, help="folder of the drafts, code/ in the tree by default")
     batch.add_argument("--resume", action="store_true", help="compile, prove again and tell what is missing")
+    batch.add_argument("--within", type=_seconds(10), help="with --resume, most seconds that the command takes, 220 by default")
     batch.add_argument("--only", action="append", default=[], metavar="FUNCTION", help="with --resume, prove this one, repeat for several")
     trap = actions.add_parser("trap", parents=[parts["map"], parts["bench"]], help="copy a proved batch with hidden faults")
     trap.add_argument("--at", type=Path, required=True, metavar="FOLDER", help="folder of the proved batch")
@@ -106,6 +109,8 @@ def parser() -> argparse.ArgumentParser:
     trap.add_argument("--answer", type=Path, required=True, help="file that says what was planted, outside the copy")
     trap.add_argument("--seed", type=int, default=1, help="seed of the draw, 1 by default")
     trap.add_argument("--faults", type=int, choices=(2, 3), default=3, help="faults to plant, 3 by default")
+    told = "most seconds that the command takes, 220 by default"
+    trap.add_argument("--within", type=_seconds(LEAST_SECONDS), default=USUAL_SECONDS, help=told)
     status = actions.add_parser("status", parents=list(parts.values()), help="read the state of every function from its evidence")
     status.add_argument("--folders", type=Path, help="folder that holds the folders of the batches at work")
     status.add_argument("--reach", type=Path, action="append", default=[], help="list written by the bench, repeat for several")
@@ -133,6 +138,9 @@ def _batch(choice: Choice) -> int:
     folder = Folder(choice.at, choice.game, choice.cut)
     if choice.only and not choice.resume:
         raise Misused("--only goes with --resume")
+    if choice.within is not None and not choice.resume:
+        raise Misused("--within goes with --resume")
+    within = choice.within or USUAL_SECONDS
     if not choice.resume:
         pages = folder.create(choice.name, choice.source, choice.listed, choice.drafts or choice.tree / "code")
         rows = [{"page": str(page.path), "bytes": page.size, "lines": page.lines} for page in pages]
@@ -140,8 +148,8 @@ def _batch(choice: Choice) -> int:
         return PASSED
     if folder.batch().name != choice.name:
         raise Misused(f"{choice.at} is the folder of {folder.batch().name}")
-    with bounded(choice.within, choice.at):
-        changed, missing = folder.changed(), missing_rows(folder.missing(choice.prover, choice.within, choice.only))
+    with bounded(within, choice.at):
+        changed, missing = folder.changed(), missing_rows(folder.missing(choice.prover, within, choice.only))
     told = [f"missing: {row.get('module', 'tree')} {row.get('address', '')} {row['name']}: {row['cause']}" for row in missing]
     lines = [f"changed: {name}" for name in changed] + told + [f"{len(folder.batch().functions)} functions, {len(missing)} missing"]
     _print(choice, {"schema": 1, "batch": choice.name, "changed": changed, "missing": missing}, lines)

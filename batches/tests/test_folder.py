@@ -14,7 +14,7 @@ from batching.cut import cut_of
 from batching.errors import Late, Misused, Refused
 from batching.files import read_bytes, write_whole
 from batching.folder import CARD, FAULTS_LATER
-from batching.launch import launch
+from batching.launch import Outcome, bounded, launch
 from batching.prover import Prover
 from tests.desk import START, Desk
 from tests.needs import tools_only
@@ -53,6 +53,16 @@ class Launches(unittest.TestCase):
         with self.assertRaisesRegex(Refused, "larger than 4 bytes"):
             read_bytes(Path(__file__), 4)
 
+    def test_an_alarm_never_outlives_its_command(self) -> None:
+        before = signal.getsignal(signal.SIGALRM)
+        with bounded(60, Path("work")):
+            self.assertGreater(signal.getitimer(signal.ITIMER_REAL)[0], 0)
+        try:
+            self.assertEqual(signal.getitimer(signal.ITIMER_REAL)[0], 0)
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+        self.assertIs(signal.getsignal(signal.SIGALRM), before)
+
     def test_a_command_that_is_missing_is_named(self) -> None:
         with self.assertRaisesRegex(Refused, "no-such-program: cannot be run"):
             launch(["no-such-program"])
@@ -78,6 +88,15 @@ class Answers(Desk):
             self.sample.prover(stale=["one: old"], exit=0).check(self.sample.tree)
         with self.assertRaisesRegex(Refused, "against its own list"):
             self.sample.prover(missing=["one: no"], exit=0).record(self.sample.tree, ["one"])
+
+    def test_the_bench_is_given_less_time_than_its_command(self) -> None:
+        document = json.dumps({"schema": 1, "reports": [{"name": "one", "mode": "real", "verdict": "equal", "reasons": []}]})
+        for within, inside in ((40, "30.0"), (200, "170.0")):
+            with mock.patch("batching.prover.launch", return_value=Outcome(0, document, "")) as launched:
+                self.sample.prover().prove(self.sample.tree, ["one"], within, ("real",))
+            command, seconds = launched.call_args.args[0], launched.call_args.kwargs["seconds"]
+            with self.subTest(within):
+                self.assertEqual((command[command.index("--within") + 1], seconds), (inside, within))
 
     def test_the_time_of_a_proof_holds_its_margin(self) -> None:
         prover = self.sample.prover(sleeps={"prove": 60})

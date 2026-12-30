@@ -4,9 +4,9 @@ import unittest
 from pathlib import Path
 
 from batching.csource import Edit
-from batching.faults import DOMAINS, JUSTIFICATIONS, Fault
+from batching.faults import JUSTIFICATIONS, Fault
 from batching.reasons import Reasons
-from batching.records import Records
+from batching.tells import Tells
 from batching.tree import Tree
 from tests.sample import Sample
 
@@ -24,15 +24,10 @@ struct fighter {
 struct skill {
 \tu8 element;
 \tu8 aim;
+\ts16 variance;
+\ts16 cost;
+\tu16 tier : 3;
 };
-SIZE_IS(struct fighter, 8);
-FIELD_AT(struct fighter, weapon, 0x0);
-FIELD_AT(struct fighter, attack_stage, 0x1);
-FIELD_AT(struct fighter, resistances, 0x2);
-FIELD_AT(struct fighter, unknown_5, 0x5);
-FIELD_AT(struct fighter, hp, 0x6);
-SIZE_IS(struct skill, 2);
-FIELD_AT(struct skill, element, 0x0);
 extern struct fighter fighters[8];
 extern const struct skill *skills;
 extern u8 gauge;
@@ -41,6 +36,7 @@ u8 skill_element(u32 skill);
 u8 skill_aim(u32 skill);
 s16 skill_variance(u32 skill);
 s16 skill_power_min(u32 skill);
+s16 cost_of_skill(int foe);
 s16 power_of_skill(int target);
 int level_bracket(int level);
 int draw(void);
@@ -56,10 +52,6 @@ s16 power_of_skill(int target)
 \treturn target;
 }
 """
-DOMAIN_ROWS = """* @skills 2 256 0 1 27 : the element of every record of the skill table was read
-* fighters 8 8 2 2 7 : a resistance tier is one of eight
-* fighters 8 8 4 1 4 7 : the only writers of the tension stop at four
-"""
 RANGE_ROWS = """result draw 0 3 : each of the four returns loads a constant
 result level_bracket 0 3 : each of the four returns loads a constant
 result skill_aim 0 3 : every record of the skill table was read, and a number past its end gives zero
@@ -68,36 +60,13 @@ result skill_element 0 27 : the element of every record of the skill table was r
 
 
 class Case(unittest.TestCase):
-    def tree(self, domains: str = DOMAIN_ROWS, ranges: str = RANGE_ROWS, justified: str = "") -> Tree:
+    def tree(self, ranges: str = RANGE_ROWS, justified: str = "") -> Tree:
         sample = Sample(self)
         sample.function("arm9", 0x02000000)
-        files = {"include/game.h": HEADER, "battle/a.c": CODE, "rom/eur/domains.txt": domains}
+        files = {"include/game.h": HEADER, "battle/a.c": CODE}
         files |= {"rom/eur/ranges.txt": ranges, "rom/eur/justified.txt": justified}
         names = [("fighters", FIGHTERS), ("skills", SKILLS), ("gauge", GAUGE), ("tiers", TIERS)]
         return sample.plant_tree({"arm9": names}, files)
-
-
-class Bounds(Case):
-    def said(self, key: str, **lists: str) -> str | None:
-        fault = Fault("bound", "power_of_skill", "", (), ((DOMAINS, key),))
-        return Reasons(self.tree(**lists), 1).reason(fault)
-
-    def test_a_reason_names_the_field_that_is_bounded(self) -> None:
-        self.assertEqual(self.said("* fighters 8 8 0 1 134"), "the only writers of the weapon stop at 134")
-        self.assertEqual(self.said("* fighters 8 8 1 1 1"), "the only writers of the attack stage stop at one")
-        self.assertEqual(self.said("* gauge 1 1 0 1 3"), "the only writers of the gauge stop at three")
-
-    def test_a_field_without_a_name_or_already_bounded_has_no_reason(self) -> None:
-        for key in ("* fighters 8 8 5 1 3", "* fighters 8 8 4 1 3", "* fighters 8 8 3 1 5"):
-            with self.subTest(key):
-                self.assertIsNone(self.said(key))
-        for base in ("fighters", f"{FIGHTERS:#010x}"):
-            with self.subTest(base):
-                self.assertIsNone(self.said("* fighters 8 8 0 1 3", domains=f"{DOMAIN_ROWS}* {base} 8 8 0 1 9 : a count stops at nine\n"))
-
-    def test_a_reason_that_speaks_of_something_else_is_not_taken(self) -> None:
-        self.assertIsNone(self.said("* fighters 8 8 0 1 134", domains="* fighters 8 8 2 2 7 : a resistance tier is one of eight\n"))
-        self.assertIsNone(self.said("* fighters 8 8 0 1 134", domains="* gauge 1 1 0 1 7 : a battle holds eight fighters\n"))
 
 
 class Results(Case):
@@ -122,18 +91,15 @@ class Results(Case):
         self.assertEqual(self.said("skill_variance", "u16", ranges="", justified="result skill_aim : a skill at 0x02000000\n"), {None})
 
 
-class Fields(Case):
-    def test_a_field_is_read_from_the_headers(self) -> None:
-        records = Records(self.tree())
-        found = records.field("fighters", 1, [8], 64)
-        self.assertEqual(found.row(3) if found else None, "* fighters 8 8 1 1 3")
-        found = records.field("fighters", 0, [], 64)
-        self.assertEqual(found.row(134) if found else None, "* fighters 8 1 0 1 134")
-        found = records.field("gauge", 0, [], None)
-        self.assertEqual(found.row(3) if found else None, "* gauge 1 1 0 1 3")
-        for symbol, offset, steps, room in (
-            ("fighters", 0, [4], 64), ("fighters", 0, [8], 7), ("fighters", 4, [8], 64), ("fighters", 5, [8], 64), ("fighters", 6, [8], 64),
-            ("tiers", 0, [], 2), ("gauge", 1, [], 2), ("none", 0, [], 2),
+class Contradictions(Case):
+    def test_a_type_that_a_field_or_a_sister_denies_is_told(self) -> None:
+        tells = Tells(self.tree())
+        for name, old, new, body, is_told in (
+            ("skill_variance", "s16", "u8", "", True), ("skill_variance", "s16", "u16", "", True), ("skill_element", "u8", "s8", "", True),
+            ("cost_of_skill", "s16", "u8", "", True), ("cost_of_skill", "u8", "s8", "", False), ("skill_power_min", "s16", "u8", "", True), ("level_bracket", "int", "s16", "", False),
+            ("draw", "int", "s16", "return skills[0].variance;", False), ("draw", "int", "s8", "return skills[0].variance;", True),
+            ("draw", "u16", "u8", "return (skills->tier);", False), ("draw", "s16", "u8", "return skill_power_min(1);", True),
+            ("draw", "s16", "u8", "skill_power_min(1); return 0;", False),
         ):
-            with self.subTest(symbol=symbol, offset=offset, steps=steps):
-                self.assertIsNone(records.field(symbol, offset, steps, room))
+            with self.subTest(name=name, new=new, body=body):
+                self.assertEqual(tells.betray(name, Edit(Path("battle/a.c"), 0, old, new), body), is_told)

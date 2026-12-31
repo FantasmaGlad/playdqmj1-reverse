@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -21,6 +21,7 @@ SIGNED, UNSIGNED = 0x0D, frozenset((0x0F, 0x15, 0x1A, 0x1B, 0x22, 0x23))
 BLOCKS = {0x03: 2, 0x04: 4, 0x0A: 1}
 LONG_BLOCKS = frozenset((0x09, 0x18))
 REFERENCES = frozenset((0x11, 0x12, 0x13, 0x14, 0x15))
+SUBPROGRAM, INLINED = 0x2E, 0x1D
 
 
 @dataclass
@@ -161,3 +162,18 @@ class Dwarf:
                     origin = self.entries.get(entry.values.get(ABSTRACT_ORIGIN, -1), entry)
                     if NAME in origin.values:
                         yield origin.values[NAME], origin
+
+    def inlined_in(self, functions: Iterable[str]) -> frozenset[str]:
+        wanted, found = frozenset(functions), set()
+        todo = [each for unit in self.top for each in unit.children if each.tag == SUBPROGRAM and self._name(each) in wanted]
+        while todo:
+            entry = todo.pop()
+            if entry.tag == INLINED:
+                found.add(self._name(entry))
+            todo += entry.children
+        return frozenset(found)
+
+    def _name(self, entry: Entry) -> str:
+        while NAME not in entry.values and entry.values.get(ABSTRACT_ORIGIN) in self.entries:
+            entry = self.entries[entry.values[ABSTRACT_ORIGIN]]
+        return entry.values.get(NAME, "")

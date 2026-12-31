@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from bench.files import as_json, write_whole
-from bench.judge import DIVERGES, EQUAL, STRICT
+from bench.judge import DIVERGES, EQUAL, PROTOTYPE, SIMULATED, STRICT
 from bench.keys import key_of
 from bench.workbench import Bench
 
@@ -30,9 +30,10 @@ class Results:
     def _extra(self, name: str, mode: str) -> list:
         if mode == MUTANTS:
             return [sorted(self.bench.bounds.mutants.get(name, ())), self._extra(name, STRICT)]
-        if mode != STRICT:
-            return []
-        return sorted([cell, site] for cell, site in self.bench.bounds.strict.get(name, ()))
+        ours = sorted([*line] for line in self.bench.bounds.ours.get(name, ()))
+        if mode == STRICT:
+            return [*sorted([cell, site] for cell, site in self.bench.bounds.strict.get(name, ())), *ours]
+        return ours if mode == SIMULATED else []
 
     def key(self, name: str, touched: list[str]) -> str:
         return key_of(self.bench, name, touched)
@@ -60,6 +61,8 @@ class Results:
         if report["verdict"] == DIVERGES:
             row = {"key": self.key(name, []), "plan": plan, "extra": extra, "reason": report["reasons"][0]}
             write_whole(self._path(name, f"{mode}.{REFUTED}"), as_json(row))
+        if report["verdict"] == PROTOTYPE:
+            self._path(name, SIMULATED).unlink(missing_ok=True)
         if report["verdict"] == DIVERGES or self._row(name, mode).get("plan") == plan:
             place.unlink(missing_ok=True)
         return report
@@ -76,14 +79,28 @@ class Results:
         is_same = row.get("key") == self.key(name, []) and row.get("extra") == self._extra(name, mode)
         return row if is_same and "plan" in row and "reason" in row else None
 
+    def _unusual(self, name: str) -> set[str]:
+        function = self.bench.game.function(self.bench.symbols.by_name[name].place)
+        return set() if function is None else set(function.flow.unusual)
+
+    def cleared(self, name: str) -> int:
+        report = self._passing(name, SIMULATED) if name in self.bench.program.units else None
+        return 0 if report is None else report["cases"]
+
     def held(self, name: str, mode: str, plan: Row) -> Row | None:
+        report = self._passing(name, mode)
+        return report | {"name": name} if report is not None and self._row(name, mode).get("plan") == plan else None
+
+    def _passing(self, name: str, mode: str) -> Row | None:
         row = self._row(name, mode)
         report = row.get("report")
         if not isinstance(report, dict) or report.get("verdict") != EQUAL or self.refuted(name, mode) is not None:
             return None
         if row.get("key") != self.key(name, report.get("touched", [])) or row.get("extra") != self._extra(name, mode):
             return None
-        return report | {"name": name} if row.get("plan") == plan else None
+        if mode in (SIMULATED, STRICT) and not self._unusual(name) <= set(report.get("unread", ())):
+            return None
+        return report
 
     def touched(self, name: str, mode: str) -> list[str]:
         return self._row(name, mode).get("report", {}).get("touched", [])

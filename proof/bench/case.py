@@ -48,3 +48,13 @@ class Outcome:
     fault: str | None
     is_wild: bool
     is_escaped: bool = False
+
+
+@dataclass(frozen=True)
+class Verdict:
+    case: Case
+    original: Outcome
+    ours: Outcome | None
+    difference: str | None
+    discarded: str | None
+    cells: list[tuple[int, int]]

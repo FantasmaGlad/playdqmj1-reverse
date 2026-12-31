@@ -19,7 +19,7 @@ EXPECTED = {
     "ranges.txt": "result <function> <min> <max>, parameter <name> <min> <max> or buffer <function> <rank> <bytes>",
     "domains.txt": "<function or *> <base or @pointer> <step> <count> <offset> <length> <maximum> [mask]",
     "infeasible.txt": "<function> 0x<address> <taken, passed or equal>",
-    "justified.txt": "result <function>, strict <function> <cell> <call>, access <function> 0x<address> or mutant <function> <16 digits>",
+    "justified.txt": "result <function>, strict <function> <cell> <call>, access <function> 0x<address>, mutant <function> <16 digits> or ours <function> <16 digits> <place> <outcome>",
 }
 FORMS = {
     "ranges.txt": (
@@ -28,7 +28,13 @@ FORMS = {
     ),
     "domains.txt": (rf"(?:\w+|\*) @?\w+(?: {NUMBER}){{5,6}}",),
     "infeasible.txt": (r"\w+ 0x[0-9a-f]{8} (?:taken|passed|equal)",),
-    "justified.txt": (r"result \w+", r"strict \w+ \S+ 0x[0-9a-f]{8}", r"access \w+ 0x[0-9a-f]{8}", r"mutant \w+ [0-9a-f]{16}"),
+    "justified.txt": (
+        r"result \w+",
+        r"strict \w+ \S+ 0x[0-9a-f]{8}",
+        r"access \w+ 0x[0-9a-f]{8}",
+        r"mutant \w+ [0-9a-f]{16}",
+        r"ours \w+ [0-9a-f]{16} [\w.]+\+0x[0-9a-f]+ (?:[a-z-]+|(?:entry|byte)-\d{1,6}(?:[,-]\d{1,6})*)(?::[\w.]+\+0x[0-9a-f]+)?",
+    ),
 }
 
 
@@ -64,6 +70,7 @@ class Bounds:
         self.justified: set[str] = set()
         self.strict: dict[str, set[tuple[str, int]]] = {}
         self.mutants: dict[str, set[str]] = {}
+        self.ours: dict[str, set[tuple[str, str, str]]] = {}
         for name, read in (
             ("ranges.txt", self._range),
             ("domains.txt", self._domain),
@@ -143,6 +150,9 @@ class Bounds:
             return
         if words[0] == "mutant":
             self.mutants.setdefault(name, set()).add(words[2])
+            return
+        if words[0] == "ours":
+            self.ours.setdefault(name, set()).add((words[2], words[3], words[4]))
             return
         function, at = self.game.function(self.symbols.by_name[name].place), int(words[-1], 16)
         if function is None or not function.address <= at < function.end:

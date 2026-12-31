@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 from bench.gamemap import Function
 from bench.layout import lay_out, rank_of
+from bench.results import Results
 from bench.types import RUNTIME, Kind, Prototype
 from bench.workbench import Bench
 
@@ -50,6 +51,7 @@ def remarks_on(bench: Bench, names: list[str]) -> Iterator[Remark]:
         if function is not None and name not in RUNTIME:
             bench.bounds.layout(name, prototype)
             yield from _arguments(name, function, prototype)
+            yield from _unusual(bench, name, function)
             yield from _result(bench, name, function, prototype)
             yield from _buffers(bench, name, function, prototype)
     yield from _unknown_parameters(bench)
@@ -59,11 +61,19 @@ def _arguments(name: str, function: Function, prototype: Prototype) -> Iterator[
     declared, read = len(lay_out(prototype).words), function.flow.words
     if declared < read:
         yield Remark("PROTOTYPE", name, f"{declared} words of arguments declared, {read} read", True)
-    if function.flow.unusual:
-        yield Remark("PROTOTYPE", name, f"{', '.join(function.flow.unusual)} read before being written, which no prototype says", True)
     for argument, reason in function.flow.uncertain:
         if rank_of(argument) >= declared:
             yield Remark("UNCERTAIN", name, f"{argument} may be read ({reason}) and is not declared", False)
+
+
+def _unusual(bench: Bench, name: str, function: Function) -> Iterator[Remark]:
+    if not function.flow.unusual:
+        return
+    registers, cases = ", ".join(function.flow.unusual), Results(bench).cleared(name)
+    if cases:
+        yield Remark("CLEARED", name, f"{registers} looks read before being written, none of {cases} cases reads it so", False)
+    else:
+        yield Remark("PROTOTYPE", name, f"{registers} read before being written, which no prototype says", True)
 
 
 def _result(bench: Bench, name: str, function: Function, prototype: Prototype) -> Iterator[Remark]:

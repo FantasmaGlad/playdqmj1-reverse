@@ -100,7 +100,7 @@ def stormy(reach: Reach, inputs: Inputs, calls: list[Call], cells: list[tuple[in
         hit = [cell for cell in cells if any(low <= cell[0] < high for low, high in zones)]
         if hit and rng.random() < 0.4:
             address, size = rng.choice(hit)
-            value = rng.choice(inputs.constants) if rng.random() < 0.75 else rng.getrandbits(8 * size)
+            value = inputs.constant() if rng.random() < 0.75 else rng.getrandbits(8 * size)
             found[rank] = (reach.subject.admitted((address, value, size)),)
     return found
 
@@ -178,7 +178,7 @@ class Strict:
             return rng.choice((held + 4, held + 8, held + 0x20, *(base + 4 * rng.randrange(8) for base in POINTERS)))
         if turn % 3 == 2:
             return rng.randrange(8)
-        return rng.choice(self.inputs.constants) if turn % 3 else rng.getrandbits(8 * size)
+        return self.inputs.constant() if turn % 3 else rng.getrandbits(8 * size)
 
     def _try(self, visit: Visit, trials: Trials) -> None:
         address, held, size = visit.cell

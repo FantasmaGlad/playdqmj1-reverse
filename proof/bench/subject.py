@@ -4,92 +4,33 @@ import functools
 import gc
 from collections import Counter
 from collections.abc import Iterator
-from dataclasses import dataclass, replace
+from dataclasses import replace
 
 from bench.bounds import Domain
-from bench.case import Access, Call, Case, Cell, Outcome
+from bench.case import Access, Call, Case, Cell, Outcome, Verdict
 from bench.decode import CALLS, Code, strangers_in
+from bench.difference import difference_of, difference_so_far
+from bench.early import Early
 from bench.errors import Refused
 from bench.flags import flags_of, signed
+from bench.follow import Follow
 from bench.gamemap import OVERLAYS, Function
 from bench.layout import REGISTERS, Layout, lay_out, rank_of, unknown
-from bench.machine import FRAME, LAST_PAGE, MOST_CALLS, TOO_MANY_CALLS, Processor, Setting
+from bench.machine import ENDLESS, FRAME, LAST_PAGE, MOST_CALLS, MOST_INSTRUCTIONS, TOO_MANY_CALLS, Processor, Setting
+from bench.ours import ON_STACK, Goal, Ours
 from bench.program import LARGEST_PROGRAM, OURS, Placed, Unit
 from bench.states import State
 from bench.watch import Coverage, Watch, goals_of, saved_slots
 from bench.workbench import Bench
 
 UNALIGNED = "unaligned"
+LOST = "the original loses a saved register or the stack"
 ALIGNMENT = "stack slot"
+UNSETTLED = "bounds that do not settle"
 MOST_REPAIRS = 4
 LONG_CASES, LONG_CASE = 4, 1024
-
-
-@dataclass(frozen=True)
-class Verdict:
-    case: Case
-    original: Outcome
-    ours: Outcome | None
-    difference: str | None
-    discarded: str | None
-    cells: list[tuple[int, int]]
-
-
-def same_event(first: Call | Access, second: Call | Access) -> bool:
-    if not isinstance(first, Call) or not isinstance(second, Call):
-        return first == second
-    if first.callee != second.callee or first.memory != second.memory or len(first.arguments) != len(second.arguments):
-        return False
-    return all(_same_argument(left, right) for left, right in zip(first.arguments, second.arguments, strict=True))
-
-
-def _same_argument(first: object, second: object) -> bool:
-    if not isinstance(first, tuple) or not isinstance(second, tuple):
-        return first == second
-    return len(first[1]) == len(second[1]) and all(
-        left is None or left == right for left, right in zip(first[1], second[1], strict=True)
-    )
-
-
-def _shown(event: Call | Access) -> str:
-    if isinstance(event, Access):
-        after = "" if event.memory is None else f" after {len(event.memory)} changed bytes"
-        return f"{event.kind} {event.address:#010x} {event.size} {event.value:#x}{after}"
-    arguments = [f"{value:#x}" if isinstance(value, int) else "stack" for value in event.arguments]
-    return f"call {event.callee:#010x}({', '.join(arguments)}) after {len(event.memory)} changed bytes"
-
-
-def _difference_so_far(original: Outcome, ours: Outcome) -> str | None:
-    if ours.fault != TOO_MANY_CALLS:
-        return f"ours: {ours.fault or 'it returns'} where the original goes on calling"
-    return _apart(original, ours)
-
-
-def _apart(original: Outcome, ours: Outcome) -> str | None:
-    for rank, (first, second) in enumerate(zip(original.events, ours.events, strict=False)):
-        if not same_event(first, second):
-            return f"event {rank}: {_shown(first)}, ours {_shown(second)}"
-    if len(original.events) != len(ours.events):
-        return f"{len(original.events)} events, ours {len(ours.events)}"
-    return None
-
-
-def difference_of(original: Outcome, ours: Outcome, layout: Layout) -> str | None:
-    if ours.fault:
-        return f"ours: {ours.fault}"
-    if not ours.is_saved:
-        return "ours: a saved register or the stack is lost"
-    if layout.result.form != "void" and original.result != ours.result:
-        return f"result {original.result:#x}, ours {ours.result:#x}"
-    if layout.result.form == "wide" and original.high != ours.high:
-        return f"high half of the result {original.high:#x}, ours {ours.high:#x}"
-    apart = _apart(original, ours)
-    if apart is not None:
-        return apart
-    if original.memory != ours.memory:
-        apart = sorted(set(original.memory.items()) ^ set(ours.memory.items()))[:4]
-        return "memory " + ", ".join(f"{address:#010x}={byte:#04x}" for address, byte in apart)
-    return None
+MARK = 16
+PATIENCE = 8
 
 
 def _by_byte(late: dict[tuple[int, int], Counter[int]]) -> dict[int, Counter[int]]:
@@ -137,16 +78,36 @@ class Subject:
             raise self.unit.fail(f"{name} has no prototype")
         self.layout = bench.bounds.layout(name, prototypes[name])
         self.placed: Placed = bench.program.place(name, self.unit)
+        self.mine = Ours(self.placed)
+        self.lines = bench.bounds.ours.get(name, frozenset())
+        self.excused = self.mine.excused((place, outcome) for mark, place, outcome in sorted(self.lines) if mark == self.mark)
+        self.left_out = frozenset().union(*self.excused.values())
+        self.wanted = self.mine.walk(self.left_out).goals
+        self.sought = frozenset(goal for goal in self.wanted if goal[2] != ON_STACK)
+        self.loose = self.mine.loose
+        names = [each[2] for each in self.placed.labels]
+        self.written = frozenset().union(*(each.values(names) for each in self.placed.units))
         self.modules = tuple(module for module in state.modules)
         self.domains = [each for each in bench.bounds.domains if each.function in ("*", name)]
         self.aimed = [each for each in self.domains if each.is_pointer]
         self.touched: set[str] = set()
         self.coverage, self.confirmed = Coverage(), Coverage()
+        self.counted = self.coverage
         self.watch: Watch | None = None
+        self.follow: Follow | None = None
+        self.early: Early | None = None
+        self.early_reads: dict[str, tuple[int, Case]] = {}
         self.pair: tuple[Processor, ...] = ()
         self.spent = 0
         if is_played:
             self.renew()
+
+    @property
+    def mark(self) -> str:
+        return self.placed.digest[:MARK]
+
+    def missing(self, coverage: Coverage) -> frozenset[Goal]:
+        return self.sought - coverage.seen
 
     def strangers(self) -> set[int]:
         content = self.placed.content
@@ -166,6 +127,7 @@ class Subject:
         setting.has_buffers = bool(self.bench.bounds.buffers)
         setting.cuts = frozenset(self.bench.symbols.by_name[name].address for name in self.cuts)
         function, closest = self.function, self.watch.closest if self.watch is not None else {}
+        nearest = self.follow.closest if self.follow is not None else {}
         division = self.bench.game.division()
         theirs = ((function.address, function.end), *(() if self.through else division))
         ours = () if self.through else (*self.placed.functions, *division)
@@ -174,6 +136,35 @@ class Subject:
         self.original.saved_slots = saved_slots(self.code)
         self.watch = Watch(self.original, self.code, self.flags)
         self.watch.coverage, self.watch.closest, self.watch.places = self.coverage, closest, self.places
+        if self.function.flow.unusual and not self.through:
+            self.early = Early(self.original, self.code, self.function.flow.unusual)
+        if not self.through:
+            self.follow = Follow(self.ours, self.mine, self.missing(self.counted), self.left_out - self.counted.seen)
+            self.follow.closest = nearest
+
+    @property
+    def nulls(self) -> set[int]:
+        return self.watch.nulls if self.follow is None else self.watch.nulls | self.follow.nulls
+
+    def lighten(self) -> None:
+        if self.follow is not None and self.follow.missing & self.counted.seen:
+            self.renew()
+
+    def keep(self) -> bool:
+        now = self._now()
+        is_new = not now <= self.coverage.seen
+        self.coverage.seen |= now
+        return self.watch.keep() or is_new
+
+    def _now(self) -> set[tuple]:
+        if self.follow is None:
+            return set()
+        read = [(address, size) for address, size in self.ours.reads if any(each.low < address + size and address < each.high for each in self.loose)]
+        return self.follow.now | {("ours byte", at) for address, size in read for at in range(address, address + size)}
+
+    def confirm(self) -> None:
+        self.watch.confirm(self.confirmed)
+        self.confirmed.seen |= self._now()
 
     @functools.cached_property
     def _layouts(self) -> dict[int, Layout]:
@@ -254,11 +245,11 @@ class Subject:
                 break
             case, original = repaired, self.play(repaired)
         if self.domains:
-            original.fault = original.fault or "bounds that do not settle"
+            original.fault = original.fault or UNSETTLED
         return case, original
 
     def retire(self) -> None:
-        self.watch = None
+        self.watch = self.follow = self.early = None
         for processor in self.pair:
             self.spent += processor.work
             processor.close()
@@ -277,9 +268,27 @@ class Subject:
     def play(self, case: Case) -> Outcome:
         self.refresh()
         self.watch.begin(case)
+        if self.early is not None:
+            self.early.begin()
         self.original.blocks.clear()
         declared = FRAME if self.through else 4 * max(0, len(self.layout.words) - REGISTERS)
         return self.original.run(self.function.address, self.function.is_thumb, case, declared)
+
+    def play_ours(self, case: Case) -> Outcome:
+        if self.follow is not None:
+            self.follow.begin(case)
+        ours = self.ours.run(self.placed.start, self.placed.is_thumb, case)
+        if ours.fault != ENDLESS or self.setting.most_instructions > MOST_INSTRUCTIONS:
+            return ours
+        self.setting.most_instructions = PATIENCE * MOST_INSTRUCTIONS
+        try:
+            return self.play_ours(case)
+        finally:
+            self.setting.most_instructions = MOST_INSTRUCTIONS
+
+    def cells_of_ours(self, cells: list[tuple[int, int]]) -> list[tuple[int, int]]:
+        known = set(cells)
+        return [each for each in {**self.ours.reads, **self.ours.writes} if each not in known and self._is_cell(each[0])]
 
     def compare(self, case: Case) -> Verdict:
         self.setting.most_calls = LONG_CASE if case.is_long else self.most_calls
@@ -289,19 +298,29 @@ class Subject:
             self.setting.most_calls = LONG_CASE
             case, original = self.settled(replace(case, is_long=True))
             self.is_bottomless = self.is_bottomless or original.fault == TOO_MANY_CALLS
+        self._note_early(case, original)
         cells = self.cells()
         is_long = original.fault == TOO_MANY_CALLS
         if original.fault and not is_long:
             return Verdict(case, original, None, None, original.fault, cells)
-        ours = self.ours.run(self.placed.start, self.placed.is_thumb, case)
-        known = set(cells)
-        cells += [each for each in {**self.ours.reads, **self.ours.writes} if each not in known and self._is_cell(each[0])]
+        if not original.is_saved and not is_long:
+            return Verdict(case, original, None, None, LOST, cells)
+        ours = self.play_ours(case)
+        cells += self.cells_of_ours(cells)
         if original.is_wild and ours.fault == UNALIGNED:
             return Verdict(case, original, None, None, "pointer to nothing", cells)
         if is_long:
-            difference = _difference_so_far(original, ours)
+            difference = difference_so_far(original, ours)
             return Verdict(case, original, ours, difference, None if difference else TOO_MANY_CALLS, cells)
         return Verdict(case, original, ours, difference_of(original, ours, self.layout), None, cells)
+
+    def _note_early(self, case: Case, original: Outcome) -> None:
+        if self.early is None or original.fault == UNSETTLED:
+            return
+        for register, address in self.early.found.items():
+            known = self.early_reads.get(register)
+            if known is None or len(case.memory) < len(known[1].memory):
+                self.early_reads[register] = address, case
 
     def broken_bounds(self, original: Outcome) -> set[str]:
         found = set()

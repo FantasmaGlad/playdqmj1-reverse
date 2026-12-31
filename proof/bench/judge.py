@@ -8,6 +8,7 @@ from bench.case import Case
 from bench.decode import EQUAL as NEVER_EQUAL
 from bench.decode import TAKEN
 from bench.layout import rank_of
+from bench.machine import WORD
 from bench.objects import CROSSED, FOLLOWED, UNMEASURED
 from bench.search import UNSTABLE, Budget, Findings, Kept, Search, again
 from bench.storm import MOST_SECONDS, Strict
@@ -54,12 +55,14 @@ class Report:
     infeasible: int = 0
     reasons: list[str] = field(default_factory=list)
     counts: dict[str, int] = field(default_factory=dict)
+    ours: str = ""
     cuts: str = ""
     carries: str = ""
     seconds: float = 0.0
     touched: list[str] = field(default_factory=list)
     stopped_at: list[str] = field(default_factory=list)
     state: str = ""
+    unread: list[str] = field(default_factory=list)
 
     def shown(self) -> dict[str, Any]:
         return asdict(self) | {"address": f"{self.address:#010x}"}
@@ -74,6 +77,7 @@ class Part:
     cut_places: int
     counts: Counter = field(default_factory=Counter)
     reasons: list[str] = field(default_factory=list)
+    early: dict[str, tuple[int, Case]] = field(default_factory=dict)
 
 
 @dataclass
@@ -90,6 +94,17 @@ def _listed(kind: str, addresses: set[int]) -> list[str]:
     return [f"{kind}: {shown}{' ...' if len(addresses) > MOST_SHOWN else ''}"]
 
 
+def _told_early(register: str, address: int, case: Case) -> str:
+    registers = " ".join(f"{value & WORD:#x}" for value in case.registers)
+    memory = ", ".join(f"{at:#010x} {size} = {value & (1 << 8 * size) - 1:#x}" for at, value, size in case.memory[:MOST_SHOWN])
+    left = len(case.memory) - MOST_SHOWN
+    more = f" and {left} more" if left > 0 else ""
+    return (
+        f"{register} is read at {address:#010x} as the caller left it, with registers {registers} stack {case.stack} "
+        f"answers {case.answers} memory {memory or 'of the state'}{more}"
+    )
+
+
 class Judge:
     def __init__(self, bench: Bench, state: State) -> None:
         self.bench, self.state = bench, state
@@ -101,6 +116,7 @@ class Judge:
         subject = self.subject(name, mode, stops)
         findings = Search(subject, seed).run(plan.budget)
         part = Part(findings, subject.confirmed, subject.undeclared, subject.touched, sum(map(len, subject.watch.cuts.values())))
+        part.early = subject.early_reads
         if mode == STRICT and not findings.differences:
             self._be_strict(part, subject, [each.case for each in findings.pool], seed)
         part.counts = findings.counts | Counter(part.counts) | Counter(work=subject.work)
@@ -114,7 +130,8 @@ class Judge:
         for part in parts:
             subject.confirmed.seen |= part.confirmed.seen
             subject.confirmed.blocks |= part.confirmed.blocks
-            subject.undeclared |= part.undeclared
+            subject.undeclared |= part.undeclared | part.early.keys()
+            subject.early_reads = part.early | subject.early_reads
         report = Report(name, subject.function.module, subject.function.address, mode, stopped_at=list(subject.cuts))
         report.state = f"{self.state.name}, {report.module} laid over it" if self.state.is_overlaid else self.state.name
         report.cases, report.least = sum(found.valid for found in findings), min(found.valid for found in findings)
@@ -122,6 +139,9 @@ class Judge:
         counts = sum((part.counts for part in parts), Counter())
         report.counts = {name: count for name, count in sorted(counts.items()) if count}
         report.reasons = [reason for part in parts for reason in part.reasons]
+        report.reasons += [_told_early(register, *read) for register, read in sorted(subject.early_reads.items())]
+        if report.cases and not subject.through:
+            report.unread = [each for each in subject.function.flow.unusual if each not in subject.undeclared]
         self._measure(report, subject, parts[0].cut_places)
         difference = next((each for found in findings for each in found.differences), None)
         self._conclude(report, subject, plan, findings, difference)
@@ -135,6 +155,7 @@ class Judge:
     def _measure(report: Report, subject: Subject, cut_places: int) -> None:
         seen, goals = subject.confirmed.seen, subject.goals
         report.outcomes, report.reached = len(goals.outcomes), len(goals.outcomes & seen)
+        report.ours = "" if subject.through else f"{len(subject.wanted & seen)}/{len(subject.wanted)}"
         report.infeasible = len(subject.infeasible)
         carries = {each[1:] for each in seen if each[0] == "carry"}
         report.carries = f"{len(carries)}/{2 * len(subject.flags.lows & subject.flags.setters.keys())}"
@@ -199,6 +220,7 @@ def holes_of(subject: Subject, mode: str, findings: list[Findings]) -> list[str]
     reasons += _doubtful_arguments(subject)
     for _, address, side in sorted(goals.outcomes - seen)[:MOST_SHOWN]:
         reasons.append(f"never seen: {address:#010x} {'taken' if side is True else 'passed' if side is False else f'case {side}'}")
+    reasons += _holes_in_ours(subject)
     if mode == STRICT:
         return reasons
     step = 2 if subject.function.is_thumb else 4
@@ -207,6 +229,49 @@ def holes_of(subject: Subject, mode: str, findings: list[Findings]) -> list[str]
     silent = {each[0] for each in unseen if ("silent", *each) in seen or ("frame", *each) not in seen}
     reasons += _listed("stores never seen to change memory", silent)
     reasons += _listed("comparisons never seen at equality", {at for at in goals.equalities if ("near", at, 0) not in seen})
+    return reasons
+
+
+def _holes_in_ours(subject: Subject) -> list[str]:
+    seen, mine, given = subject.confirmed.seen, subject.mine, f"ours {subject.name}"
+    reasons = _listed("what these do in ours is not followed", mine.puzzles)
+    bytes_of_ours = {each.goal(at) for each in subject.loose for at in range(each.low, each.high)}
+    read = {each.goal(at) for each in subject.loose for at in range(each.low, each.high) if ("ours byte", at) in seen}
+    for mark, place, outcome in sorted(subject.lines):
+        goals = subject.excused.get((place, outcome), frozenset())
+        others = frozenset().union(*(each for line, each in subject.excused.items() if line != (place, outcome)))
+        if mark != subject.mark:
+            reasons.append(f"{given} {mark} {place} {outcome} is justified for another object, this one is {subject.mark}")
+        elif not goals:
+            reasons.append(f"{given} {mark} {place} {outcome} is justified and there is no such outcome")
+        elif goals & seen or goals & read:
+            reasons.append(f"{given} {mark} {place} {outcome} is justified and is seen")
+        elif not goals - bytes_of_ours <= mine.walk(others).goals:
+            reasons.append(f"{given} {mark} {place} {outcome} is justified and follows from the other lines")
+    touched = {goal[1] for goal in read} | {each.base for each in subject.loose if each.has_table}
+    for base in sorted(touched):
+        unread = frozenset(goal for goal in bytes_of_ours - read - subject.left_out if goal[1] == base)
+        if unread:
+            place, outcome = mine.told_together(unread)
+            reasons.append(f"bytes of an object of ours never read, beside others that are: {given} {subject.mark} {place} {outcome}")
+    return reasons + _never_seen(subject)
+
+
+def _never_seen(subject: Subject) -> list[str]:
+    seen, mine, given = subject.confirmed.seen, subject.mine, f"ours {subject.name}"
+    missing = subject.wanted - seen
+    met = {address for _, address, _, _ in seen & mine.whole.goals}
+    reasons, told, left = [], frozenset(), missing
+    for goal in sorted(missing, key=lambda goal: (goal[1] not in met, goal)):
+        if len(reasons) == MOST_SHOWN or goal not in left:
+            continue
+        together = mine.beside(goal, left)
+        told |= together
+        left = missing & mine.walk(subject.left_out | told).goals
+        place, outcome = mine.told_together(together)
+        reasons.append(f"never seen in ours: {goal[1]:#010x}, {given} {subject.mark} {place} {outcome}")
+    if missing > told:
+        reasons.append(f"never seen in ours: {len(missing - told)} more, which most often follow from these")
     return reasons
 
 

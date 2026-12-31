@@ -1,0 +1,307 @@
+from __future__ import annotations
+
+import bisect
+from collections.abc import Collection, Iterable, Iterator
+from dataclasses import dataclass, field, replace
+
+import capstone
+from capstone import arm
+
+from bench.decode import CALLS, PC, STRANGE, Edge, Instruction
+from bench.flags import CARRY, CHAINED, DIFFERENCES, NEGATIVE, OVERFLOW, ZERO, Operand, Setter, holds, setter_of
+from bench.held import Guard
+from bench.program import LARGEST_PROGRAM, OURS, Placed
+from bench.values import Values
+
+ANY = frozenset(flags << 28 for flags in range(16) if flags << 28 & (NEGATIVE | ZERO) != NEGATIVE | ZERO)
+APART = frozenset(each for each in ANY if not each & ZERO or each & CARRY and not each & OVERFLOW)
+FROM_NOUGHT = frozenset(each for each in ANY if each & CARRY and not each & OVERFLOW)
+TAKEN, PASSED, CARRIED, KEPT = "taken", "passed", "carry", "no-carry"
+NOUGHT, OTHER, NEGATIVE_SIDE, POSITIVE_SIDE = "zero", "not-zero", "negative", "positive"
+ENTRY, BYTE, ON_STACK = "entry-", "byte-", "stack-index"
+GROUPED = (ENTRY, BYTE)
+MOST_PLAYED = 256
+SIGN_BIT = 31
+IDLE = frozenset((arm.ARM_INS_NOP,))
+
+type Goal = tuple[str, int, str, int]
+type Set = frozenset[int]
+
+
+@dataclass(frozen=True)
+class State:
+    address: int
+    last: int = 0
+    flags: Set = ANY
+    is_same: bool = False
+
+
+@dataclass(frozen=True)
+class Loose:
+    low: int
+    high: int
+    base: int
+    has_table: bool
+
+    def goal(self, address: int) -> Goal:
+        return "ours", self.base, f"{BYTE}{address - self.base}", 0
+
+
+@dataclass(frozen=True)
+class Walk:
+    goals: frozenset[Goal]
+    feeds: dict[int, frozenset[int]]
+    reached: frozenset[int]
+
+
+@dataclass
+class Path:
+    goals: set[Goal] = field(default_factory=set)
+    feeds: dict[int, set[int]] = field(default_factory=dict)
+    seen: set[State] = field(default_factory=set)
+    todo: list[State] = field(default_factory=list)
+
+
+def probe_of(raw: arm.CsInsn) -> tuple[Setter, bool] | None:
+    operands = raw.operands
+    if raw.id == arm.ARM_INS_CLZ:
+        return Setter(raw.address, arm.ARM_INS_CMP, Operand(operands[1].reg), Operand(None), False), False
+    for operand in operands:
+        by = operand.shift.value if operand.type == arm.ARM_OP_REG and operand.shift.type in (arm.ARM_SFT_ASR, arm.ARM_SFT_LSR) else 0
+        if by == SIGN_BIT:
+            return Setter(raw.address, arm.ARM_INS_CMP, Operand(operand.reg), Operand(None), False), True
+    if raw.id in (arm.ARM_INS_ASR, arm.ARM_INS_LSR) and operands[-1].type == arm.ARM_OP_IMM and operands[-1].imm == SIGN_BIT:
+        return Setter(raw.address, arm.ARM_INS_CMP, Operand(operands[-2].reg), Operand(None), False), True
+    return None
+
+
+def _left_by(found: Instruction) -> Set:
+    if found.raw.id not in DIFFERENCES - CHAINED:
+        return ANY
+    setter = setter_of(found)
+    if setter is None or found.raw.id == arm.ARM_INS_RSB or setter.right != Operand(None):
+        return APART
+    return FROM_NOUGHT
+
+
+class Ours:
+    def __init__(self, placed: Placed) -> None:
+        self.placed = placed
+        self.instructions = {each.address: each for low, high, is_thumb in placed.code for each in self._read(low, high, is_thumb)}
+        self.starts = [low for low, _, _ in placed.labels]
+        end = OURS + len(placed.content)
+        self.values = Values(self.instructions, _Words(placed), placed.relocated, end, placed.objects, self.starts)
+        self.probes = {address: probe for address, each in self.instructions.items() if (probe := probe_of(each.raw)) is not None}
+        self._draw()
+        rough = self.walk(frozenset())
+        self.values.settle({address: self._count(address, rough) for address in list(self.values.tables)})
+        self._draw()
+        self.loose = tuple(self._loose())
+        for each in self.loose:
+            self.values.constants |= set(range(min(each.high - each.base, MOST_PLAYED)))
+        self.whole = self.walk(frozenset())
+        self.puzzles = self.values.puzzles | self._unfollowed()
+
+    def _draw(self) -> None:
+        for address, found in self.instructions.items():
+            found.edges = list(self._edges(address, found))
+
+    def _count(self, address: int, rough: Walk) -> int:
+        guards = sorted(self.values.guards[address], key=lambda guard: guard.count)
+        return next((guard.count for guard in guards if self._is_behind(address, guard, rough)), self.values.ends[address])
+
+    def _is_behind(self, address: int, guard: Guard, rough: Walk) -> bool:
+        readers = [self.instructions[reader] for reader, lasts in rough.feeds.items() if guard.test in lasts]
+        within = {("ours", each.address, TAKEN, guard.test) for each in readers if each.condition in guard.taken}
+        within |= {("ours", each.address, PASSED, guard.test) for each in readers if each.condition in guard.passed}
+        left = self.walk(frozenset(within))
+        if not self.instructions[address].is_conditional:
+            return address not in left.reached
+        return not any(goal[1:3] == (address, TAKEN) for goal in left.goals)
+
+    def _read(self, low: int, high: int, is_thumb: bool) -> Iterator[Instruction]:
+        reader = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB if is_thumb else capstone.CS_MODE_ARM)
+        reader.detail = True
+        step, address = 2 if is_thumb else 4, low
+        while address < high:
+            raw = next(reader.disasm(self.placed.content[address - OURS : address - OURS + 4], address, 1), None)
+            if raw is not None:
+                yield Instruction(address, raw.size, raw.cc, raw)
+            address += step if raw is None else raw.size
+
+    def _unfollowed(self) -> set[int]:
+        lost = self.instructions.keys() - self.whole.reached
+        return {address for address in lost if not self._is_idle(self.instructions[address])}
+
+    @staticmethod
+    def _is_idle(found: Instruction) -> bool:
+        raw = found.raw
+        is_move = raw.id == arm.ARM_INS_MOV and raw.operands[0].reg == raw.operands[1].reg and raw.operands[1].type == arm.ARM_OP_REG
+        return raw.id in IDLE or raw.id in STRANGE or is_move
+
+    def _edges(self, address: int, found: Instruction) -> Iterator[Edge]:
+        raw, following = found.raw, address + found.size
+        if address in self.values.jumps:
+            yield from ((target, True) for target in self.values.targets(address))
+        elif raw.id == arm.ARM_INS_B:
+            yield raw.operands[0].imm, True
+            if not found.is_conditional:
+                return
+        elif raw.id in CALLS or raw.id != arm.ARM_INS_BX and PC not in raw.regs_access()[1]:
+            yield following, True
+        yield following, False
+
+    def walk(self, excused: frozenset[Goal]) -> Walk:
+        path = Path(todo=[State(self.placed.start)])
+        path.todo += [State(low) for low in self.starts if low in self._aimed_at()]
+        while path.todo:
+            state = path.todo.pop()
+            if state in path.seen or state.address not in self.instructions:
+                continue
+            path.seen.add(state)
+            self._pass(path, state, excused)
+        feeds = {reader: frozenset(lasts) for reader, lasts in path.feeds.items()}
+        return Walk(frozenset(path.goals), feeds, frozenset(state.address for state in path.seen))
+
+    def _aimed_at(self) -> set[int]:
+        words = _Words(self.placed)
+        return {words[at] & ~1 for at in self.placed.relocated}
+
+    def _pass(self, path: Path, state: State, excused: frozenset[Goal]) -> None:
+        address, last, flags = state.address, state.last, state.flags
+        found, taken = self.instructions[address], flags
+        if found.is_conditional:
+            taken = frozenset(each for each in flags if holds(found.condition, each))
+            passed = self._side(path, address, PASSED, last, flags - taken, excused)
+            path.feeds.setdefault(address, set()).add(last)
+            taken = self._side(path, address, TAKEN, last, taken, excused)
+            if passed:
+                path.todo.append(replace(state, address=address + found.size, flags=passed))
+        if not taken:
+            return
+        path.goals |= {goal for goal in self._inner(found, last, taken, path) if goal not in excused}
+        after = self._after(found, replace(state, flags=taken))
+        if found.raw.id in CALLS and found.raw.operands[0].type == arm.ARM_OP_IMM:
+            path.todo.append(State(found.raw.operands[0].imm & ~1))
+        path.todo += [replace(after, address=target) for target in self._leaving(found, excused)]
+
+    def _after(self, found: Instruction, state: State) -> State:
+        if found.raw.id in CALLS:
+            return State(found.address)
+        if found.raw.update_flags:
+            is_again = state.is_same and self._is_again(found, self.instructions[state.last])
+            return State(found.address, found.address, state.flags if is_again else _left_by(found), True)
+        if state.is_same and set(found.raw.regs_access()[1]) & set(self.instructions[state.last].raw.regs_access()[0]):
+            return replace(state, is_same=False)
+        return state
+
+    @staticmethod
+    def _is_again(found: Instruction, last: Instruction) -> bool:
+        return found.raw.id == last.raw.id == arm.ARM_INS_CMP and found.raw.op_str == last.raw.op_str
+
+    @staticmethod
+    def _side(path: Path, address: int, name: str, last: int, side: Set, excused: frozenset[Goal]) -> Set:
+        goal = "ours", address, name, last
+        if not side or goal in excused:
+            return frozenset()
+        path.goals.add(goal)
+        return side
+
+    def _inner(self, found: Instruction, last: int, flags: Set, path: Path) -> Iterator[Goal]:
+        address = found.address
+        if found.raw.id in CHAINED:
+            path.feeds.setdefault(address, set()).add(last)
+            sides = {bool(each & CARRY) for each in flags}
+            yield from (("ours", address, CARRIED if side else KEPT, last) for side in sides)
+        if address in self.values.stacked:
+            yield "ours", address, ON_STACK, 0
+        if address in self.probes:
+            names = (NEGATIVE_SIDE, POSITIVE_SIDE) if self.probes[address][1] else (NOUGHT, OTHER)
+            yield from (("ours", address, name, 0) for name in names)
+        table = self.values.tables.get(address)
+        if table is not None:
+            yield from (("ours", address, f"{ENTRY}{rank}", 0) for rank in range(table.count))
+
+    def _leaving(self, found: Instruction, excused: frozenset[Goal]) -> set[int]:
+        if found.address not in self.values.jumps:
+            return {target for target, side in found.edges if side}
+        load, _ = self.values.jumps[found.address]
+        ranks = range(self.values.tables[load].count)
+        return self.values.targets(found.address, frozenset(rank for rank in ranks if ("ours", load, f"{ENTRY}{rank}", 0) in excused))
+
+    def _loose(self) -> Iterator[Loose]:
+        for low, high, _ in self.placed.objects:
+            tables = [table for table in self.values.tables.values() if low <= table.first < high]
+            rows = [(low + (each.first - low) // each.stride * each.stride, each.count * each.stride) for each in tables]
+            at = low
+            for start, end in [*sorted((start, start + size) for start, size in rows), (high, high)]:
+                if at < start:
+                    yield Loose(at, min(start, high), low, bool(tables))
+                at = max(at, end)
+
+    def place(self, address: int) -> str:
+        named = next((name for low, _, name in self.placed.objects if low == address), None)
+        if named is not None:
+            return f"{named}+0x0"
+        low, _, name = self.placed.labels[max(0, bisect.bisect_right(self.starts, address) - 1)]
+        return f"{name}+{address - low:#x}"
+
+    def told(self, goal: Goal) -> tuple[str, str]:
+        _, address, outcome, last = goal
+        is_shared = len(self.whole.feeds.get(address, ())) > 1 and not outcome.startswith(ENTRY) and last
+        return self.place(address), f"{outcome}:{self.place(last)}" if is_shared else outcome
+
+    def beside(self, goal: Goal, missing: Collection[Goal]) -> frozenset[Goal]:
+        if not goal[2].startswith(ENTRY):
+            return frozenset((goal,))
+        return frozenset(each for each in missing if each[1] == goal[1] and each[2].startswith(ENTRY))
+
+    def told_together(self, goals: frozenset[Goal]) -> tuple[str, str]:
+        first = min(goals)
+        kind = next((each for each in GROUPED if first[2].startswith(each)), None)
+        if kind is None:
+            return self.told(first)
+        return self.place(first[1]), kind + _as_ranges(sorted(int(goal[2].removeprefix(kind)) for goal in goals))
+
+    def excused(self, lines: Iterable[tuple[str, str]]) -> dict[tuple[str, str], frozenset[Goal]]:
+        known = {self.told(goal): goal for goal in self.whole.goals}
+        found = {}
+        for place, outcome in lines:
+            outcomes = [outcome]
+            kind = next((each for each in GROUPED if outcome.startswith(each)), None)
+            if kind is not None:
+                outcomes = [f"{kind}{rank}" for rank in _from_ranges(outcome.removeprefix(kind))]
+            if kind == BYTE and not known.keys() & {(place, each) for each in outcomes}:
+                known |= {self.told(goal): goal for each in self.loose for goal in map(each.goal, range(each.low, each.high))}
+            if outcomes and all((place, each) in known for each in outcomes):
+                found[place, outcome] = frozenset(known[place, each] for each in outcomes)
+        return found
+
+
+def _as_ranges(ranks: list[int]) -> str:
+    runs: list[list[int]] = []
+    for rank in ranks:
+        if runs and runs[-1][1] == rank - 1:
+            runs[-1][1] = rank
+        else:
+            runs.append([rank, rank])
+    return ",".join(str(low) if low == high else f"{low}-{high}" for low, high in runs)
+
+
+def _from_ranges(text: str) -> list[int]:
+    found = []
+    for run in text.split(","):
+        low, _, high = run.partition("-")
+        found += range(int(low), min(int(high or low), LARGEST_PROGRAM) + 1)
+    return found
+
+
+class _Words:
+    def __init__(self, placed: Placed) -> None:
+        self.content = placed.content
+
+    def __contains__(self, address: object) -> bool:
+        return isinstance(address, int) and OURS <= address <= OURS + len(self.content) - 4
+
+    def __getitem__(self, address: int) -> int:
+        return int.from_bytes(self.content[address - OURS : address - OURS + 4], "little")

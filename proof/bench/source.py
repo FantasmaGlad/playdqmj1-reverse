@@ -10,7 +10,7 @@ from bench.errors import Refused
 TOKEN = re.compile(
     r"(?P<skip>\s+|//[^\n]*|/\*.*?\*/|^[ \t]*\#(?:\\\n|[^\n])*)"
     r"|(?P<text>\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*')"
-    r"|(?P<number>0[xX][0-9a-fA-F]+[uUlL]*|\d+[uUlL]*)"
+    r"|(?P<number>0[xX][0-9a-fA-F]+[uUlL]*|0[bB][01]+[uUlL]*|\d+[uUlL]*)"
     r"|(?P<name>[A-Za-z_]\w*)"
     r"|(?P<mark><<=|>>=|\.\.\.|->|\+\+|--|<<|>>|<=|>=|==|!=|&&|\|\||[-+*/%&|^]=|[^\s\w])",
     re.DOTALL | re.MULTILINE,
@@ -47,6 +47,7 @@ class Fault:
     text: str
     line: int
     shown: str
+    path: str = ""
 
     def planted(self, source: str) -> str:
         return source[: self.start] + self.text + source[self.end :]
@@ -87,9 +88,15 @@ def bodies_of(tokens: list[Token]) -> dict[str, tuple[int, int]]:
     return found
 
 
-def _number(text: str) -> Iterator[str]:
+def number_of(text: str) -> int:
     digits = text.rstrip("uUlL")
-    value, tail = int(digits, 0 if digits[:2].lower() == "0x" else 8 if digits[0] == "0" else 10), text[len(digits) :]
+    if digits[:2].lower() in ("0x", "0b"):
+        return int(digits, 0)
+    return int(digits, 8 if digits[0] == "0" and not set(digits) & set("89") else 10)
+
+
+def _number(text: str) -> Iterator[str]:
+    value, tail = number_of(text), text[len(text.rstrip("uUlL")) :]
     yield f"{value + 1}{tail}"
     if value:
         yield f"{value - 1}{tail}"
@@ -156,7 +163,7 @@ def _can_go(inner: list[Token]) -> bool:
     return depth == 0 and not is_declared and (is_set or is_call)
 
 
-def faults_in(source: str, functions: frozenset[str], rng: random.Random) -> list[Fault]:
+def faults_in(source: str, functions: frozenset[str], rng: random.Random, path: str = "") -> list[Fault]:
     tokens = tokens_of(source)
     found = []
     for name, (first, last) in bodies_of(tokens).items():
@@ -173,13 +180,13 @@ def faults_in(source: str, functions: frozenset[str], rng: random.Random) -> lis
             rng.shuffle(group)
         for rank in inside:
             token = tokens[rank]
-            found += [_fault(source, name, token.start, token.end, text) for text in _changes(tokens, rank, names)]
-        found += [_fault(source, name, start, end, "") for start, end in _statements(tokens, first, last)]
+            found += [_fault(source, name, token.start, token.end, text, path) for text in _changes(tokens, rank, names)]
+        found += [_fault(source, name, start, end, "", path) for start, end in _statements(tokens, first, last)]
     rng.shuffle(found)
     return found
 
 
-def _fault(source: str, function: str, start: int, end: int, text: str) -> Fault:
+def _fault(source: str, function: str, start: int, end: int, text: str, path: str) -> Fault:
     line = source.count("\n", 0, start) + 1
     held = " ".join(source[start:end].split())
-    return Fault(function, start, end, text, line, f"{held} becomes {text or 'nothing'}")
+    return Fault(function, start, end, text, line, f"{held} becomes {text or 'nothing'}", path)

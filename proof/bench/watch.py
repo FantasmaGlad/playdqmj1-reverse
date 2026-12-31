@@ -9,7 +9,7 @@ from unicorn import arm_const as names
 
 from bench.case import Case
 from bench.decode import SIDES, TAKEN, Code, Impossible, Instruction
-from bench.flags import ZERO, Flags, Operand, holds, signed
+from bench.flags import ZERO, Flags, Operand, Setter, holds, signed
 from bench.machine import Processor, is_device
 from bench.objects import POINTERS
 
@@ -64,16 +64,56 @@ def goals_of(code: Code, flags: Flags, infeasible: frozenset[Impossible]) -> Goa
     return Goals(frozenset(outcomes), frozenset(live), frozenset(equalities), frozenset(stores))
 
 
-class Watch:
-    def __init__(self, processor: Processor, code: Code, flags: Flags) -> None:
-        self.processor, self.code, self.flags = processor, code, flags
-        self.coverage = Coverage()
+class Gauge:
+    def __init__(self, processor: Processor, ahead: int) -> None:
+        self.processor, self.ahead = processor, ahead
         self.closest: dict[int, Closest] = {}
         self.now: set[Seen] = set()
         self.distances: dict[int, list[int]] = {}
         self.nulls: set[int] = set()
         self.case: Case | None = None
         self.last = self.low = 0
+
+    def begin(self, case: Case) -> None:
+        self.now, self.case, self.distances = set(), case, {}
+        self.last = self.low = 0
+        self.nulls.clear()
+
+    def _hook(self, call: Callable[..., object], address: int) -> None:
+        self.processor.hook(UC_HOOK_CODE, call, address, address)
+
+    def register(self, register: int) -> int:
+        value = self.processor.uc.reg_read(REGISTER[register])
+        return value + self.ahead if register == arm.ARM_REG_PC else value
+
+    def measure(self, setter: Setter, flags: int) -> int:
+        address, distance = setter.address, setter.distance(self.register, flags)
+        low, self.low = self.low, distance & 0xFFFFFFFF
+        if setter.is_chained:
+            distance = (distance << 32) + low
+        if setter.right == NOUGHT and setter.left.register is not None:
+            self.note_null(self.register(setter.left.register))
+        self.note(address, distance)
+        return distance
+
+    def note(self, address: int, distance: int) -> None:
+        turns = self.distances.setdefault(address, [])
+        if len(turns) < MOST_TURNS:
+            turns.append(distance)
+            kept = self.closest.get(address)
+            if self.case is not None and (kept is None or abs(distance) < abs(kept.distance)):
+                self.closest[address] = Closest(distance, len(turns) - 1, self.case)
+
+    def note_null(self, value: int) -> None:
+        if value & -4 in POINTERS:
+            self.nulls.add(value)
+
+
+class Watch(Gauge):
+    def __init__(self, processor: Processor, code: Code, flags: Flags) -> None:
+        super().__init__(processor, 4 if code.function.is_thumb else 8)
+        self.code, self.flags = code, flags
+        self.coverage = Coverage()
         self.burst = (0, 0)
         self.place = 0
         self.places: dict[int, dict[int, int]] = {}
@@ -81,19 +121,16 @@ class Watch:
         self.stores = code.stores()
         self.cuts = {address: cut for address, found in code.instructions.items() if (cut := self._cut(found))}
         for address, found in code.instructions.items():
-            if address in flags.feeds or address in flags.lows:
-                self._hook(self._on_setter, address)
             if found.is_conditional:
                 self._hook(self._on_condition, address)
+            if address in flags.feeds or address in flags.lows:
+                self._hook(self._on_setter, address)
             if address in code.jumps:
                 self._hook(self._on_jump, address)
             if address in self.cuts:
                 self._hook(self._on_cut, address)
         if self.stores:
             processor.on_store = self._on_store
-
-    def _hook(self, call: Callable[..., object], address: int) -> None:
-        self.processor.hook(UC_HOOK_CODE, call, address, address)
 
     @staticmethod
     def _cut(found: Instruction) -> tuple[int, ...]:
@@ -111,14 +148,8 @@ class Watch:
         return ()
 
     def begin(self, case: Case) -> None:
-        self.now, self.case, self.distances = set(), case, {}
-        self.last = self.low = 0
+        super().begin(case)
         self.burst, self.place = (0, 0), 0
-        self.nulls.clear()
-
-    def _register(self, register: int) -> int:
-        value = self.processor.uc.reg_read(REGISTER[register])
-        return value + (4 if self.code.function.is_thumb else 8) if register == arm.ARM_REG_PC else value
 
     def _on_condition(self, uc: Uc, address: int, _size: int, _data: object) -> None:
         flags = uc.reg_read(names.UC_ARM_REG_CPSR)
@@ -137,27 +168,12 @@ class Watch:
         setter = self.flags.setters.get(address)
         if setter is None:
             if found.raw.id == arm.ARM_INS_MOV and found.raw.operands[1].reg in REGISTER:
-                self._note_null(self._register(found.raw.operands[1].reg))
+                self.note_null(self.register(found.raw.operands[1].reg))
             return
-        distance = setter.distance(self._register, flags)
-        low, self.low = self.low, distance & 0xFFFFFFFF
-        if setter.is_chained:
-            distance = (distance << 32) + low
+        distance = self.measure(setter, flags)
         self.now.add(("near", address, max(-NEAR, min(NEAR, distance))))
-        if setter.right == NOUGHT and setter.left.register is not None:
-            self._note_null(self._register(setter.left.register))
         if address in self.flags.lows:
-            self.now.add(("carry", address, setter.carries(self._register, flags)))
-        turns = self.distances.setdefault(address, [])
-        if len(turns) < MOST_TURNS:
-            turns.append(distance)
-            kept = self.closest.get(address)
-            if self.case is not None and (kept is None or abs(distance) < abs(kept.distance)):
-                self.closest[address] = Closest(distance, len(turns) - 1, self.case)
-
-    def _note_null(self, value: int) -> None:
-        if value & -4 in POINTERS:
-            self.nulls.add(value)
+            self.now.add(("carry", address, setter.carries(self.register, flags)))
 
     def _on_jump(self, uc: Uc, address: int, _size: int, _data: object) -> None:
         found, jump = self.code.instructions[address], self.code.jumps[address]
@@ -165,13 +181,13 @@ class Watch:
             return
         operand = found.raw.operands[-1]
         register = operand.mem.index if operand.type == arm.ARM_OP_MEM else operand.reg
-        selected = self._register(register)
+        selected = self.register(register)
         self.now.add(("case", address, selected) if selected < jump.cases else ("beyond", address))
         self.now.add(("case there", address, min(selected, jump.cases), self.place))
 
     def _on_cut(self, _uc: Uc, address: int, _size: int, _data: object) -> None:
         for rank, register in enumerate(self.cuts[address]):
-            value = signed(self._register(register))
+            value = signed(self.register(register))
             self.now.add(("cut", address, rank, -1 if value < -32768 else 0 if value < 32768 else 1 if value < 65536 else 2))
 
     def _on_load(self, address: int) -> None:
@@ -208,7 +224,12 @@ class Watch:
 
 
 def saved_slots(code: Code) -> frozenset[int]:
-    found, depth = set(), 0
+    return frozenset(saved_registers(code))
+
+
+def saved_registers(code: Code) -> dict[int, tuple[int, int]]:
+    found: dict[int, tuple[int, int]] = {}
+    depth = 0
     for address in sorted(code.instructions):
         raw = code.instructions[address].raw
         if raw.id not in (arm.ARM_INS_PUSH, arm.ARM_INS_STMDB):
@@ -220,5 +241,5 @@ def saved_slots(code: Code) -> frozenset[int]:
             registers = registers[1:]
         depth -= 4 * len(registers)
         arguments = range(arm.ARM_REG_R0, arm.ARM_REG_R3 + 1)
-        found |= {depth + 4 * rank for rank, register in enumerate(registers) if register not in arguments}
-    return frozenset(found)
+        found |= {depth + 4 * rank: (address, register) for rank, register in enumerate(registers) if register not in arguments}
+    return found

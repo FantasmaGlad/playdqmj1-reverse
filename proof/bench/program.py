@@ -1,17 +1,18 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from functools import cached_property
 
 from bench.dwarf import Dwarf
-from bench.elf import FUNCTION, NOBITS, ElfSymbol, Relocation
+from bench.elf import FUNCTION, NOBITS, OBJECT, ElfSymbol, Relocation
 from bench.errors import Refused
 from bench.gamemap import GameMap
 from bench.symbols import Symbols
 from bench.tree import Built, Tree
 from bench.types import Types
+from bench.written import Written
 
 OURS = 0x02600000
 LARGEST_PROGRAM = 0x100000
@@ -43,15 +44,33 @@ class Placed:
     functions: tuple[tuple[int, int], ...]
     code: tuple[tuple[int, int, bool], ...]
     targets: dict[int, str] = field(compare=False)
+    labels: tuple[tuple[int, int, str], ...] = ()
+    objects: tuple[tuple[int, int, str], ...] = ()
+    relocated: frozenset[int] = frozenset()
+    units: tuple[Unit, ...] = field(default=(), compare=False)
+
+    @cached_property
+    def digest(self) -> str:
+        return hashlib.sha256(self.content + self.start.to_bytes(4, "little")).hexdigest()
 
 
 class Unit:
     def __init__(self, built: Built, symbols: Symbols) -> None:
         self.source, self.elf, self.symbols = built.source, built.elf, symbols
+        self._expand = built.expand
 
     @cached_property
     def types(self) -> Types:
         return Types(Dwarf(self.elf))
+
+    @cached_property
+    def written(self) -> Written:
+        return Written(self._expand())
+
+    def values(self, names: Iterable[str]) -> frozenset[int]:
+        own = frozenset(name.split(".")[0] for name in names) & self.written.bodies.keys()
+        known = frozenset(name for name, symbol in self.symbols.by_name.items() if symbol.is_function)
+        return self.written.values(own | self.types.dwarf.inlined_in(own), known)
 
     def fail(self, cause: str) -> Refused:
         return Refused(str(self.source), 0, cause)
@@ -123,6 +142,7 @@ class _Linker:
         self.starts: dict[Key, int] = {}
         self.units: dict[str, Unit] = {}
         self.targets: dict[int, str] = {}
+        self.relocated: set[int] = set()
 
     def link(self) -> Placed:
         main = self.unit.elf.functions[self.name]
@@ -135,7 +155,19 @@ class _Linker:
         functions = tuple(
             (OURS + at, OURS + at + self.units[source].elf.sections[rank].size) for (source, rank), at in self.starts.items()
         )
-        return Placed(bytes(self.content), start & ~1, bool(start & 1), main.size, functions, tuple(self._code()), self.targets)
+        labels = tuple(sorted((low, high, name) for low, high, name in self._named(FUNCTION)))
+        objects = tuple(sorted(self._named(OBJECT)))
+        return Placed(
+            bytes(self.content), start & ~1, bool(start & 1), main.size, functions, tuple(self._code()), self.targets, labels, objects,
+            frozenset(self.relocated), tuple(self.units.values()),
+        )
+
+    def _named(self, kind: int) -> Iterator[tuple[int, int, str]]:
+        for (source, rank), at in self.starts.items():
+            for each in self.units[source].elf.symbols:
+                if each.section == rank and each.kind == kind:
+                    low = OURS + at + (each.value & ~1 if kind == FUNCTION else each.value)
+                    yield low, low + each.size, each.name
 
     def _code(self) -> Iterator[tuple[int, int, bool]]:
         for (source, rank), at in self.starts.items():
@@ -193,6 +225,7 @@ class _Linker:
         aim, is_thumb = self._aim(unit, unit.elf.symbols[relocation.symbol])
         if relocation.kind in WORD_KINDS:
             word = (word + aim | is_thumb) & 0xFFFFFFFF
+            self.relocated.add(OURS + at)
         elif relocation.kind in CALL_KINDS:
             word = self._branch(unit, relocation, word, OURS + at, aim, is_thumb)
         else:

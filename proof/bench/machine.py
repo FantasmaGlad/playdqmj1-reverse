@@ -42,7 +42,7 @@ MOST_INSTRUCTIONS = 200_000
 MOST_WRITTEN = 1 << 17
 MOST_WRITERS = 1024
 MOST_CALLS = 32
-TOO_MANY_CALLS = "too many calls"
+TOO_MANY_CALLS, ENDLESS = "too many calls", "endless"
 USER_MODE, THUMB_BIT = 0x1F, 0x20
 SAVED = 0x5AFE0000
 ARGUMENTS = tuple(names.UC_ARM_REG_R0 + rank for rank in range(REGISTERS))
@@ -335,7 +335,7 @@ class Processor:
                 return self._outcome()
             if self.called is None:
                 if self.uc.reg_read(names.UC_ARM_REG_PC) != STOP:
-                    self.fault = self.fault or "endless"
+                    self.fault = self.fault or ENDLESS
                 return self._outcome()
             if self.called & ~1 not in self.setting.known:
                 self.fault = self.fault or "wild call"

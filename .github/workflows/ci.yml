@@ -123,8 +123,12 @@ jobs:
       - run: python3 -m unittest discover -s scenes/tests -t scenes
 
   proof:
-    name: proof
+    name: proof (${{ matrix.part }})
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6, 7]
     container:
       image: ubuntu:26.10@sha256:29ac5e68db830ab61b7d77c1ffdb78c73f0631de88a5d77bf4399868f64f38dd
     timeout-minutes: 15
@@ -157,11 +161,11 @@ jobs:
           echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/venv/bin/pip" install --require-hashes -r proof/requirements.txt
       - run: python3 -W error -m compileall -q proof
-      - name: Run the tests, none of them skipped
-        run: |
-          set -euo pipefail
-          python3 -m unittest discover -s proof/tests -t proof 2>&1 | tee "$RUNNER_TEMP/tests"
-          ! grep --quiet skipped "$RUNNER_TEMP/tests"
+      - name: Run the tests of this part, none of them skipped
+        env:
+          PART: ${{ matrix.part }}
+          PYTHONPATH: proof
+        run: python3 -m tests.shares "$PART"
 
   linker:
     name: linker

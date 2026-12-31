@@ -8,6 +8,7 @@ import os
 import subprocess
 import time
 import unittest
+from dataclasses import replace
 from unittest.mock import patch
 
 from tests.needs import bench_only
@@ -44,6 +45,27 @@ FLOWS = {
     "lonely": {"arguments": ["r0"]},
 }
 CLAMP = "extern int variable[2];\nint clamp(int v);\nint clamp(int v)\n{\n\tvariable[1] = v %s variable[0] ? variable[0] : v;\n\treturn variable[1];\n}\n"
+GUARDED = """
+.type guarded, %function
+guarded:
+    push {r4, r7, lr}
+    mov r4, #0
+    cmp r0, #5
+    movgt r7, r0
+    movgt r4, #1
+    mov r0, #0
+    cmp r4, #1
+    moveq r0, r7
+    pop {r4, r7, pc}
+.type calls, %function
+calls:
+    push {r4, lr}
+    bl guarded
+    add r0, r0, #1
+    pop {r4, pc}
+"""
+CALLS = "int guarded(int a);\nint calls(int a);\nint calls(int a)\n{\n\treturn guarded(a) + 1;\n}\n"
+GUARDS = "int guarded(int a);\nint guarded(int a)\n{\n\treturn a > 5 ? a : %d;\n}\n"
 QUICK = ("--cases", "600", "--jobs", "2")
 WORDS = {} if Sample is None else {LATE: "LATE", STOPPED: "STOPPED"}
 
@@ -99,7 +121,7 @@ class Commands(unittest.TestCase):
 
     @patch("bench.plans.LEAST_REAL", 60)
     def test_a_difference_outlives_a_shorter_proof(self) -> None:
-        rare = "\tif (v == 32768 && variable[0] == 65536)\n\t\treturn 0;\n\tvariable[1] ="
+        rare = "\tv += (v & variable[0]) >> 28 & v >> 3 & v >> 9 & variable[0] >> 5 & 1;\n\tvariable[1] ="
         self.sample.ours((CLAMP % ">").replace("\tvariable[1] =", rare))
         for cases, verdict in ((60, "equal"), (20_000, "DIVERGES"), (60, "DIVERGES"), (80, "DIVERGES")):
             code, out, _ = self.run_main("prove", "--mode", "simulated", "--cases", str(cases), "--json")
@@ -109,6 +131,16 @@ class Commands(unittest.TestCase):
                 self.assertIn("seen before for the same code", report["reasons"][0])
         self.sample.ours(CLAMP % ">")
         self.assertEqual(self.run_main("prove", "--mode", "simulated", "--cases", "60")[0], 0)
+
+    def test_a_proof_belongs_to_every_number_of_its_plan(self) -> None:
+        plan = PLANS["strict"]
+        self.prove("--mode", "strict")
+        self.assertIn("held", self.prove("--mode", "strict")[1][0])
+        for name in ("most", "work"):
+            changed = replace(plan, budget=replace(plan.budget, **{name: getattr(plan.budget, name) + 40_000_000}))
+            with self.subTest(name=name), patch.dict("bench.plans.PLANS", {"strict": changed}):
+                self.assertNotIn("held", self.prove("--mode", "strict")[1][0])
+            self.prove("--mode", "strict")
 
     def test_a_failure_of_the_same_plan_takes_the_proof_away(self) -> None:
         self.prove("--mode", "simulated")
@@ -172,6 +204,45 @@ class Commands(unittest.TestCase):
         self.state.with_name("main.bin").write_bytes(self.sample.state.parts[0][1])
         self.sample.ours("int lonely(int v);\n" + (CLAMP % ">").replace("return variable[1]", "return lonely(variable[1])"))
         self.assertEqual({each["verdict"] for each in self.prove("--mode", "simulated")[1]}, {"PROTOTYPE"})
+
+    def guard(self, *unusual: str) -> None:
+        flows = {"guarded": {"arguments": ["r0"], "unusual_registers": [*unusual]}, "calls": {"arguments": ["r0"]}}
+        self.sample.original(GUARDED, flows)
+        self.state.with_name("main.bin").write_bytes(self.sample.state.parts[0][1])
+        self.sample.ours(CALLS)
+        self.sample.ours(GUARDS % 0, "game/guards.c")
+
+    def test_a_register_that_no_case_reads_is_cleared_and_told(self) -> None:
+        self.guard("r7")
+        code, out, _ = self.run_main("check")
+        self.assertEqual((code, "error: PROTOTYPE guarded: r7 read before being written" in out), (1, True))
+        code, reports = self.prove("calls")
+        self.assertEqual((code, {each["verdict"] for each in reports}), (1, {"PROTOTYPE"}))
+        code, reports = self.prove()
+        self.assertEqual((code, {each["verdict"] for each in reports}, len(reports)), (0, {"equal"}, 6))
+        out = self.run_main("prove", *QUICK, "guarded")[1]
+        self.assertEqual((out.count("(held)"), out.count("1 registers cleared: r7")), (3, 2))
+        code, out, _ = self.run_main("check")
+        self.assertEqual(code, 0)
+        self.assertRegex(out, r"note: CLEARED guarded: r7 looks read before being written, none of \d{4} cases reads it so\n")
+        self.guard("r7", "r8")
+        self.assertEqual(self.run_main("check")[0], 1)
+
+    def test_only_a_proof_that_followed_the_registers_clears_them(self) -> None:
+        self.guard("r7")
+        self.sample.ours(GUARDS % 1, "game/guards.c")
+        self.assertEqual({each["verdict"] for each in self.prove("guarded")[1]}, {"DIVERGES"})
+        self.assertEqual(self.run_main("check", "guarded")[0], 1)
+        self.sample.ours(GUARDS % 0, "game/guards.c")
+        self.prove("guarded")
+        self.assertEqual(self.run_main("check", "guarded")[0], 0)
+        for path in Results(self.sample.bench()).folder.rglob("*.simulated.json"):
+            row = json.loads(path.read_text())
+            del row["report"]["unread"]
+            path.write_text(json.dumps(row))
+        self.assertEqual(self.run_main("check", "guarded")[0], 1)
+        self.assertNotIn("held", self.prove("--mode", "simulated", "guarded")[1][0])
+        self.assertEqual(self.run_main("check", "guarded")[0], 0)
 
     def test_what_did_not_run_is_not_a_success(self) -> None:
         code, reports = self.prove("--within", "0")
@@ -246,6 +317,38 @@ class Commands(unittest.TestCase):
         self.assertEqual(json.loads(self.run_main("mutants", "--count", "12", "--json")[1])["reports"][0]["refused"], report["refused"])
         late = json.loads(self.run_main("mutants", "--seed", "5", "--within", "0", "--json")[1])["reports"][0]
         self.assertEqual(late["verdict"], "WAITING")
+
+    def planted(self, name: str) -> dict:
+        return json.loads(self.run_main("mutants", name, "--json")[1])["reports"][0]
+
+    def test_a_fault_is_planted_in_the_functions_of_the_headers(self) -> None:
+        whole = (CLAMP % ">").replace("int clamp(int v);\n", "").replace("int clamp(", "static inline int clamped(")
+        self.sample.write("include/lib/clamped.h", whole)
+        self.sample.write("include/lib/held.h", '#include "clamped.h"\n')
+        self.sample.ours('#include "lib/held.h"\nint clamp(int v);\nint clamp(int v)\n{\n\treturn clamped(v);\n}\n')
+        report = self.planted("clamp")
+        self.assertGreaterEqual(report["refused"], 8)
+        lost = [each for each in report["reasons"] if "becomes" in each]
+        self.assertTrue(all("include/lib/clamped.h:" in each for each in lost), lost)
+        self.assertEqual(report["planted"], report["refused"] + report["equivalent"] + len(lost))
+
+    def test_a_function_whose_body_is_in_no_file_is_partial(self) -> None:
+        made = "#define MADE(name) int name(int v) { variable[1] = v > variable[0] ? variable[0] : v; return variable[1]; }\n"
+        self.sample.ours(f"extern int variable[2];\nint clamp(int v);\n{made}MADE(clamp)\n")
+        code, out, _ = self.run_main("mutants", "--count", "1", "--json")
+        report = json.loads(out)["reports"][0]
+        self.assertEqual((code, report["verdict"]), (1, "PARTIAL"))
+        self.assertIn("no fault is planted in clamp: its body is in no file of the object", report["reasons"])
+
+    def test_a_function_without_a_place_for_a_fault_is_told(self) -> None:
+        self.sample.ours("int lonely(int (**at)(void));\nint lonely(int (**at)(void))\n{\n\treturn (*at)();\n}\n")
+        report = self.planted("lonely")
+        self.assertEqual((report["verdict"], report["planted"], report["sites"]), ("SHORT", 0, 0))
+        self.assertRegex(report["reasons"][0], r"^no place for a fault, in \d+ instructions$")
+        self.sample.ours("void lonely(void);\nvoid lonely(void)\n{\n}\n")
+        report = self.planted("lonely")
+        self.assertEqual((report["verdict"], report["note"]), ("equal", "no place for a fault, in 1 instructions"))
+        self.assertIn(", no place for a fault, in 1 instructions", self.run_main("mutants", "lonely")[1])
 
     def test_a_survivor_is_named(self) -> None:
         text = "extern int variable[2];\nint clamp(int v);\nint clamp(int v)\n{\n\tint last = variable[0];\n\tint kept = v;\n\n"

@@ -62,6 +62,13 @@ far_limit:
     movlt r0, #0
     bx lr
     .ltorg
+.type halved, %function
+halved:
+    lsrs r2, r0, #1
+    cmpeq r1, #5
+    moveq r0, #7
+    movne r0, #0
+    bx lr
 .type level, %function
 level:
     ldrb r0, [r0, #1]
@@ -78,6 +85,7 @@ FLOWS = {
     "twice_past": {"arguments": ["r0"], "result": ["bool"]},
     "put_back": {"arguments": ["r0"]},
     "far_limit": {"arguments": ["r0", "r1"], "result": ["bool"]},
+    "halved": {"arguments": ["r0", "r1"]},
     "level": {"arguments": ["r0"], "result": ["u8"]},
 }
 
@@ -126,6 +134,10 @@ class Comparisons(unittest.TestCase):
     def test_a_word_read_at_the_address_of_a_half_word_is_refused(self) -> None:
         text = "u16 half_word(const u16 *at);\nu16 half_word(const u16 *at)\n{\n\treturn *(const %s *)at;\n}\n"
         self.check("half_word", text % "u16", text % "volatile u32")
+
+    def test_an_equality_is_noted_before_the_comparison_that_it_allows(self) -> None:
+        text = "int halved(unsigned v, int w);\nint halved(unsigned v, int w)\n{\n\treturn v >> 1 == 0 && w == %d ? 7 : 0;\n}\n"
+        self.check("halved", text % 5, text % 6)
 
     def test_an_equality_never_reached_is_partial_until_it_is_explained(self) -> None:
         self.sample.ours("bool twice_past(int v);\nbool twice_past(int v)\n{\n\treturn (int)((u32)v << 1) >= 5;\n}\n")

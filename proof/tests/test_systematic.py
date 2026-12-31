@@ -194,7 +194,7 @@ class Survivors(unittest.TestCase):
 
     def test_a_cut_held_in_a_structure_is_never_proved(self) -> None:
         wide = "u16 becomes unsigned int"
-        forms = (wide,), (wide,), ("& 0xffff becomes nothing",), (f"5: {wide}", f"12: {wide}"), (wide, "(u16) becomes nothing"), (wide,), ("u32 kind : 16 becomes unsigned int kind",)
+        forms = (wide,), (wide,), ("& 0xffff becomes nothing",), (f"4: {wide}", f"11: {wide}"), (wide, "(u16) becomes nothing"), (wide,), ("u32 kind : 16 becomes unsigned int kind",)
         for pair, named in zip((each for each in PAIRS if each.name.startswith("held cut")), forms, strict=True):
             with self.subTest(pair=pair.name):
                 right, wrong = self.of_pair(pair, pair.right), self.of_pair(pair, pair.wrong)

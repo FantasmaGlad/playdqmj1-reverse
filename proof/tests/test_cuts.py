@@ -165,6 +165,20 @@ class Named(unittest.TestCase):
         self.assertEqual(report["verdict"], "PARTIAL")
         self.assertTrue(any(each.endswith("u16 becomes unsigned int: does not compile") for each in report["reasons"]), report["reasons"])
 
+    def is_judged(self, right: str, wrong: str) -> None:
+        report = self.survivors.planted(right, wrong)
+        self.assertEqual((report["verdict"], report["each"]["does not compile"]), ("PARTIAL", 0), report["reasons"])
+        self.assertTrue(any(each.endswith("u16 becomes unsigned int") for each in report["reasons"]), report["reasons"])
+
+    def test_the_size_that_a_structure_must_have_stops_no_width(self) -> None:
+        sized = filled("\tq->kind = p->b / 10;\n").replace("u32 left; };", 'u32 left; };\n_Static_assert(sizeof(struct q) == 8, "q");')
+        self.is_judged(filled("\tq->kind = p->b / 10;\n"), sized.replace("u32 kind;", "u16 kind; u16 more;"))
+
+    def test_another_function_that_shares_the_helper_stops_no_width(self) -> None:
+        text = "static void put(%s *v, u32 n)\n{\n\tv[0] = n / 10;\n}\n" + body("\t%s v[2];\n\n\tput(v, p->b);\n\treturn v[0] == 1437 ? p->c : 0;\n")
+        other = "int other(u32 n);\nint other(u32 n)\n{\n\tu16 v[2];\n\n\tput(v, n);\n\treturn v[0];\n}\n"
+        self.is_judged(filled("\tq->kind = p->b / 10;\n"), text % ("u16", "u16") + other)
+
     def test_what_the_sound_c_has_already_refuses_no_fault(self) -> None:
         text = "\treturn (p->b / 10 ^ 1437) == 0;\n"
         run = Strict.run

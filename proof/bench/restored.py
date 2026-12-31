@@ -2,12 +2,16 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
+from bench.inventory import macros_in, said_by
 from bench.parsed import CLOSING, OPENING, File
-from bench.source import Edit
+from bench.source import KEYWORDS, Edit
 from bench.widths import Typed
 
 INTO = frozenset((".", "->"))
-CHANGING = frozenset(("+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "++", "--"))
+READ_BEFORE = frozenset("; , ) ] } + - * / % & | ^ << >> < <= > >= == != && || ? :".split())
+WRITTEN_AFTER = frozenset("; { } ( ) : , =".split())
+ASKING = frozenset(("if", "while", "for", "switch", "sizeof"))
+COPIES = ("__builtin_mem", "memcpy", "memset", "memmove")
 
 type Own = tuple[File, str, int, int]
 type Away = tuple[str, Edit]
@@ -34,12 +38,17 @@ def checks_of(restored: tuple[Away, ...]) -> tuple[Away, ...]:
 
 
 class Restored:
-    def __init__(self, own: list[Own]) -> None:
-        self.own = own
+    def __init__(self, own: list[Own], files: list[File]) -> None:
+        self.own, self.macros = own, macros_in(files)
+        self.said = said_by(self.macros, {token.text for file, _, first, last in own for token in file.tokens[first:last]})
+        self.veiled = {(file.path, at) for file, _, first, last in own for rank in range(first, last) if self._is_macro(file, rank) for at in range(rank, file.closing(rank + 1))}
+
+    def _is_macro(self, file: File, rank: int) -> bool:
+        return file.tokens[rank].text in self.macros and file.tokens[rank + 1].text == "("
 
     def returned(self, name: str, cast: str) -> tuple[Away, ...]:
         found = []
-        for file, _, first, last in self.own:
+        for file, _, first, last in self.own if name not in self.said else ():
             for rank in range(first, last):
                 if file.tokens[rank].text == name:
                     if file.tokens[rank + 1].text != "(":
@@ -47,10 +56,10 @@ class Restored:
                     found.append((file.path, file.edit(rank, rank, cast)))
         return tuple(found)
 
-    def held(self, own: Own, name: str, cast: str, is_only_read: bool = False) -> tuple[Away, ...]:
+    def held(self, own: Own, name: str, cast: str, depth: int = 0, is_only_read: bool = False) -> tuple[Away, ...]:
         file, _, first, last = own
         try:
-            return tuple(self._written(file, first, last, name, cast, False, is_only_read))
+            return tuple(self._written(file, first, last, name, cast, False, depth, is_only_read))
         except Unfollowed:
             return ()
 
@@ -60,15 +69,19 @@ class Restored:
         except Unfollowed:
             return ()
 
-    def carried(self, name: str, cast: str) -> tuple[Away, ...]:
+    def carried(self, name: str, cast: str, depth: int = 0) -> tuple[Away, ...]:
         try:
+            if any(token.text.startswith(COPIES) for file, _, first, last in self.own for token in file.tokens[first:last]):
+                return ()
             if any(self._is_listed(file, rank) for file, _, first, last in self.own for rank in range(first, last)):
                 return ()
-            return tuple(each for file, _, first, last in self.own for each in self._written(file, first, last, name, cast, True))
+            return tuple(each for file, _, first, last in self.own for each in self._written(file, first, last, name, cast, True, depth))
         except Unfollowed:
             return ()
 
     def _arguments(self, name: str, at: int, cast: str) -> Iterator[Away]:
+        if name in self.said:
+            raise Unfollowed
         for own in self.own:
             yield from self._called(own, name, at, cast, set())
 
@@ -121,20 +134,47 @@ class Restored:
         is_plain = tokens[rank + 1].text in (".", "}") or tokens[rank + 1].text == "0" and tokens[rank + 2].text == "}"
         return not is_block and not is_plain
 
-    def _written(self, file: File, first: int, last: int, name: str, cast: str, is_field: bool, is_only_read: bool = False) -> Iterator[Away]:
+    def _written(self, file: File, first: int, last: int, name: str, cast: str, is_field: bool, depth: int = 0, is_only_read: bool = False) -> Iterator[Away]:
         tokens = file.tokens
+        if name in self.said:
+            raise Unfollowed
         for rank in range(first, last):
             if tokens[rank].text != name or (tokens[rank - 1].text in INTO) is not is_field:
                 continue
-            after, start = rank + 1, self._start(file, rank)
+            after, held = rank + 1, 0
             while tokens[after].text == "[":
-                after = file.closing(after) + 1
-            if tokens[after].text in CHANGING or tokens[start - 1].text in ("++", "--") or tokens[start - 1].text == "&" and not is_only_read:
+                after, held = file.closing(after) + 1, held + 1
+            if held != depth or (file.path, rank) in self.veiled:
                 raise Unfollowed
-            if tokens[after].text == "=" and tokens[after + 1].text != "{":
+            is_listed = tokens[rank - 1].text == "." and tokens[rank - 2].text in ("{", ",")
+            start, after = (rank, after) if is_listed else self._bare(file, self._start(file, rank), after)
+            if tokens[after].text != "=":
+                self._read(file, start, after, is_only_read)
+            elif tokens[after + 1].text == "{":
+                if tokens[after + 2].text not in ("}", "0"):
+                    raise Unfollowed
+            elif is_listed or tokens[start - 1].text in WRITTEN_AFTER or tokens[start - 1].kind == "name":
                 yield from self._around(file, after + 1, self._end(file, after + 1), cast)
-            elif tokens[after].text == "=" and after > rank + 1 and tokens[after + 2].text not in ("}", "0"):
+            else:
                 raise Unfollowed
+
+    @staticmethod
+    def _bare(file: File, start: int, after: int) -> tuple[int, int]:
+        tokens = file.tokens
+        while tokens[start - 1].text == "(" and tokens[after].text == ")":
+            before = tokens[start - 2]
+            if before.kind in ("name", "text") and before.text != "return" or before.text in ASKING | {")", "]"}:
+                break
+            start, after = start - 1, after + 1
+        return start, after
+
+    @staticmethod
+    def _read(file: File, start: int, after: int, is_only_read: bool) -> None:
+        before, earlier = file.tokens[start - 1], file.tokens[start - 2]
+        is_address = before.text == "&" and (earlier.kind not in ("name", "number") or earlier.text in KEYWORDS) and earlier.text != "]"
+        is_asked = before.text == "(" and earlier.kind == "text"
+        if file.tokens[after].text not in READ_BEFORE or before.text in ("++", "--") or is_asked or is_address and not is_only_read:
+            raise Unfollowed
 
     @staticmethod
     def _start(file: File, rank: int) -> int:

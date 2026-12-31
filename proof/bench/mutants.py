@@ -144,7 +144,7 @@ class Mutants:
             self._name(name, cuts, whole)
         except Late as late:
             return self._report(name, some, whole, Chosen(), len(faults)) | {"verdict": WAITING, "reasons": [str(late)]}
-        whole.lost += [f"{_place(each)}: crashed, {cause}" for each, cause in chosen.crashed]
+        whole.lost += [*(f"{_place(each)}: crashed, {cause}" for each, cause in chosen.crashed), *systematic.wider.unknown]
         report = self._report(name, some, whole, chosen, len(faults), sorted(excuses - some.met - whole.met))
         report["sites"] += cuts.more
         report["justified"] = len(excuses & (some.met | whole.met))

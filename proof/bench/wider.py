@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import functools
 import re
 from collections.abc import Collection, Iterator, Mapping
 from dataclasses import replace
 
 from bench.contracts import Contracts, declared
+from bench.inventory import Inventory, Kept
 from bench.parsed import CLOSING, OPENING, File
 from bench.pointed import Pointed
 from bench.restored import Restored, cast_of
@@ -31,13 +33,21 @@ def _is_low_mask(token: Token, constants: Mapping[str, int]) -> bool:
 class Wider:
     def __init__(self, files: list[File], own: list[Own], proved: str, game: Collection[str] = ()) -> None:
         self.files, self.own, self.proved = files, own, proved
-        self.restored = Restored(own)
+        self.restored = Restored(own, files)
         self.constants = {name: number_of(value) for each in files for name, value in CONSTANT.findall(each.text)}
         self.named = NAMED | dict(self._names())
         self.used = {token.text for file, name, first, last in own for token in file.tokens[file.head(first)[0] : last]}
         self.helpers = {(file.path, name): (first, last) for file, name, first, last in own if self._is_helper(file, name, first)}
         self.pointed = Pointed(files, own, self.used, self.named)
-        self.held = self._held() - Contracts(own, proved, game, self._groups()).groups
+        self.contracts = Contracts(own, proved, game, self._groups()).groups
+        self.held = self._held() - self.contracts
+
+    @functools.cached_property
+    def unknown(self) -> list[str]:
+        planted: dict[str, list[tuple[int, int]]] = {}
+        for path, (start, end, _) in (each for fault in self.faults() for each in fault.places):
+            planted.setdefault(path, []).append((start, end))
+        return Inventory(self.files, self.own, self.proved, Kept(self.named, planted, self.contracts)).unknown()
 
     def faults(self) -> Iterator[Fault]:
         for file, name, first, last in self.own:
@@ -105,10 +115,15 @@ class Wider:
 
     def _carried(self, file: File, found: Typed) -> tuple[tuple[str, Edit], ...]:
         named = self._named(file, found)
-        after = next(rank for rank in range(found.last, len(file.tokens)) if file.tokens[rank].text == named) + 1
+        after, depth = self._declarator(file, found, named)
+        return self.restored.carried(named, cast_of(file, found), depth) if file.tokens[after].text == ";" else ()
+
+    @staticmethod
+    def _declarator(file: File, found: Typed, named: str) -> tuple[int, int]:
+        after, depth = next(rank for rank in range(found.last, len(file.tokens)) if file.tokens[rank].text == named) + 1, 0
         while file.tokens[after].text == "[":
-            after = file.closing(after) + 1
-        return self.restored.carried(named, cast_of(file, found)) if file.tokens[after].text == ";" else ()
+            after, depth = file.closing(after) + 1, depth + 1
+        return after, depth
 
     @staticmethod
     def _bits(file: File, name: str, found: Typed) -> Iterator[Fault]:
@@ -156,10 +171,11 @@ class Wider:
             if is_declaring(file.tokens, found):
                 if found.width.is_narrow:
                     own = file, name, first, last
-                    also = tuple(dict.fromkeys(self._aims(file, (first, last), self._named(file, found), found, set())))
-                    away = tuple(dict.fromkeys(self._passed(own, found))) if found.first < first else ()
-                    is_only_read = bool(also) and self._is_only_read(own, self._named(file, found))
-                    restored = self._cast(own, found, is_only_read) if is_only_read or not also else ()
+                    aims = tuple(dict.fromkeys(self._aims(file, (first, last), self._named(file, found), found, set())))
+                    also = tuple(edit for path, edit in aims if path == file.path)
+                    away = tuple(each for each in aims if each[0] != file.path) + (tuple(dict.fromkeys(self._passed(own, found))) if found.first < first else ())
+                    is_only_read = bool(aims) and self._is_only_read(own, self._named(file, found))
+                    restored = self._cast(own, found, is_only_read) if is_only_read or not aims else ()
                     yield replace(self._widened(file, name, found), also=also, away=away, restored=restored)
             elif found.first > first and is_cast(file.tokens, found):
                 others = (f"({WRITTEN[WORD, False]})", f"({WRITTEN[WORD, True]})") if found.width.is_narrow else ()
@@ -175,13 +191,19 @@ class Wider:
         place = file.path, file.edit(found.first, found.last, found.width.widened().text)
         yield from (each for each in self.pointed.given(at, len(parts), found, aimed) if each != place)
 
+    def _body(self, file: File, rank: int) -> Own | None:
+        if file.tokens[rank + 1].text != "(":
+            return None
+        found = [each for each in self.own if each[1] == file.tokens[rank].text and (each[0].path, each[1]) in self.helpers]
+        return next((each for each in found if each[0] is file), found[0] if found else None)
+
     def _is_only_read(self, own: Own, name: str) -> bool:
         file, _, first, last = own
         tokens, lent = file.tokens, 0
         for rank in range(first, last):
-            body = self.helpers.get((file.path, tokens[rank].text)) if tokens[rank + 1].text == "(" else None
+            body = self._body(file, rank)
             if body is not None:
-                given = [tokens[low].text == "const" for low, _ in file.parts(file.opening(body[0] - 2))]
+                given = [body[0].tokens[low].text == "const" for low, _ in body[0].parts(body[0].opening(body[2] - 2))]
                 parts = [[each.text for each in tokens[low:high]] for low, high in file.parts(rank + 1)]
                 lent += sum(is_read and part == ["&", name] for is_read, part in zip(given, parts, strict=False))
         found = [tokens[rank + 1].text for rank in range(first, last) if tokens[rank].text == name]
@@ -194,32 +216,33 @@ class Wider:
         if found.first < first:
             parts = file.parts(file.opening(first - 2))
             return self.restored.given(own, named, next(rank for rank, (low, high) in enumerate(parts) if low <= found.first < high), cast)
-        at = next(rank for rank in range(found.last, len(file.tokens)) if file.tokens[rank].text == named) + 1
+        at, held = self._declarator(file, found, named)
         depth = 0
         while depth or file.tokens[at].text not in (";", ","):
             depth += (file.tokens[at].text in OPENING) - (file.tokens[at].text in CLOSING)
             at += 1
-        return self.restored.held(own, named, cast, is_only_read) if file.tokens[at].text == ";" else ()
+        return self.restored.held(own, named, cast, held, is_only_read) if file.tokens[at].text == ";" else ()
 
     @staticmethod
     def _named(file: File, found: Typed) -> str:
         return next(each.text for each in file.tokens[found.last :] if each.kind == "name" and each.text not in KEYWORDS)
 
-    def _aims(self, file: File, span: tuple[int, int], name: str, wanted: Typed, met: set[tuple[str, int]]) -> Iterator[Edit]:
+    def _aims(self, file: File, span: tuple[int, int], name: str, wanted: Typed, met: set[tuple[str, int]]) -> Iterator[tuple[str, Edit]]:
         tokens = file.tokens
         for rank in range(*span):
-            body = self.helpers.get((file.path, tokens[rank].text)) if tokens[rank + 1].text == "(" else None
+            body = self._body(file, rank)
             if body is None:
                 continue
-            parameters = list(file.parts(file.opening(body[0] - 2)))
+            aimed = body[0]
+            parameters = list(aimed.parts(aimed.opening(body[2] - 2)))
             for at, (low, high) in enumerate(file.parts(rank + 1)):
                 if (tokens[rank].text, at) in met or at >= len(parameters) or not self._is_address(tokens[low:high], name):
                     continue
-                for found in self._types(file, *parameters[at]):
-                    if found.width == wanted.width and (tokens[found.last].text == "*" or tokens[found.last + 1].text == "["):
+                for found in self._types(aimed, *parameters[at]):
+                    if found.width == wanted.width and (aimed.tokens[found.last].text == "*" or aimed.tokens[found.last + 1].text == "["):
                         met.add((tokens[rank].text, at))
-                        yield file.edit(found.first, found.last, found.width.widened().text)
-                        yield from self._aims(file, body, self._named(file, found), wanted, met)
+                        yield aimed.path, aimed.edit(found.first, found.last, found.width.widened().text)
+                        yield from self._aims(aimed, body[2:], self._named(aimed, found), wanted, met)
 
     @staticmethod
     def _is_address(given: list[Token], name: str) -> bool:

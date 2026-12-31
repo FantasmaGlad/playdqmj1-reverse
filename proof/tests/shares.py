@@ -84,6 +84,7 @@ SHARES: tuple[tuple[str, ...], ...] = (
         "test_cuts",
         "test_residue",
         "test_steps",
+        "test_inventory",
     ),
 )
 

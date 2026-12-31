@@ -3,6 +3,22 @@ from __future__ import annotations
 MODES = ("simulated", "strict", "real")
 EQUAL, PARTIAL, DIVERGES = "equal", "PARTIAL", "DIVERGES"
 REFUSED = (DIVERGES, DIVERGES, DIVERGES)
+UNKNOWN_CUTS = tuple(f"unknown cut {each}" for each in (
+    "of a structure without a tag",
+    "of a structure with an attribute",
+    "of a field with an attribute",
+    "of a field after a pointer",
+    "written between parentheses",
+    "written by a macro",
+    "written through an array",
+    "by a variable of the type of a field",
+    "by a type that is a pointer",
+    "by the pointer of a helper",
+    "by the view of a structure",
+    "written between parentheses after a condition",
+    "in a macro",
+    "by a constant type",
+))
 VERDICTS = {
     "loop that ends": (PARTIAL, PARTIAL, EQUAL),
     "table of masks": (DIVERGES, EQUAL, DIVERGES),
@@ -20,6 +36,9 @@ VERDICTS = {
     "held cut and converted": (EQUAL, EQUAL, EQUAL),
     "held cut by a helper that is given": (EQUAL, EQUAL, EQUAL),
     "held cut by a field of bits": (EQUAL, PARTIAL, EQUAL),
+    **dict.fromkeys(UNKNOWN_CUTS, (EQUAL, EQUAL, EQUAL)),
+    **dict.fromkeys(UNKNOWN_CUTS[:7], (EQUAL, DIVERGES, EQUAL)),
+    "unknown cut written between parentheses after a condition": (EQUAL, PARTIAL, EQUAL),
 }
 EACH_BIT = "each entry is seen, not each bit of each entry"
 EACH_ENTRY = "or for `stack-index` that each entry is right"
@@ -42,9 +61,11 @@ LIMITS = {
     "held cut and converted": ("the field that receives the cut is written by a helper", IN_A_STRUCTURE),
     "held cut by a helper that is given": ("the field that receives the cut is written by a helper", IN_A_STRUCTURE),
     "held cut by a field of bits": ("the field that receives the cut is written by a helper", IN_A_STRUCTURE),
+    **dict.fromkeys(UNKNOWN_CUTS, ("the field that receives the cut is written by a helper", IN_A_STRUCTURE)),
 }
 SEEN_IN_NO_MODE = (
     "table of masks of a quotient", "undefined after a branch", "undefined at an index",
     "held cut of a nested field", "held cut of a returned value", "held cut by a mask",
     "held cut twice", "held cut and converted", "held cut by a helper that is given",
+    *(each for each in UNKNOWN_CUTS[7:] if not each.endswith("after a condition")),
 )

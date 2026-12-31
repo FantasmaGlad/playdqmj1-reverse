@@ -286,6 +286,49 @@ def _held() -> Iterator[Pair]:
         yield Pair(f"held cut {name}", "held", original % "#0", *(body(test % ("kind", ""), each) for each in texts))
 
 
+def _unknown() -> Iterator[Pair]:
+    original = f"""ldr r3, [r0, #8]
+    ldr r0, [r0, #4]
+    {DIVIDED}
+    ldr r1, =1437
+    cmp r0, r1
+    movne r0, #0
+    moveq r0, r3
+    bx lr"""
+    shape = "%s\nstatic void fill(%s *q, const struct s *p)\n{\n%s\tq->left = p->c;\n}\nint f(const struct s *p)\n{\n\t%s q;\n\n\tfill(&q, p);\n\tif (q.%s == 1437)\n\t\treturn q.left;\n\treturn 0;\n}\n"
+    plain, tenth = "struct q { %s kind; u32 left; };", "\tq->kind = p->b / 10;\n"
+    setting = plain + "\n#define SET_KIND(q, x) ((q)->kind = (x))"
+    typed = {
+        "of a structure without a tag": ("typedef struct { %s kind; u32 left; } q_t;", "q_t"),
+        "of a structure with an attribute": ("struct __attribute__((aligned(4))) q { %s kind; u32 left; };", "struct q"),
+        "of a field with an attribute": ("struct q { %s kind __attribute__((aligned(4))); u32 left; };", "struct q"),
+        "of a field after a pointer": ("struct q { %s *at, kind; u32 left; };", "struct q"),
+    }
+    for name, (made, held) in typed.items():
+        yield Pair(f"unknown cut {name}", "held", original, *(shape % (made % kind, held, tenth, held, "kind") for kind in ("u32", "u16")))
+    written = {
+        "written between parentheses": (plain, "\tq->kind = 0;\n\t(q->kind) += p->b / 10;\n", "kind"),
+        "written by a macro": (setting, "\tq->kind = 0;\n\tSET_KIND(q, p->b / 10);\n", "kind"),
+        "written through an array": ("struct q { %s v[2]; u32 left; };", "\tq->v[0] = 0;\n\t*(q->v + 0) += p->b / 10;\n", "v[0]"),
+    }
+    for name, (made, statement, read) in written.items():
+        yield Pair(f"unknown cut {name}", "held", original, *(shape % (made % kind, "struct q", statement, "struct q", read) for kind in ("u32", "u16")))
+    whole = shape % (plain % "u32", "struct q", "\tq->kind = %s;\n", "struct q", "kind")
+    half = "#define HALF(x) ((u16)(x))\n"
+    seen = "\tu32 k = p->b / 10;\n\n\tq->kind = %s;\n"
+    apart = "\tif (p->b)\n\t\t(q->kind) = p->b / 10;\n\telse\n\t\t(q->kind) = 0;\n"
+    for name, before, statement in (
+        ("by a variable of the type of a field", "", "\t__typeof__(p->h) k = p->b / 10;\n\n\tq->kind = k;\n"),
+        ("by a type that is a pointer", "typedef const u16 *halves;\n", seen % "*(halves)&k"),
+        ("by the pointer of a helper", "static u32 low(const u16 *at)\n{\n\treturn *at;\n}\n", seen % "low((const u16 *)&k)"),
+        ("by the view of a structure", "struct view { u16 low; };\n", seen % "((const struct view *)&k)->low"),
+    ):
+        yield Pair(f"unknown cut {name}", "held", original, whole.replace("\tq->kind = %s;\n", tenth), before + whole.replace("\tq->kind = %s;\n", statement))
+    yield Pair("unknown cut written between parentheses after a condition", "held", original, *(shape % (plain % kind, "struct q", apart, "struct q", "kind") for kind in ("u32", "u16")))
+    for name, before, value in (("in a macro", half, "HALF(p->b / 10)"), ("by a constant type", "", "(const u16)(p->b / 10)")):
+        yield Pair(f"unknown cut {name}", "held", original, whole % "p->b / 10", before + whole % value)
+
+
 def _loops() -> Iterator[Pair]:
     ends = "int f(void)\n{\n\tint k = 3;\n\n\tif (variable[0] == 5) {\n%s\t\tk = %d;\n\t}\n\tvariable[3] = k;\n\treturn 1;\n}\n"
     counted = "\t\tfor (int i = 45000; i; i--)\n\t\t\tvariable[1]++;\n"
@@ -315,4 +358,4 @@ def _undefined() -> Iterator[Pair]:
     yield Pair("undefined at an index", "word", PICK, pick % "i", pick % "i & ~(i >> 1 & i & 1)", ("stack-index",))
 
 
-PAIRS = (*_added(), *_tables(), *_ranges(), *_cut(), *_loops(), *_many(), *_undefined(), *_held())
+PAIRS = (*_added(), *_tables(), *_ranges(), *_cut(), *_loops(), *_many(), *_undefined(), *_held(), *_unknown())

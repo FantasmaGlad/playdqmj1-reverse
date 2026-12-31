@@ -14,6 +14,7 @@ from bench.files import read_text
 from bench.joint import FOREIGN, GIVEN, KEPT, REFUSED, SURVIVED, TOGETHER, Joint, Lesser, Play, ranked, texts_of, why_not_c
 from bench.program import Unit
 from bench.residue import Residue
+from bench.restored import checks_of
 from bench.source import Edit, Fault
 from bench.tree import LARGEST_SOURCE, Built
 from bench.widest import FREELY, QUIET, UNPAIRED, Widest
@@ -21,9 +22,10 @@ from bench.widest import FREELY, QUIET, UNPAIRED, Widest
 if TYPE_CHECKING:
     from bench.parsed import File
     from bench.session import Session
+    from bench.trials import Trials
     from bench.wider import Wider
 
-CLOSING, SHOWN = TOGETHER << 1, 16
+CLOSING, SHOWN, FITTING = TOGETHER << 1, 16, -1
 
 
 class Compiled:
@@ -76,6 +78,15 @@ class Compiled:
         ranks, mark = Lesser(planted.faults, mark_of).kept(self.ours(planted.name))
         return " ".join((KEPT, mark[:SHOWN], *map(str, sorted(ranks))))
 
+    def fits(self, planted: Planted) -> str:
+        checks, wide = checks_of(planted.fault.restored), [place for each in planted.more for place in each.places]
+        try:
+            found = [self.unit(planted.name, places, False) for places in (wide, [*wide, *checks])] if checks else []
+        except Refused:
+            return OPEN
+        marks = {each.closure(planted.name).fingerprint for each in found if each is not None}
+        return SAME if len(marks) == 1 and None not in found else OPEN
+
 
 class Closing:
     def __init__(self, compiled: Compiled, name: str, files: list[File], wider: Wider) -> None:
@@ -111,12 +122,12 @@ class Closing:
 
 
 class Cuts:
-    def __init__(self, name: str, compiled: Compiled, judge: Callable[[Planted], str], play: Play, known: dict[int, str]) -> None:
-        self.name, self.compiled, self.play, self.known, self.judge = name, compiled, play, known, judge
+    def __init__(self, name: str, compiled: Compiled, trials: Trials, play: Play, known: dict[int, str]) -> None:
+        self.name, self.compiled, self.play, self.known, self.trials = name, compiled, play, known, trials
         self.ours = compiled.ours(name)
         self.named: list[tuple[str, str]] = []
         self.crashed: list[str] = []
-        self.more = self.proved = 0
+        self.more = self.proved = self.refused = 0
 
     def _answers(self, widths: list[Planted], chosen: Chosen, after: int) -> dict[int, str]:
         judged = {self.known[each.rank - after].partition(" ")[2]: self.known.get(each.rank, "") for each in chosen.planted}
@@ -127,18 +138,52 @@ class Cuts:
         widths = [each for each in places if each.fault.is_width]
         answers = self._answers(widths, chosen, after)
         refused, survived = ({self.known[each.rank].partition(" ")[2] for each in widths if answers[each.rank].startswith(kind)} for kind in (REFUSED, SURVIVED))
-        joint = Joint(self.name, self.play, self.known, self.compiled.sorted_out, self.judge, refused, survived)
+        joint = Joint(self.name, self.play, self.known, self.compiled.sorted_out, self.trials.step, refused, survived, self.trials.learn, self.trials.replay)
         group = [each.fault for each in widths if answers[each.rank] not in (REFUSED, GIVEN, "")]
         group += [each for planted in widths if answers[planted.rank] == REFUSED for each in self._other(joint, planted.fault)]
         single = {each.fault.edits: answers[each.rank].partition(" ")[2] for each in widths if answers[each.rank].startswith(SURVIVED)}
-        self._name(joint, joint.grown([], group), single)
-        for fault, met in joint.left.items():
-            if met == NOT_C or fault.edits in single:
-                told = f"{_place(fault)}{f': {NOT_C}' if met == NOT_C else ''}"
-                self.named.append((single.get(fault.edits) or self._mark(told), told))
+        kept = self._settled(joint, joint.grown([], group), single)
+        self._name(joint, kept, single)
+        self._leave(joint, kept, single)
+        self.refused = len(set(single.values()) - {mark for mark, _ in self.named}) - self.proved
         self._close(joint, closing)
         self.crashed += joint.crashed
-        self.more = len(self.named) + self.proved - len(set(single.values()))
+        self.more = len(self.named) + self.proved + self.refused - len(set(single.values()))
+
+    def _lessened(self, joint: Joint, kept: list[Fault]) -> list[str]:
+        planted = ranked(self.name, kept)
+        return joint.answer(self.compiled.lessened, replace(planted, rank=planted.rank + 2)).split()
+
+    def _whole(self, faults: list[Fault]) -> Planted:
+        planted = ranked(self.name, faults)
+        return replace(planted, rank=planted.rank + 3)
+
+    def _alone(self, joint: Joint, single: dict[tuple[str, tuple[Edit, ...]], str]) -> list[Planted]:
+        return [self._whole([each]) for each, met in joint.left.items() if met != NOT_C and each.edits in single]
+
+    def _settled(self, joint: Joint, kept: list[Fault], single: dict[tuple[str, tuple[Edit, ...]], str]) -> list[Fault]:
+        while kept and len(self._lessened(joint, kept)) > 2:
+            planted = self._whole(kept)
+            self.play(self.trials.whole, [planted, *self._alone(joint, single)])
+            answer = joint.answer(self.trials.whole, planted)
+            if not answer.startswith(REFUSED):
+                break
+            joint.refuse(kept, answer)
+            kept = joint.grown([], kept)
+        return kept
+
+    def _leave(self, joint: Joint, kept: list[Fault], single: dict[tuple[str, tuple[Edit, ...]], str]) -> None:
+        for fault, met in joint.left.items():
+            if met == NOT_C and not self._fits(joint, kept, fault):
+                told = f"{_place(fault)}: {NOT_C}"
+                self.named.append((self._mark(told), told))
+        alone = self._alone(joint, single)
+        causes = self.play(self.trials.whole, alone)
+        self.crashed += causes.values()
+        self.named += [(single[each.fault.edits], _place(each.fault)) for each in alone if self.known.get(each.rank, "").startswith(SURVIVED)]
+
+    def _fits(self, joint: Joint, kept: list[Fault], fault: Fault) -> bool:
+        return bool(fault.restored) and joint.answer(self.compiled.fits, ranked(self.name, [fault, *kept], FITTING)) == SAME
 
     @staticmethod
     def _other(joint: Joint, fault: Fault) -> list[Fault]:
@@ -150,8 +195,7 @@ class Cuts:
     def _name(self, joint: Joint, kept: list[Fault], single: dict[tuple[str, tuple[Edit, ...]], str]) -> None:
         if not kept:
             return
-        planted = ranked(self.name, kept)
-        told = joint.answer(self.compiled.lessened, replace(planted, rank=planted.rank + 2)).split()
+        told = self._lessened(joint, kept)
         if told[0] != KEPT:
             return
         named = [kept[int(rank)] for rank in told[2:]]

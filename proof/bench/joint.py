@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from bench.chosen import NOT_C, OPEN, SAME, Planted
@@ -38,8 +38,9 @@ def why_not_c(error: Refused, symbols: Symbols, is_foreign: Callable[[str, int],
     return next((each for each in (NOT_C, GIVEN, FOREIGN) if each in met), NOT_C)
 
 
-def ranked(name: str, faults: Sequence[Fault]) -> Planted:
-    mark = hashlib.sha256(repr([each.places for each in faults]).encode()).hexdigest()
+def ranked(name: str, faults: Sequence[Fault], turn: int = 0) -> Planted:
+    told = repr([each.places for each in faults]) + (f" {turn}" if turn else "")
+    mark = hashlib.sha256(told.encode()).hexdigest()
     return Planted(name, TOGETHER | int(mark[:9], 16) << 2, faults[0], tuple(faults[1:]))
 
 
@@ -52,6 +53,10 @@ class Joint:
     judge: Callable[[Planted], str]
     refused: set[str]
     survived: set[str]
+    learn: Callable[[str], None] = lambda _: None
+    replay: Callable[[Planted], str] | None = None
+    turn: int = 0
+    passed: set[str] = field(default_factory=set)
     left: dict[Fault, str] = field(default_factory=dict)
     crashed: list[str] = field(default_factory=list)
 
@@ -68,9 +73,20 @@ class Joint:
         if kind != OPEN:
             return self.known.get(planted.rank, REFUSED)
         if mark not in self.refused | self.survived:
-            is_refused = self.answer(self.judge, Planted(self.name, planted.rank + 1, planted.fault, planted.more)) == REFUSED
+            work = self.replay if self.replay is not None and mark in self.passed else self.judge
+            answer = self.answer(work, replace(planted, rank=ranked(self.name, faults, self.turn).rank + 1))
+            is_refused = answer.startswith(REFUSED)
+            if is_refused:
+                self.learn(answer)
             (self.refused if is_refused else self.survived).add(mark)
         return REFUSED if mark in self.refused else SURVIVED
+
+    def refuse(self, faults: Sequence[Fault], answer: str) -> None:
+        self.learn(answer)
+        self.turn += 1
+        self.passed |= self.survived
+        self.survived.clear()
+        self.refused.add(self.answer(self.sort, ranked(self.name, faults)).partition(" ")[2])
 
     def grown(self, kept: list[Fault], group: list[Fault]) -> list[Fault]:
         if not group:

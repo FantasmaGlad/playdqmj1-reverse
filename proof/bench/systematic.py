@@ -14,12 +14,12 @@ NEARER, FARTHER = "-1 +", "1 +"
 
 
 class Systematic:
-    def __init__(self, files: list[File], functions: Collection[str], proved: str, rng: random.Random) -> None:
+    def __init__(self, files: list[File], functions: Collection[str], proved: str, rng: random.Random, game: Collection[str] = ()) -> None:
         self.files, self.rng = files, rng
         self.own = [(file, name, *span) for file in files for name, span in file.bodies.items() if name in functions]
         inside = [token for file, _, first, last in self.own for token in file.tokens[first:last]]
         self.names = {token.text for token in inside if token.kind == "name" and token.text not in KEYWORDS}
-        self.wider = Wider(files, self.own, proved)
+        self.wider = Wider(files, self.own, proved, game)
 
     def faults(self) -> list[Fault]:
         found: dict[tuple[str, tuple[Edit, ...]], Fault] = {}

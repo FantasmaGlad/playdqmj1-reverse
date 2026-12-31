@@ -38,7 +38,7 @@ class Final(Gauge):
         self.cells: dict[int, tuple[int, int]] = {}
         self.aimed: dict[int, list[tuple[int, int]]] = {}
         self.evaluated: dict[int, tuple[int, int, int]] = {}
-        missing = [each for each in lasts.branches if any(self.goal(each.at, each.name(side)) not in seen for side in (True, False))]
+        self.missing = missing = [each for each in lasts.branches if any(self.goal(each.at, each.name(side)) not in seen for side in (True, False))]
         self.bounds = {test: bound for test, bound in self.bounds.items() if any(each.bound.setter.address == test for each in missing)}
         for each in missing:
             self.branches.setdefault(each.at, []).append(each)
@@ -58,6 +58,9 @@ class Final(Gauge):
     def begin(self, case: Case) -> None:
         super().begin(case)
         self.cells, self.aimed, self.evaluated, self.tests = {}, {}, {}, {}
+
+    def has_less(self, seen: Collection[Seen]) -> bool:
+        return any(all(self.goal(each.at, each.name(side)) in seen for side in (True, False)) for each in self.missing)
 
     def goal(self, address: int, name: str) -> Seen:
         return ("ours", address, name, 0) if self.is_ours else ("above", address, name)

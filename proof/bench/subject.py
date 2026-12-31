@@ -228,7 +228,8 @@ class Subject:
         fallow = [rows.others - rows.kept - idle for rows, idle in zip(self.rows, self.idle, strict=False)]
         for idle, more in zip(self.idle, fallow, strict=False):
             idle |= more
-        if any(fallow) or self.rows or self.follow is not None and self.follow.missing & self.counted.seen:
+        is_less = any(fallow) or any(each.has_less(self.counted.seen) for each in self.finals)
+        if is_less or self.follow is not None and self.follow.missing & self.counted.seen:
             self.renew()
 
     def keep(self) -> bool:

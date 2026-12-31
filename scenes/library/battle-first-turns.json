@@ -179,9 +179,7 @@
   "exclusions": [
     "main-stack",
     "interrupt-stack",
-    "sound-progress",
-    "sound-driver-copy",
-    "sound-driver-second-copy"
+    "sound-progress"
   ],
   "expected": [
     "559e3491e457df62383adb40803bf7cf4667ac5024bdd47447cf31869f38db94",

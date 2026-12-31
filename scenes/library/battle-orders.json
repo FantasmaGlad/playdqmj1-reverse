@@ -164,8 +164,6 @@
     "main-stack",
     "interrupt-stack",
     "sound-progress",
-    "sound-driver-copy",
-    "sound-driver-second-copy",
     "text-cursor-in-frame"
   ],
   "expected": [

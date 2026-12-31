@@ -229,6 +229,34 @@ class MemoryTest(MemoryBench):
             counted = sum(one.live_words for one in rules.used.values())
             self.assertEqual((found, counted), (expected, live), hex(address))
 
+    def test_only_the_dead_words_of_a_stack_are_set_aside(self):
+        one = load_exclusions(EXCLUSIONS)["main-stack-dead"]
+        main = self.memory["main"]
+        kept, saved = 0x027E3B28, 0x7860C
+        self.memory["main"] = main[:saved] + words(kept) + main[saved + 4:]
+        for address, expected in (
+            (0x027E0084, []), (kept - 4, []), (kept - 1, []), (kept, [("dtcm memory", 1)]),
+            (kept + 8, [("dtcm memory", 1)]), (0x027E3B78, [("dtcm memory", 1)]),
+            (0x027E0080, [("dtcm memory", 1)]), (0x027E3B7C, [("dtcm memory", 1)]),
+        ):
+            found, _ = self.findings(
+                lambda memory: memory["dtcm"].__setitem__(address - 0x027E0000, 9),
+                exclusions=[one],
+            )
+            self.assertEqual(found, expected, hex(address))
+
+    def test_the_lower_of_two_stack_pointers_says_what_is_dead(self):
+        one = load_exclusions(EXCLUSIONS)["main-stack-dead"]
+        main, saved = self.memory["main"], 0x7860C
+        self.memory["main"] = main[:saved] + words(0x027E3B28) + main[saved + 4:]
+
+        def change(memory):
+            memory["main"][saved:saved + 4] = words(0x027E3B20)
+            memory["dtcm"][0x3B1C] = memory["dtcm"][0x3B20] = 9
+
+        found, _ = self.findings(change, exclusions=[one])
+        self.assertEqual(found, [("main memory", 1), ("dtcm memory", 1)])
+
     def test_a_running_thread_tells_its_own_stack_pointer(self):
         one = load_exclusions(EXCLUSIONS)["main-stack"]
         main = self.memory["main"]

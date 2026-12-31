@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 
 from player.built import Built, Written, differing
 from player.cartridge import Cartridge
-from player.exclusion import STACK, STREAM, Exclusion, Side, reconciled
+from player.exclusion import DEAD, STACK, STREAM, Exclusion, Side, reconciled
 from player.memory import DTCM, REGIONS, Span, region_at, word
 from player.scene import Scene
 from player.session import STATE, Checkpoint, counters
@@ -48,6 +48,9 @@ class Rules:
     def __post_init__(self) -> None:
         self.exclusions = self.scene.exclusions if self.built else ()
         self.used.update((one.name, Used()) for one in self.exclusions)
+        self._layout = (
+            load_stream() if any(one.rule == STREAM for one in self.exclusions) else None
+        )
         self._counters = sorted(counters(self.built)) if self.built else []
         writes = self.built.writes if self.built else ()
         pieces = [piece for one in writes for piece in without_counters(one, self._counters)]
@@ -98,7 +101,7 @@ class Rules:
     def _follow_stream(
         self, one: Exclusion, left: Checkpoint, right: Checkpoint, theirs: bytearray
     ) -> None:
-        name, player, layout = one.span.region.name, one.span.address, load_stream()
+        name, player, layout = one.span.region.name, one.span.address, self._layout
         whole = self.scene.start.kind != STATE
         rom = self.built.cartridge.path if whole else self.original.path
         mine = Playing(left.memory[name], player, layout, self.original.path)
@@ -124,11 +127,7 @@ class Rules:
         mine, other = left.memory[name][ends], bytes(theirs[name][ends])
         if mine == other:
             return
-        built = self.built.cartridge
-        kept = reconciled(
-            one, Side(mine, self.original.header, self.original.files_offset),
-            Side(other, built.header, built.files_offset),
-        )
+        kept = self._kept(one, left, right, mine, other)
         hidden = sum(x != y for x, y in zip(kept, other))
         if hidden:
             used = self.used[one.name]
@@ -136,9 +135,25 @@ class Rules:
             used.most_bytes = max(used.most_bytes, hidden)
             theirs[name][ends] = kept
             if one.rule == STACK:
-                live = min(left.live_stack(one), right.live_stack(one)) - one.span.address
+                live = _live(one, left, right)
                 words = {at & ~3 for at in differing(mine, other) if at >= live}
                 used.live_words = max(used.live_words, len(words))
+
+    def _kept(
+        self, one: Exclusion, left: Checkpoint, right: Checkpoint, mine: bytes, other: bytes
+    ) -> bytes:
+        if one.rule == DEAD:
+            live = _live(one, left, right)
+            return mine[:live] + other[live:]
+        built = self.built.cartridge
+        return reconciled(
+            one, Side(mine, self.original.header, self.original.files_offset),
+            Side(other, built.header, built.files_offset),
+        )
+
+
+def _live(one: Exclusion, left: Checkpoint, right: Checkpoint) -> int:
+    return max(0, min(left.live_stack(one), right.live_stack(one)) - one.span.address)
 
 
 def _set_code_aside(

@@ -11,13 +11,14 @@ SCHEMA = 1
 LARGEST_FILE = 64 << 10
 MOST_EXCLUSIONS = 64
 FILES, ROM, STACK, TAIL = "files", "rom", "stack", "tail"
+DEAD = "dead"
 SOUND, FRAME, STREAM = "sound", "frame", "stream"
 SIZES = {
-    FILES: (4, 64 << 10), ROM: (1, 512), STACK: (4, 16 << 10), TAIL: (8, 1 << 10),
+    FILES: (4, 64 << 10), ROM: (1, 512), STACK: (4, 16 << 10), DEAD: (4, 16 << 10), TAIL: (8, 1 << 10),
     SOUND: (4, 8 << 10), FRAME: (4, 4), STREAM: (PLAYER_SIZE, PLAYER_SIZE),
 }
-WHOLE_WORDS = (FILES, STACK, TAIL, SOUND, FRAME, STREAM)
-PARAMETERS = {ROM: "offset", STACK: "pointer", SOUND: "watched", FRAME: "stack"}
+WHOLE_WORDS = (FILES, STACK, DEAD, TAIL, SOUND, FRAME, STREAM)
+PARAMETERS = {"offset": (ROM,), "pointer": (STACK, DEAD), "watched": (SOUND,), "stack": (FRAME,)}
 INTERRUPTS = "interrupts"
 HEADER_SIZE = 0x200
 
@@ -55,20 +56,20 @@ def _parameter(rule: str, node: Node, size: int) -> int | None:
 
 def _exclusion(node: Node) -> Exclusion:
     required = {"name", "module", "address", "bytes", "rule", "proof"}
-    fields = node.table(required, set(PARAMETERS.values()))
+    fields = node.table(required, set(PARAMETERS))
     rule = fields["rule"].one_of(tuple(SIZES))
-    for owner, name in PARAMETERS.items():
-        if (rule == owner) != (name in fields):
-            raise node.refuse(f"{name} goes with the rule {owner} and no other")
+    for name, owners in PARAMETERS.items():
+        if (rule in owners) != (name in fields):
+            raise node.refuse(f"{name} goes with the rule {' or '.join(owners)} and no other")
     size = fields["bytes"].integer(*SIZES[rule])
     place = span(fields["module"].one_of(PLACES), fields["address"].address(), size, node.where)
     if rule in WHOLE_WORDS and (place.start % 4 or size % 4):
         raise node.refuse(f"the rule {rule} covers whole words")
-    if rule == STACK and place.module != DTCM:
+    if rule in (STACK, DEAD) and place.module != DTCM:
         raise node.refuse(f"the rule {rule} covers the fast data")
     parameter = None
-    if rule in (ROM, STACK):
-        parameter = _parameter(rule, fields[PARAMETERS[rule]], size)
+    if rule in (ROM, STACK, DEAD):
+        parameter = _parameter(rule, fields["offset" if rule == ROM else "pointer"], size)
     watched = rule == SOUND and fields["watched"].boolean()
     return Exclusion(fields["name"].name(), place, rule, fields["proof"].text(), parameter, watched)
 
@@ -91,10 +92,14 @@ def _exclusions(node: Node) -> dict[str, Exclusion]:
         raise entries.refuse("an emulator watches one place at a time")
     pairs = zip(entries.items(0, MOST_EXCLUSIONS), found)
     found = [_framed(each, one, found) for each, one in pairs]
-    for overlay in {one.span.module for one in found} | {"arm9"}:
+    whole = {(one.span, one.parameter) for one in found if one.rule == STACK}
+    alone = [
+        one for one in found if one.rule != DEAD or (one.span, one.parameter) not in whole
+    ]
+    for overlay in {one.span.module for one in alone} | {"arm9"}:
         places = sorted(
             (one.span.region.name, one.span.start, one.span.end)
-            for one in found if one.span.module in (overlay, "arm9", DTCM)
+            for one in alone if one.span.module in (overlay, "arm9", DTCM)
         )
         for before, after in zip(places, places[1:]):
             if before[0] == after[0] and after[1] < before[2]:

@@ -11,7 +11,7 @@ from player import cli
 from player.built import open_built
 from player.cartridge import Cartridge, identify
 from player.errors import Refused
-from player.exclusion import FILES, ROM, STACK, TAIL, load_exclusions
+from player.exclusion import DEAD, FILES, ROM, STACK, TAIL, load_exclusions
 from player.instant import Condition, load_instants
 from player.scene import EXCLUSIONS, MOST_FRAMES, load
 from tests import fabric
@@ -127,6 +127,16 @@ class ExclusionTest(Bench):
             found = self.read(excluded(pointer=pointer, **stack))
             self.assertEqual(found["one"].parameter, expected)
 
+    def test_a_stack_and_its_dead_words_are_the_only_two_on_one_place(self):
+        stack = {"module": "arm9-dtcm", "address": "0x027e0100", "pointer": "0x0207860c"}
+        whole, dead = excluded(rule=STACK, **stack), excluded(name="two", rule=DEAD, **stack)
+        self.assertEqual(len(self.read(whole, dead)), 2)
+        for other in (
+            dead | {"pointer": "0x02078610"}, dead | {"bytes": 16}, dead | {"rule": STACK},
+        ):
+            with self.assertRaisesRegex(Refused, "overlap"):
+                self.read(whole, other)
+
     def test_a_faulty_exclusion_is_refused(self):
         for changes, reason in (
             ({"proof": None}, "proof is missing"), ({"proof": " "}, "expected a text"),
@@ -199,11 +209,12 @@ class LibraryTest(unittest.TestCase):
 
     def test_the_fast_data_are_compared_but_for_named_places(self):
         aside = sorted(
-            (one.span.address, one.span.address + one.span.size)
+            (one.name, one.span.address, one.span.address + one.span.size)
             for one in load_exclusions(EXCLUSIONS).values() if one.span.module == "arm9-dtcm"
         )
         self.assertEqual(aside, [
-            (0x027E0084, 0x027E3B7C), (0x027E3B84, 0x027E3F7C),
+            ("interrupt-stack", 0x027E3B84, 0x027E3F7C), ("main-stack", 0x027E0084, 0x027E3B7C),
+            ("main-stack-dead", 0x027E0084, 0x027E3B7C),
         ])
 
     def test_the_named_objects_are_the_known_ones(self):

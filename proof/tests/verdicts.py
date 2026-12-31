@@ -19,7 +19,7 @@ VERDICTS = {
     "held cut twice": (EQUAL, EQUAL, EQUAL),
     "held cut and converted": (EQUAL, EQUAL, EQUAL),
     "held cut by a helper that is given": (EQUAL, EQUAL, EQUAL),
-    "held cut by a field of bits": (EQUAL, EQUAL, EQUAL),
+    "held cut by a field of bits": (EQUAL, PARTIAL, EQUAL),
 }
 EACH_BIT = "each entry is seen, not each bit of each entry"
 EACH_ENTRY = "or for `stack-index` that each entry is right"
@@ -46,5 +46,5 @@ LIMITS = {
 SEEN_IN_NO_MODE = (
     "table of masks of a quotient", "undefined after a branch", "undefined at an index",
     "held cut of a nested field", "held cut of a returned value", "held cut by a mask",
-    "held cut twice", "held cut and converted", "held cut by a helper that is given", "held cut by a field of bits",
+    "held cut twice", "held cut and converted", "held cut by a helper that is given",
 )

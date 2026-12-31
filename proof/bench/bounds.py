@@ -18,7 +18,7 @@ LARGEST_BUFFER = 0x3000
 EXPECTED = {
     "ranges.txt": "result <function> <min> <max>, parameter <name> <min> <max> or buffer <function> <rank> <bytes>",
     "domains.txt": "<function or *> <base or @pointer> <step> <count> <offset> <length> <maximum> [mask]",
-    "infeasible.txt": "<function> 0x<address> <taken, passed, equal or bit-rank>",
+    "infeasible.txt": "<function> 0x<address> <taken, passed, equal, bit-rank or above-rank>",
     "justified.txt": "result <function>, strict <function> <cell> <call>, access <function> 0x<address>, mutant <function> <16 digits> or ours <function> <16 digits> <place> <outcome>",
 }
 FORMS = {
@@ -27,13 +27,13 @@ FORMS = {
         r"buffer \w+ \d+ [1-9]\d*",
     ),
     "domains.txt": (rf"(?:\w+|\*) @?\w+(?: {NUMBER}){{5,6}}",),
-    "infeasible.txt": (r"\w+ 0x[0-9a-f]{8} (?:taken|passed|equal|bit-[12]?\d|bit-3[01])",),
+    "infeasible.txt": (r"\w+ 0x[0-9a-f]{8} (?:taken|passed|equal|bit-[12]?\d|bit-3[01]|above-\d{1,2})",),
     "justified.txt": (
         r"result \w+",
         r"strict \w+ \S+ 0x[0-9a-f]{8}",
         r"access \w+ 0x[0-9a-f]{8}",
         r"mutant \w+ [0-9a-f]{16}",
-        r"ours \w+ [0-9a-f]{16} [\w.]+\+0x[0-9a-f]+ (?:[a-z-]+|(?:entry|byte|bit|mask|same)-\d{1,6}(?:[,-]\d{1,6})*)(?::[\w.]+\+0x[0-9a-f]+)?",
+        r"ours \w+ [0-9a-f]{16} [\w.]+\+0x[0-9a-f]+ (?:[a-z-]+|(?:entry|byte|bit|mask|same|above)-\d{1,6}(?:[,-]\d{1,6})*)(?::[\w.]+\+0x[0-9a-f]+)?",
     ),
 }
 
@@ -50,6 +50,10 @@ class Domain:
     length: int
     top: int
     mask: int
+
+    @property
+    def highest(self) -> int:
+        return ~self.mask & 255 | self.top
 
     def clip(self, value: int) -> int:
         return value if value & self.mask <= self.top else value & ~self.mask & 255 | self.top

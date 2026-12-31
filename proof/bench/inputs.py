@@ -27,7 +27,7 @@ UNTELLING = frozenset((arm.ARM_REG_SP, arm.ARM_REG_PC))
 LARGEST_CONSTANT = 70_000
 MOST_CELLS = 64
 MOST_TABLE = 256
-WIDENED, REPEATED, BROKEN = 0.08, 0.08, 0.75
+WIDENED, REPEATED, BROKEN, RAISED = 0.08, 0.08, 0.75, 0.04
 SPARE = 4
 WORD = (1 << 32) - 1
 HALVES = frozenset((1, 2))
@@ -180,7 +180,28 @@ class Inputs:
             answers = with_answer(answers, rng.randrange(max(ANSWERS, self.asked)), rng.choice((0, 1, self.answer())))
         return replace(case, answers=answers)
 
+    def _raised(self, case: Case, cells: list[tuple[int, int]]) -> Case:
+        rng = self.rng
+        by = 1 << rng.randrange(8, 32)
+        words = [rank for rank, kind in enumerate(self.words) if kind.form != "pointer"]
+        free = [address for address, size in cells if size == 4 and not self.is_fixed(address)]
+        place = rng.choice(("answers", *(("words",) if words else ()), *(("cells", "cells") if free else ())))
+        if place == "answers":
+            at = rng.randrange(len(case.answers))
+            return replace(case, answers=with_answer(case.answers, at, case.answers[at] ^ by))
+        if place == "words":
+            whole, at = (*case.registers, *case.stack), rng.choice(words)
+            value = whole[at] & WORD ^ by
+            whole = _with(whole, at, value) if value <= self.words[at].high else whole
+            return replace(case, registers=whole[:REGISTERS], stack=whole[REGISTERS:])
+        at = rng.choice(free)
+        told = {address: value for address, value, size in case.memory if size == 4}
+        held = told[at] if at in told else self.subject.original.pristine(at, 4)
+        return case if MEMORY <= held < MEMORY_END else with_cell(case, (at, held & WORD ^ by, 4))
+
     def _mutated_once(self, case: Case, cells: list[tuple[int, int]]) -> Case:
+        if self.rng.random() < RAISED:
+            return self._raised(case, cells)
         if self.wides and self.rng.random() < WIDENED:
             return self._widened(case, cells)
         if self.asked and self.rng.random() < REPEATED:

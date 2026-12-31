@@ -7,10 +7,12 @@ from dataclasses import dataclass, field, replace
 import capstone
 from capstone import arm
 
+from bench.above import ABOVE, Height, heights_of
 from bench.decode import CALLS, PC, STRANGE, Edge, Instruction, Words
 from bench.flags import CARRY, CHAINED, DIFFERENCES, NEGATIVE, OVERFLOW, ZERO, Operand, Setter, holds, setter_of
+from bench.flowing import Flowing, Known
 from bench.held import Guard
-from bench.levels import LEVEL, by_feeder, is_on_zero, levels_of, without_reader
+from bench.levels import LEVEL, NOUGHT, all_on_zero, by_feeder, gathered, is_on_zero, levels_of, sides_of, without_reader
 from bench.program import LARGEST_PROGRAM, OURS, Placed
 from bench.turns import BIT, REFINED, SAME, Test
 from bench.values import BELOW, UNDER, Values
@@ -19,9 +21,10 @@ ANY = frozenset(flags << 28 for flags in range(16) if flags << 28 & (NEGATIVE | 
 APART = frozenset(each for each in ANY if not each & ZERO or each & CARRY and not each & OVERFLOW)
 FROM_NOUGHT = frozenset(each for each in ANY if each & CARRY and not each & OVERFLOW)
 TAKEN, PASSED, CARRIED, KEPT = "taken", "passed", "carry", "no-carry"
-NOUGHT, OTHER, NEGATIVE_SIDE, POSITIVE_SIDE = "zero", "not-zero", "negative", "positive"
+OTHER, NEGATIVE_SIDE, POSITIVE_SIDE = "not-zero", "negative", "positive"
 ENTRY, BYTE, ON_STACK, BYTES = "entry-", "byte-", "stack-index", "ours byte"
-GROUPED = (ENTRY, BYTE, *REFINED)
+NOTHING = Known()
+GROUPED = (ENTRY, BYTE, ABOVE, *REFINED)
 MOST_PLAYED = 256
 SIGN_BIT = 31
 IDLE = frozenset((arm.ARM_INS_NOP,))
@@ -87,7 +90,8 @@ def _left_by(found: Instruction) -> Set:
 
 
 class Ours:
-    def __init__(self, placed: Placed) -> None:
+    def __init__(self, placed: Placed, known: Known = NOTHING) -> None:
+        self.known = known
         self.placed = placed
         self.instructions = {each.address: each for low, high, is_thumb in placed.code for each in self._read(low, high, is_thumb)}
         self.starts = [low for low, _, _ in placed.labels]
@@ -95,6 +99,7 @@ class Ours:
         self.values = Values(self.instructions, Words(placed.content, OURS), placed.relocated, end, placed.objects, self.starts)
         self.probes = {address: probe for address, each in self.instructions.items() if (probe := probe_of(each.raw)) is not None}
         self.fine, self.levels = {}, frozenset()
+        self.above: dict[int, Height] = {}
         self._draw()
         rough = self.walk(frozenset())
         self.values.settle({address: self._count(address, rough) for address in list(self.values.tables)})
@@ -115,6 +120,10 @@ class Ours:
         )
         self.levels = levels_of(self.instructions, readers) - self.values.ending()
         self.values.constants |= drawn
+        entries = {low: () for low in self._aimed_at() if low in self.starts} | {self.placed.start: self.known.words}
+        flowing = Flowing(self.instructions, self.values.following, Words(self.placed.content, OURS), entries, self.known)
+        tables = self.values.tables.keys() | self.values.jumps.keys()
+        self.above = heights_of(self.instructions, flowing, all_on_zero(self.instructions, readers), gathered(self.instructions, readers), tables, self.values.turns)
 
     def _highest(self, address: int, test: int, limit: Test, rough: Walk) -> list[int]:
         sides = (False, UNDER), (True, BELOW)
@@ -122,7 +131,7 @@ class Ours:
 
     @staticmethod
     def is_folded(goal: Goal) -> bool:
-        return goal[2] == LEVEL or goal[2].startswith((BIT, SAME))
+        return goal[2] == LEVEL or goal[2].startswith((BIT, SAME, ENTRY))
 
     def _draw(self) -> None:
         for address, found in self.instructions.items():
@@ -245,9 +254,15 @@ class Ours:
             yield "ours", address, LEVEL, 0
         if address in self.fine:
             yield from (("ours", address, name, 0) for name in self.fine[address].wanted.values())
+        if address in self.above:
+            yield from (("ours", address, name, 0) for name in self.above[address].told)
         table = self.values.tables.get(address)
         if table is not None:
             yield from (("ours", address, f"{ENTRY}{rank}", 0) for rank in range(table.count))
+
+    def lent(self) -> frozenset[Goal]:
+        rises = ((each, reach, name) for each in self.above.values() for name, reach, _ in each.names)
+        return frozenset(("ours", each.at, name, 0) for each, reach, name in rises if reach.cut.is_lent)
 
     def _leaving(self, found: Instruction, excused: frozenset[Goal]) -> set[int]:
         if found.address not in self.values.jumps:
@@ -287,6 +302,14 @@ class Ours:
         kind = next((each for each in GROUPED if goal[2].startswith(each)), None)
         return frozenset((goal,)) if kind is None else frozenset(each for each in missing if each[1] == goal[1] and each[2].startswith(kind))
 
+    def behind(self, missing: Collection[Goal]) -> frozenset[Goal]:
+        readers, found = by_feeder(self.whole.feeds), set()
+        for goal in missing:
+            sides = [side for side in sides_of(goal, self.instructions, readers) if side in self.whole.goals]
+            if sides and all(side in missing for side in sides):
+                found.add(goal)
+        return frozenset(found)
+
     def told_together(self, goals: frozenset[Goal]) -> tuple[str, str]:
         first = min(goals)
         kind = next((each for each in GROUPED if first[2].startswith(each)), None)
@@ -295,7 +318,7 @@ class Ours:
         return self.place(first[1]), kind + _as_ranges(sorted(int(goal[2].removeprefix(kind)) for goal in goals))
 
     def excused(self, lines: Iterable[tuple[str, str]]) -> dict[tuple[str, str], frozenset[Goal]]:
-        known = {self.told(goal): goal for goal in self.whole.goals}
+        known = {self.told(goal): goal for goal in self.whole.goals | self.lent()}
         found = {}
         for place, outcome in lines:
             outcomes = [outcome]

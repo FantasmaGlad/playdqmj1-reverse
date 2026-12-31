@@ -4,39 +4,40 @@ import functools
 import gc
 from collections import Counter
 from collections.abc import Iterator
-from dataclasses import replace
 
+from bench.above import ABOVE
 from bench.case import ENDLESS, Case, Outcome, Verdict
+from bench.comparison import PATIENCE, UNSETTLED, Comparison
 from bench.decode import CALLS, Code, strangers_in
-from bench.difference import difference_of, difference_so_far
 from bench.early import Early
 from bench.errors import Refused
 from bench.flags import flags_of
+from bench.flowing import Known
 from bench.follow import Follow
 from bench.gamemap import OVERLAYS, Function
 from bench.layout import REGISTERS, Layout, rank_of, unknown
-from bench.levels import fine_of
-from bench.machine import FRAME, ROOM, TOO_MANY_CALLS, Processor
+from bench.height import Climb, is_lent, owed_in
+from bench.levels import above_the_original, fine_of, turns_of
+from bench.machine import FRAME, ROOM, Processor
 from bench.memory import LAST_PAGE
 from bench.ours import BYTES, ON_STACK, Goal, Ours
-from bench.partly import Glimpses, endless_difference, undefined_difference
+from bench.partly import Glimpses
 from bench.program import LARGEST_PROGRAM, OURS, Placed, Unit
 from bench.repairs import Repairs
 from bench.setting import MOST_CALLS, MOST_INSTRUCTIONS, Setting
+from bench.spans import ANY, Span, span_within
 from bench.states import State
 from bench.values import Values
-from bench.watch import Coverage, Watch, goals_of, saved_slots
+from bench.watch import Closest, Coverage, Gauge, Seen, Watch, goals_of, saved_slots
 from bench.workbench import Bench
 
-UNALIGNED = "unaligned"
-LOST = "the original loses a saved register or the stack"
 ALIGNMENT = "stack slot"
-UNSETTLED = "bounds that do not settle"
 MOST_REPAIRS = 4
-LONG_CASES, LONG_CASE = 4, 1024
+LONG_CASES = 4
 MARK = 16
-PATIENCE = 8
 ENDLESS_CASES, ALIKE, FEW_INSTRUCTIONS, EVERY = 8, 3, 2_000, 1_000
+
+type Reached = tuple[set[tuple], set[tuple[int, int]], tuple[set[tuple], ...]]
 
 
 def _by_byte(late: dict[tuple[int, int], Counter[int]]) -> dict[int, Counter[int]]:
@@ -68,18 +69,22 @@ class Subject:
         self.flags = flags_of(self.code)
         self.wides = Values(self.code.instructions, self.code.words(), frozenset(), 0, (), self.code.starts()).wides
         self.infeasible = frozenset(bench.bounds.infeasible.get(name, ()))
+        self.modules = tuple(state.modules)
         self.undeclared: set[str] = set()
         self.places: dict[int, dict[int, int]] = {}
         self.most_calls = max(MOST_CALLS, 2 * sum(found.raw.id in CALLS for found in self.code.instructions.values()))
         self.allowed, self.long_cases_left, self.is_bottomless = self.most_calls, LONG_CASES, False
-        self.fine = fine_of(self.code, self.flags, self.infeasible)
-        self.goals = goals_of(self.code, self.flags, self.infeasible, self.fine)
         prototypes = self.unit.types.prototypes
         if name not in prototypes:
             raise self.unit.fail(f"{name} has no prototype")
         self.layout = bench.bounds.layout(name, prototypes[name])
         self.placed: Placed = bench.program.place(name, self.unit)
-        self.mine = Ours(self.placed)
+        known = Known(tuple(span_within(kind) for kind in self.layout.words[:REGISTERS]), self.result_of, self.limit_of)
+        turns = turns_of(self.code)
+        self.fine = fine_of(self.code, self.flags, self.infeasible, turns)
+        self.above = above_the_original(self.code, self.flags, turns, known)
+        self.goals = goals_of(self.code, self.flags, self.infeasible, self.fine, self.above)
+        self.mine = Ours(self.placed, known)
         self.lines = bench.bounds.ours.get(name, frozenset())
         self.excused = self.mine.excused((place, outcome) for mark, place, outcome in sorted(self.lines) if mark == self.mark)
         self.left_out = frozenset().union(*self.excused.values())
@@ -89,8 +94,12 @@ class Subject:
         names = [each[2] for each in self.placed.labels]
         self.written = frozenset().union(*(each.values(names) for each in self.placed.units))
         self.wides = self.wides.union(*(each.wides(names) for each in self.placed.units))
-        self.modules = tuple(module for module in state.modules)
         self.repairs = Repairs(self)
+        self._prepare_to_play()
+        if is_played:
+            self.renew()
+
+    def _prepare_to_play(self) -> None:
         self.coverage, self.confirmed = Coverage(), Coverage()
         self.glimpsed, self.glimpsed_for_good = Glimpses(), Glimpses()
         self.endless_left, self.alike_left = ENDLESS_CASES, ALIKE
@@ -99,19 +108,32 @@ class Subject:
         self.watch: Watch | None = None
         self.follow: Follow | None = None
         self.early: Early | None = None
+        self.climbs: tuple[Climb, ...] = ()
+        self.lending: set[bool] = set()
+        self.is_arming = False
         self.early_reads: dict[str, tuple[int, Case]] = {}
         self.pair: tuple[Processor, ...] = ()
         self.spent = self.shift = 0
-        if is_played:
-            self.renew()
 
     @property
     def mark(self) -> str:
         return self.placed.digest[:MARK]
 
     def missing(self, coverage: Coverage) -> frozenset[Goal]:
-        sought = filter(self.mine.is_folded, self.sought) if self.through else self.sought
+        sought = filter(self.mine.is_folded, self.sought) if self.through else (each for each in self.sought if not each[2].startswith(ABOVE))
         return frozenset(sought) - coverage.seen
+
+    def owed(self, seen: set[Seen]) -> frozenset[Seen]:
+        left = owed_in(seen) - seen - self.left_out
+        return frozenset(each for each in left if each[0] == "ours" or each[1:] not in self.infeasible)
+
+    def limit_of(self, address: int, size: int) -> Span | None:
+        fixed = [each for each in self.bench.bounds.domains if not each.is_pointer and each.function in ("*", self.name)]
+        tops = [[each.highest for each in fixed if each.holds(address + rank, each.base)] for rank in range(size)]
+        return Span(0, sum(min(each, default=255) << 8 * rank for rank, each in enumerate(tops))) if any(tops) else None
+
+    def result_of(self, address: int) -> Span:
+        return ANY if address >= OURS else span_within(self.layout_of(address).result)
 
     def strangers(self) -> set[int]:
         content = self.placed.content
@@ -133,10 +155,12 @@ class Subject:
         setting.cuts = frozenset(self.bench.symbols.by_name[name].address for name in self.cuts)
         function, closest = self.function, self.watch.closest if self.watch is not None else {}
         nearest = self.follow.closest if self.follow is not None else {}
+        farthest = [each.closest for each in self.climbs] or [{}, {}]
         pure = self.bench.game.pure()
         theirs = ((function.address, function.end), *(() if self.through else pure))
         ours = (*self.placed.functions, *(() if self.through else pure))
         self.retire()
+        self.is_arming = False
         self.pair = self.original, self.ours = Processor(setting, theirs), Processor(setting, ours)
         self.original.saved_slots = saved_slots(self.code)
         self.original.halts_on, self.ours.halts_on = frozenset((False,)), frozenset((False, True))
@@ -149,6 +173,24 @@ class Subject:
         if not self.through or missing:
             self.follow = Follow(self.ours, self.mine, missing, self.left_out - self.counted.seen)
             self.follow.closest = nearest
+        self._climb(farthest)
+
+    def _climb(self, closest: list[dict[int, Closest]]) -> None:
+        sides = (self.original, self.code.instructions, self.above), (self.ours, self.mine.instructions, self.mine.above)
+        self.climbs = tuple(Climb(*side, bool(rank), bool(rank) in self.lending) for rank, side in enumerate(sides))
+        for climb, kept in zip(self.climbs, closest, strict=True):
+            climb.closest = kept
+
+    def _settle(self) -> None:
+        reads = self.original.reads, self.ours.reads
+        for climb, mine, others in zip(self.climbs, reads, reversed(reads), strict=True):
+            if climb.is_waiting and is_lent(mine, others):
+                self.lending.add(climb.is_ours)
+                self.is_arming = True
+            climb.settle(others)
+        self.watch.now |= self.climbs[0].now
+        if self.follow is not None:
+            self.follow.now |= self.climbs[1].now
 
     @property
     def nulls(self) -> set[int]:
@@ -165,10 +207,9 @@ class Subject:
         return self.watch.keep() or is_new
 
     def _now(self) -> set[tuple]:
-        if self.follow is None:
-            return set()
         read = [(address, size) for address, size in self.ours.reads if any(each.low < address + size and address < each.high for each in self.loose)]
-        return self.follow.now | self.follow.deeper.now() | {(BYTES, at) for address, size in read for at in range(address, address + size)}
+        now = {(BYTES, at) for address, size in read for at in range(address, address + size)} | self.climbs[1].now
+        return now if self.follow is None else now | self.follow.now | self.follow.deeper.now()
 
     def confirm(self) -> None:
         self.watch.confirm(self.confirmed)
@@ -181,10 +222,21 @@ class Subject:
         self.shift = self.ours.shift = mine[1] - theirs[1]
         return True
 
-    def _is_worth_it(self) -> bool:
-        self.stopped += 1
-        is_new = not self.watch.now <= self.coverage.seen | self.glimpsed.seen
-        return is_new and self.endless_left > 0 or self.stopped.bit_count() == 1
+    def reached(self) -> Reached:
+        return self.watch.now, set(self.original.blocks), tuple(each.now for each in self._of_ours())
+
+    def _of_ours(self) -> tuple[Gauge, ...]:
+        return (self.climbs[1], *(() if self.follow is None else (self.follow,)))
+
+    def reached_with_ours(self, before: Reached) -> Reached:
+        return *before[:2], self.reached()[2]
+
+    def put_back(self, reached: Reached) -> None:
+        self.watch.now, blocks, mine = reached
+        self.original.blocks.clear()
+        self.original.blocks |= blocks
+        for each, now in zip(self._of_ours(), mine, strict=True):
+            each.now = now
 
     def glimpse(self, verdict: Verdict, glimpses: Glimpses) -> bool:
         now, kind = self.watch.now, verdict.original.fault
@@ -229,6 +281,7 @@ class Subject:
 
     def retire(self) -> None:
         self.watch = self.follow = self.early = None
+        self.climbs = ()
         for processor in self.pair:
             self.spent += processor.work
             processor.close()
@@ -241,12 +294,13 @@ class Subject:
         return self.spent + sum(processor.work for processor in self.pair)
 
     def refresh(self) -> None:
-        if self.original.is_worn or self.ours.is_worn:
+        if self.original.is_worn or self.ours.is_worn or self.is_arming:
             self.renew()
 
     def play(self, case: Case, times: int = 0) -> Outcome:
         self.refresh()
         self.watch.begin(case)
+        self.climbs[0].begin(case)
         if self.early is not None:
             self.early.begin()
         self.original.blocks.clear()
@@ -264,10 +318,12 @@ class Subject:
     def play_ours(self, case: Case, times: int = PATIENCE) -> Outcome:
         if self.follow is not None:
             self.follow.begin(case)
+        self.climbs[1].begin(case)
         ours = self.ours.run(self.placed.start, self.placed.is_thumb, case)
         if self._is_shifted():
             ours = self.ours.run(self.placed.start, self.placed.is_thumb, case)
         if ours.fault != ENDLESS or times == 1:
+            self._settle()
             return ours
         self.setting.most_instructions = times * MOST_INSTRUCTIONS
         try:
@@ -279,73 +335,11 @@ class Subject:
         known = set(cells)
         return [each for each in {**self.ours.reads, **self.ours.writes} if each not in known and self.is_cell(each[0])]
 
-    def _allow(self, calls: int) -> None:
+    def allow(self, calls: int) -> None:
         self.allowed = self.setting.most_calls = calls
 
     def compare(self, case: Case) -> Verdict:
-        self._allow(LONG_CASE if case.is_long else self.most_calls)
-        case, original = self.settled(case)
-        if original.fault == TOO_MANY_CALLS and self.long_cases_left and not case.is_long:
-            self.long_cases_left -= 1
-            self._allow(LONG_CASE)
-            case, original = self.settled(replace(case, is_long=True))
-            self.is_bottomless = self.is_bottomless or original.fault == TOO_MANY_CALLS
-        if original.fault == ENDLESS and not original.is_cut and self._is_worth_it():
-            original = self.play(case, 1)
-            self.is_patient = self.is_patient or not original.fault
-        self._note_early(case, original)
-        cells = self.cells()
-        is_long = original.fault == TOO_MANY_CALLS
-        if original.is_cut:
-            return self._compare_partly(case, original, cells)
-        if original.fault and not is_long:
-            return Verdict(case, original, None, None, original.fault, cells)
-        if not original.is_saved and not is_long:
-            return Verdict(case, original, None, None, LOST, cells)
-        ours = self.play_ours(case)
-        cells += self.cells_of_ours(cells)
-        if original.is_wild and ours.fault == UNALIGNED:
-            return Verdict(case, original, None, None, "pointer to nothing", cells)
-        if is_long:
-            difference = difference_so_far(original, ours)
-            return Verdict(case, original, ours, difference, None if difference else TOO_MANY_CALLS, cells)
-        return Verdict(case, original, ours, difference_of(original, ours, self.layout), None, cells)
-
-    def _note_early(self, case: Case, original: Outcome) -> None:
-        if self.early is None or original.fault == UNSETTLED:
-            return
-        for register, address in self.early.found.items():
-            known = self.early_reads.get(register)
-            if known is None or len(case.memory) < len(known[1].memory):
-                self.early_reads[register] = address, case
-
-    def _compare_partly(self, case: Case, original: Outcome, cells: list[tuple[int, int]]) -> Verdict:
-        is_endless = original.fault == ENDLESS
-        self.endless_left -= is_endless
-        self.alike_left -= is_endless
-        ours = self.play_ours(case, 1 if is_endless else PATIENCE)
-        if original.is_wild and ours.fault == UNALIGNED:
-            return Verdict(case, original, None, None, "pointer to nothing", cells)
-        if not is_endless:
-            difference = undefined_difference(original, ours)
-        elif ours.fault == ENDLESS:
-            difference = endless_difference(original, ours, lambda is_ours, times: self._longer(case, is_ours, times))
-        else:
-            original = self.play(case, PATIENCE)
-            self._note_early(case, original)
-            if not original.fault:
-                return Verdict(case, original, ours, difference_of(original, ours, self.layout), None, cells)
-            difference = f"ours: {ours.fault or 'it returns'} where the original never ends"
-        return Verdict(case, original, ours, difference, None if difference else original.fault, cells)
-
-    def _longer(self, case: Case, is_ours: bool, times: int) -> Outcome:
-        if not is_ours:
-            return self.play(case, times)
-        self.setting.most_instructions = times * MOST_INSTRUCTIONS
-        try:
-            return self.play_ours(case, 1)
-        finally:
-            self.setting.most_instructions = MOST_INSTRUCTIONS
+        return Comparison(self).of(case)
 
     def cells(self) -> list[tuple[int, int]]:
         found = [*self.original.reads, *(each for each in self.original.writes if each not in self.original.reads)]

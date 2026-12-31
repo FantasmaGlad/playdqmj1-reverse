@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from bench.case import ANSWERS, Call, Case, Outcome
+from bench.height import OWED, Climb
 from bench.inputs import with_cell
 from bench.layout import REGISTERS
 from bench.turns import Fine
@@ -79,8 +80,14 @@ class Theirs:
             return ("fine", -address, self.fine[-address].wanted[wanted]) in self.subject.coverage.seen
         return ("near", address, wanted) in self.subject.coverage.seen
 
+    def is_hopeless(self, _address: int) -> bool:
+        return True
+
     def is_glimpsed(self, address: int, wanted: int) -> bool:
         return ("near", address, wanted) in self.subject.glimpsed.seen
+
+    def steps(self, address: int) -> Iterable[int]:
+        return FINE_STEPS if address < 0 else STEPS
 
     def play(self, case: Case) -> Outcome:
         return self.subject.settled(case)[1]
@@ -115,8 +122,55 @@ class Mine(Theirs):
         return cells + self.subject.cells_of_ours(cells)
 
 
+class Rising(Theirs):
+    def __init__(self, subject: Subject, rank: int) -> None:
+        super().__init__(subject)
+        self.rank = rank
+
+    @property
+    def gauge(self) -> Climb:
+        return self.subject.climbs[self.rank]
+
+    def setters(self) -> Iterable[int]:
+        return [key for key in self.gauge.keys if key in self.gauge.closest]
+
+    def is_hopeless(self, address: int) -> bool:
+        return not self.gauge.closest[address].distance
+
+    def width(self, address: int) -> int:
+        return self.gauge.keys[address][2].cut.width
+
+    def wanted(self, address: int) -> Iterable[int]:
+        return 1 << self.width(address), -1 << self.width(address)
+
+    def steps(self, address: int) -> Iterable[int]:
+        width = self.width(address)
+        return tuple(sign << rank for rank in (width, min(width + 4, 31), 0) for sign in (1, -1))
+
+    def is_met(self, address: int, wanted: int) -> bool:
+        at, name, reach = self.gauge.keys[address]
+        goal, subject = self.gauge.goal(at, name), self.subject
+        is_due = not reach.cut.is_lent or (OWED, *goal) in subject.coverage.seen
+        return not is_due or goal in subject.coverage.seen | subject.left_out or goal[1:] in subject.infeasible
+
+    def is_glimpsed(self, address: int, wanted: int) -> bool:
+        return self.gauge.goal(*self.gauge.keys[address][:2]) in self.subject.glimpsed.seen
+
+    def play(self, case: Case) -> Outcome:
+        case, original = self.subject.settled(case)
+        if not original.is_measured:
+            return original
+        ours = self.subject.play_ours(case)
+        return ours if self.rank else original
+
+    def cells(self) -> list[tuple[int, int]]:
+        cells = self.subject.cells()
+        return cells + self.subject.cells_of_ours(cells)
+
+
 def sides_of(subject: Subject) -> tuple[Theirs, ...]:
-    return (Theirs(subject),) if subject.follow is None else (Theirs(subject), Mine(subject))
+    mine = () if subject.follow is None else (Mine(subject),)
+    return Theirs(subject), *mine, Rising(subject, 0), Rising(subject, 1)
 
 
 class Aim:
@@ -136,7 +190,7 @@ class Aim:
                 is_brief = is_soft and (address > 0 or self.subject.through)
                 self.plays, self.most = 0, MOST_SOFT_PLAYS if is_brief else MOST_PLAYS
                 self._solve(address, wanted)
-                if is_soft:
+                if is_soft and self.side.is_hopeless(address):
                     self.search.given_up.add(goal)
 
     def _solve(self, address: int, wanted: int) -> None:
@@ -187,7 +241,7 @@ class Aim:
                 yield Knob("fill", at, 4), int.from_bytes(whole[at : at + 4], "little", signed=True)
 
     def _turn(self, case: Case, knob: Knob, value: int, distance: int, address: int, wanted: int) -> bool:
-        for step in FINE_STEPS if address < 0 else STEPS:
+        for step in self.side.steps(address):
             moved = self._distance(knob.turned(case, value + step), address)
             if moved is not None and moved != distance:
                 is_met = self._descend(case, knob, (value, distance), (value + step, moved), address, wanted)

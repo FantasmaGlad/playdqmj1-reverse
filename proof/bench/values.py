@@ -70,7 +70,7 @@ class Values:
         self._step(found)
         if found.raw.update_flags or found.raw.id in CALLS:
             self._held = {register: plain(value) for register, value in self._held.items()}
-        return all([self._arrive(target) or target > found.address for target in self._following(found)])
+        return all([self._arrive(target) or target > found.address for target in self.following(found)])
 
     def _arrive(self, address: int) -> bool:
         before = self._entries.get(address)
@@ -91,7 +91,7 @@ class Values:
             return Stacked(any(each.is_indexed for each in stacked))
         return first if first == second else self.turns.joined(first, second, otherwise)
 
-    def _following(self, found: Instruction) -> Iterator[int]:
+    def following(self, found: Instruction) -> Iterator[int]:
         raw = found.raw
         if raw.id == arm.ARM_INS_B:
             yield raw.operands[0].imm

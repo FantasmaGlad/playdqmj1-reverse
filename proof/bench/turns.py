@@ -203,6 +203,10 @@ class Turns:
         if pick is not None and (left.sign, left.shift) == (held.sign, held.shift) and not aimed & ~pick.mask:
             self.picks[at] = Aimed(pick, aimed)
 
+    def lives(self, at: int) -> frozenset[int]:
+        turn, window = self.sites[at], MASK if at in self.wide else self.windows.get(at, MASK)
+        return frozenset(rank for rank in range(BITS) if any(shifted(each, turn.kind, rank) & window for each in turn.constants))
+
     def guards(self, at: int) -> Iterator[tuple[int, Test]]:
         index = self.sites[at].index
         if index is not None:

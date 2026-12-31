@@ -1,5 +1,7 @@
 import json
 
+from player.built import open_built
+from player.cartridge import identify
 from player.errors import Refused
 from player.exclusion import FILES, FRAME, SOUND, STACK, load_exclusions
 from player.scene import EXCLUSIONS
@@ -137,3 +139,42 @@ class WatchTest(PlayBench):
             self.assertEqual((status, told["verdict"]), (1, "DIVERGES"), kind)
             self.assertEqual(self.found(told), ["main memory"])
             self.assertIn(f"  sound compared after all: {reason}", shown)
+
+    def test_a_write_is_known_before_the_checkpoint_that_follows_it_is_judged(self):
+        _, told, _ = self.played("sound-by-arm9")
+        self.assertEqual([one["checkpoint"] for one in told["divergences"]], [2, 3, 4, 5])
+
+    def test_a_write_while_the_rest_is_waited_for_is_known_at_that_checkpoint(self):
+        kind, path = "sound-while-waiting", self.bench.store(
+            fabric.scene(exclusions=["sound-progress"])
+        )
+        self.bench.fault(kind, 9999)
+        found = json.loads(self.run_cli("record", path, "--json")[1])["checkpoints"]
+        document = json.loads(path.read_text()) | {"expected": [one["expected"] for one in found]}
+        self.bench.fault(kind, 1008)
+        path, built = self.bench.store(document), self.bench.build()
+        told = json.loads(self.run_cli("compare", path, "--built", built, "--json")[1])
+        self.assertEqual([one["checkpoint"] for one in told["divergences"]], [2, 3, 4, 5])
+
+    def test_one_write_ends_the_exclusion_until_the_end_of_the_scene(self):
+        status, told, shown = self.played("sound-once")
+        self.assertEqual((status, told["verdict"]), (1, "DIVERGES"))
+        self.assertEqual([one["checkpoint"] for one in told["divergences"]], [2, 3, 4, 5])
+        self.assertIn("  sound compared after all: built: the arm9 wrote 0x020788e0", shown)
+
+    def test_a_write_of_the_original_alone_ends_the_exclusion(self):
+        status, told, shown = self.played("sound-by-original")
+        self.assertEqual((status, told["verdict"]), (1, "DIVERGES"))
+        self.assertEqual([one["checkpoint"] for one in told["divergences"]], [2, 3, 4, 5])
+        self.assertIn("  sound compared after all: original: the arm9 wrote 0x020788e0", shown)
+
+
+class PlaceOfCodeTest(Bench):
+    def test_the_thumb_bit_does_not_part_two_functions_at_one_place(self):
+        functions = fabric.built()[1]["functions"]
+        original = identify(self.bench.rom, fabric.digest(fabric.rom()))
+        for thumb in (0, 1):
+            twin = functions[1] | {"placed": f"{fabric.PLACED | thumb:#010x}"}
+            path = self.bench.build(listing={"functions": [functions[0], twin]})
+            with self.assertRaisesRegex(Refused, "a place is listed twice"):
+                open_built(path, original, self.bench.map)

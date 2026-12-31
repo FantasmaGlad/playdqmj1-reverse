@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import os
 import shlex
 import subprocess
 import tempfile
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -27,6 +28,7 @@ SECONDS = 240
 class Built:
     source: Path
     elf: Elf
+    expand: Callable[[], str]
 
 
 def _digest(content: bytes) -> str:
@@ -79,13 +81,13 @@ class Tree:
 
     def built(self) -> Iterator[Built]:
         for source in self.sources():
-            yield Built(source, self._kept(source))
+            yield Built(source, self._kept(source), functools.partial(self.expanded, source))
 
     def _kept(self, source: Path) -> Elf:
         place = self.workshop / "objects" / source.with_suffix(".object")
         ledger = place.with_suffix(".json")
         if not place.is_file() or not self._is_fresh(ledger):
-            content, needs = self.compile(source, None)
+            content, needs = self.compile(source)
             write_whole(place, content)
             seen = {name: _digest(read_bytes(self.root / name, LARGEST_SOURCE)) for name in needs}
             write_whole(ledger, json.dumps({"options": self.options, "object": _digest(content), "needs": seen}).encode())
@@ -103,19 +105,33 @@ class Tree:
         except (OSError, KeyError, ValueError):
             return False
 
-    def compile(self, source: Path, text: str | None, extra: Sequence[str] = ()) -> tuple[bytes, list[str]]:
+    def needs(self, source: Path) -> list[Path]:
+        ledger = (self.workshop / "objects" / source).with_suffix(".json")
+        return [Path(name) for name in json.loads(ledger.read_bytes())["needs"]]
+
+    def compile(self, source: Path, extra: Sequence[str] = (), at: Path | None = None) -> tuple[bytes, list[str]]:
         with tempfile.TemporaryDirectory(prefix="proof-") as name:
             folder = Path(name)
-            given = source
-            quoted: list[str] = []
-            if text is not None:
-                given = folder / source.name
-                given.write_text(text, encoding="utf-8")
-                quoted = ["-iquote", str(source.parent)]
-            command = [self.compiler, *self.flags, *extra, TYPES, *quoted]
-            command += ["-MD", "-MF", str(folder / "needs"), "-MT", "object", "-c", str(given), "-o", str(folder / "object")]
-            made = _launch(command, self.root)
+            command = [self.compiler, *self.flags, *extra, TYPES]
+            command += ["-MD", "-MF", str(folder / "needs"), "-MT", "object", "-c", str(source), "-o", str(folder / "object")]
+            made = _launch(command, at or self.root)
             if made.returncode:
                 raise Refused(source, 0, f"does not compile:\n{made.stderr[:4000]}")
             needs = (folder / "needs").read_text(encoding="utf-8").replace("\\\n", " ").split()[1:]
             return (folder / "object").read_bytes(), needs
+
+    def expanded(self, source: Path, at: Path | None = None) -> str:
+        made = _launch([self.compiler, *self.flags, "-w", "-E", "-P", str(source)], at or self.root)
+        if made.returncode:
+            raise Refused(source, 0, f"does not expand:\n{made.stderr[:4000]}")
+        return made.stdout
+
+    def compile_changed(self, source: Path, path: Path, text: str, extra: Sequence[str] = ()) -> tuple[bytes, str]:
+        with tempfile.TemporaryDirectory(prefix="proof-") as name:
+            copy = Path(name)
+            for each in {source, path, *self.needs(source)}:
+                if each.is_absolute() or ".." in each.parts:
+                    raise Refused(source, 0, f"{each} is outside the tree")
+                content = text.encode() if each == path else read_bytes(self.root / each, LARGEST_SOURCE)
+                write_whole(copy / each, content)
+            return self.compile(source, extra, copy)[0], self.expanded(source, copy)

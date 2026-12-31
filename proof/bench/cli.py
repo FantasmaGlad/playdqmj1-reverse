@@ -96,9 +96,14 @@ def _line(report: dict[str, Any]) -> str:
     head = f"{report['name']:28} {report['mode']:9} {report['verdict']:9}"
     if report["mode"] == "mutants":
         told = f"{report['planted']} planted, {report['refused']} refused, {report['equivalent']} equivalent of {report['sites']} places"
+        told += f", {report['note']}" if report.get("note") else ""
     else:
         extra = " ".join(f"{name}={count}" for name, count in report["counts"].items())
-        told = f"{report['cases']} cases {report['reached']}/{report['outcomes']} outcomes cuts {report['cuts']} carries {report['carries']} {report['seconds']}s {extra}"
+        ours = f" ours {report['ours']}" if report["ours"] else ""
+        told = f"{report['cases']} cases {report['reached']}/{report['outcomes']} outcomes{ours} cuts {report['cuts']} carries {report['carries']} {report['seconds']}s {extra}"
+    unread = report.get("unread")
+    if unread:
+        told += f" {len(unread)} registers {'cleared' if report['verdict'] == EQUAL else 'not read so far'}: {', '.join(unread)}"
     held = " (held)" if report.get("held") else ""
     return "\n".join([f"{head} {told}{held}", *(f"    {reason}" for reason in report["reasons"])])
 

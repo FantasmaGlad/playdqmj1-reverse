@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import functools
 import random
+from collections.abc import Iterable
 from dataclasses import replace
 
 from capstone import arm
 
 from bench.case import ANSWERS, DEVICES, FILL, FILLS, Case, Cell
+from bench.decode import Instruction
 from bench.gamemap import Function
 from bench.layout import REGISTERS
 from bench.objects import POINTERS
@@ -32,27 +34,31 @@ MEMORY, MEMORY_END = 0x02000000, 0x02400000
 MOST_ALIKE = 60
 
 
-def constants_of(subject: Subject) -> tuple[int, ...]:
-    found = set(COMMON)
-    for instruction in subject.code.instructions.values():
-        raw = instruction.raw
+def _told_by(instructions: Iterable[Instruction]) -> set[int]:
+    found = set()
+    for raw in (instruction.raw for instruction in instructions):
         if raw.id not in TELLING or any(each.type == arm.ARM_OP_REG and each.reg in UNTELLING for each in raw.operands):
             continue
         for value in (each.imm for each in raw.operands if each.type == arm.ARM_OP_IMM):
             if abs(value) < LARGEST_CONSTANT:
                 found |= {value - 1, value, value + 1, -value}
+    return found
+
+
+def constants_of(subject: Subject) -> tuple[int, ...]:
+    found = COMMON | _told_by(subject.code.instructions.values())
     for jump in subject.code.jumps.values():
         found |= set(range(jump.lowest - 1, jump.lowest + min(jump.cases, MOST_TABLE) + 1))
     for value in subject.code.literals.values():
         if value < 0x10000:
             found |= {value - 1, value, value + 1}
-    return tuple(sorted(found))
+    return tuple(sorted(found | _told_by(subject.mine.instructions.values()) | subject.mine.values.constants))
 
 
 class Inputs:
     def __init__(self, subject: Subject, rng: random.Random) -> None:
         self.subject, self.rng = subject, rng
-        self.constants = constants_of(subject)
+        self.constants, self.written = constants_of(subject), tuple(sorted(subject.written))
         self.words = subject.layout.words
         self.admits_null: set[int] = set()
         game, module = subject.bench.game, subject.function.module
@@ -71,12 +77,15 @@ class Inputs:
             return rng.choice(POINTERS) + (kind.size if kind.size in HALVES and rng.random() < 0.25 else 0)
         return self._number(kind)
 
+    def constant(self) -> int:
+        return self.rng.choice(self.written if self.written and self.rng.random() < 0.5 else self.constants)
+
     def _number(self, kind: Kind) -> int:
         rng, draw = self.rng, self.rng.random()
         if draw < 0.55:
             value = rng.randrange(8)
         elif draw < 0.8:
-            value = rng.choice(self.constants)
+            value = self.constant()
         elif draw < 0.92:
             value = rng.randrange(256)
         elif draw < 0.96:
@@ -90,7 +99,7 @@ class Inputs:
         if draw < 0.4:
             return rng.randrange(16)
         if draw < 0.75:
-            return rng.choice(self.constants)
+            return self.constant()
         if draw < 0.85:
             return rng.randrange(1024)
         if draw < 0.9:
@@ -100,7 +109,7 @@ class Inputs:
     def fill(self) -> bytes:
         rng, draw = self.rng, self.rng.random()
         if draw < 0.4:
-            return b"".join((rng.choice(self.constants) & 0xFFFFFFFF).to_bytes(4, "little") for _ in range(FILL // 4))
+            return b"".join((self.constant() & 0xFFFFFFFF).to_bytes(4, "little") for _ in range(FILL // 4))
         if draw < 0.7:
             return bytes(rng.choice((0, 1, 2, 3, 7, 255)) for _ in range(FILL))
         return rng.randbytes(FILL)
@@ -160,9 +169,9 @@ class Inputs:
             if address >= MEMORY and MEMORY <= held < MEMORY_END and (self.subject.through or rng.random() < 0.9):
                 return None
             if MEMORY <= held < MEMORY_END and not held % 4:
-                return address, rng.choice(self.constants) & -4, size
+                return address, self.constant() & -4, size
         if draw < 0.4:
-            value = rng.choice(self.constants)
+            value = self.constant()
         elif draw < 0.6:
             value = rng.randrange(8)
         elif draw < 0.75:

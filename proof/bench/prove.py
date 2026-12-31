@@ -42,20 +42,32 @@ class Prover:
 
     def run(self) -> Iterator[dict[str, Any]]:
         session, started = self.session, time.monotonic()
-        blamed = {remark.name for remark in remarks_on(session.bench, session.names) if remark.is_refusal}
-        refused = {name for name in session.names if blamed and blamed & used_by(session.bench, [name]).keys()}
+        refused = self._refused()
+        waiting: list[dict[str, Any]] = []
         left: list[tuple[str, str]] = []
         for name in session.names:
             for mode in self.plans:
                 self.session.state(session.bench.symbols.by_name[name].module)
                 held = None if session.choice.fresh or self.vectors else self.results.held(name, mode, self._row(name, mode))
-                if held is not None:
-                    yield self._judged(held | {"held": True}, refused)
-                else:
+                if held is None:
                     left.append((name, mode))
+                elif name in refused:
+                    waiting.append(held | {"held": True})
+                else:
+                    yield held | {"held": True}
         left.sort(key=lambda each: self.results.tries(*each))
         for report in self._played(left, session.choice.within - (time.monotonic() - started)):
-            yield self._judged(report, refused)
+            if report["name"] in refused and report["verdict"] == EQUAL:
+                waiting.append(report)
+            else:
+                yield report
+        refused = self._refused() if waiting else refused
+        yield from (self._judged(report, refused) for report in waiting)
+
+    def _refused(self) -> set[str]:
+        bench, names = self.session.bench, self.session.names
+        blamed = {remark.name for remark in remarks_on(bench, names) if remark.is_refusal}
+        return {name for name in names if blamed and blamed & used_by(bench, [name]).keys()}
 
     def _played(self, left: list[tuple[str, str]], seconds: float) -> Iterator[dict[str, Any]]:
         tasks = [(name, mode, seed) for name, mode in left for seed in self.plans[mode].seeds]
@@ -72,7 +84,7 @@ class Prover:
             yield self._lost(name, mode, causes) if causes else self._concluded(name, mode, ordered)
 
     def _judged(self, report: dict[str, Any], refused: set[str]) -> dict[str, Any]:
-        if report["name"] in refused and report["verdict"] == EQUAL:
+        if report["name"] in refused:
             return report | {"verdict": PROTOTYPE, "reasons": ["its prototype is refused by the checks above"]}
         return report
 

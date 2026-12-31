@@ -5,25 +5,30 @@ import random
 import time
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
+
+from capstone import arm
 
 from bench.elf import read_elf
 from bench.errors import Refused
 from bench.files import read_text
-from bench.judge import EQUAL, PARTIAL, Judge
+from bench.judge import EQUAL, PARTIAL, SHORT, Judge
+from bench.ours import Ours
 from bench.plans import FAULTS_JUDGED, FAULTS_SEED, faults_row, ground_of
 from bench.program import Unit
 from bench.prove import WAITING
 from bench.results import MUTANTS, Results
 from bench.search import Budget, Search, again
 from bench.session import Session
-from bench.source import Fault, faults_in
+from bench.source import Fault, bodies_of, faults_in, tokens_of
 from bench.storm import Strict
 from bench.subject import Subject
 from bench.tree import LARGEST_SOURCE, Built
 from bench.workers import LATE, STOPPED, each_apart
 
 QUIET = ("-w",)
+EMPTY = frozenset((arm.ARM_INS_MOV, arm.ARM_INS_MVN, arm.ARM_INS_BX, arm.ARM_INS_NOP))
 SHOWN = 16
 SEED = 7
 SIMULATED_BUDGET, REAL_BUDGET = Budget(20_000, 60.0), Budget(1_000, 40.0, 4_000_000)
@@ -50,21 +55,31 @@ class Mutants:
     def plan(self, name: str) -> dict[str, Any]:
         return faults_row(self.session, name, self.count, self.seed)
 
-    def faults(self, name: str) -> list[Fault]:
-        unit = self.session.bench.program.unit(name)
-        source = read_text(self.session.tree.root / unit.source, LARGEST_SOURCE)
-        helpers = {helper.split(".")[0] for helper in unit.closure(name).helpers}
-        return faults_in(source, frozenset({name, *helpers}), random.Random(f"{self.seed} {name}"))
+    def faults(self, name: str) -> tuple[list[Fault], list[str]]:
+        unit, tree = self.session.bench.program.unit(name), self.session.tree
+        own = {name, *(helper.split(".")[0] for helper in unit.closure(name).helpers)}
+        left, rng = own | unit.types.dwarf.inlined_in(own), random.Random(f"{self.seed} {name}")
+        found: list[Fault] = []
+        for path in dict.fromkeys((unit.source, *tree.needs(unit.source))):
+            text = read_text(tree.root / path, LARGEST_SOURCE)
+            here = left & bodies_of(tokens_of(text)).keys()
+            found += faults_in(text, frozenset(here), rng, str(path)) if here else []
+            left -= here
+            if not left:
+                break
+        if any(each.path != str(unit.source) for each in found):
+            rng.shuffle(found)
+        return found, sorted(left)
 
     def judge(self, planted: Planted) -> str:
         bench, fault = self.session.bench, planted.fault
         unit = bench.program.unit(planted.name)
-        source = read_text(self.session.tree.root / unit.source, LARGEST_SOURCE)
+        source = read_text(self.session.tree.root / fault.path, LARGEST_SOURCE)
         try:
-            content, _ = self.session.tree.compile(unit.source, fault.planted(source), QUIET)
+            content, text = self.session.tree.compile_changed(unit.source, Path(fault.path), fault.planted(source), QUIET)
         except Refused:
             return NOT_C
-        changed = Unit(Built(unit.source, read_elf(str(unit.source), content)), bench.symbols)
+        changed = Unit(Built(unit.source, read_elf(str(unit.source), content), lambda: text), bench.symbols)
         if planted.name not in changed.elf.functions:
             return NOT_C
         if changed.closure(planted.name).fingerprint == unit.closure(planted.name).fingerprint:
@@ -92,7 +107,7 @@ class Mutants:
             yield held | {"held": True} if held is not None else self._campaign(name, end)
 
     def _campaign(self, name: str, end: float) -> dict[str, Any]:
-        faults, bench = self.faults(name), self.session.bench
+        (faults, unread), bench = self.faults(name), self.session.bench
         drawn = hashlib.sha256(repr((faults, ground_of(self.session, name))).encode()).hexdigest()
         known = {} if self.session.choice.fresh else self.results.answers(name, drawn)
         self.session.state(bench.symbols.by_name[name].module)
@@ -111,7 +126,7 @@ class Mutants:
             for planted in batch:
                 answer = known.get(planted.rank)
                 if answer is None:
-                    lost.append(f"line {planted.fault.line}: {planted.fault.shown}: crashed, {causes[planted.rank]}")
+                    lost.append(f"{planted.fault.path}:{planted.fault.line}: {planted.fault.shown}: crashed, {causes[planted.rank]}")
                     continue
                 kind, _, mark = answer.partition(" ")
                 if kind != SURVIVED:
@@ -120,9 +135,22 @@ class Mutants:
                 met.add(mark)
                 counts[EXCUSED if mark in excuses else SURVIVED] += 1
                 if mark not in excuses:
-                    lost.append(f"mutant {name} {mark}, line {planted.fault.line}: {planted.fault.shown}")
+                    lost.append(f"mutant {name} {mark}, {planted.fault.path}:{planted.fault.line}: {planted.fault.shown}")
         report = self._report(name, counts, lost, len(faults), sorted(excuses - met)) | {"justified": len(excuses & met)}
+        if unread:
+            report["reasons"].append(f"no fault is planted in {', '.join(unread)}: its body is in no file of the object")
+            report["verdict"] = PARTIAL
+        if not _judged(counts) and not report["reasons"]:
+            report |= self._without_fault(name, report["sites"])
         return self.results.keep(name, MUTANTS, self.plan(name), report)
+
+    def _without_fault(self, name: str, sites: int) -> dict[str, Any]:
+        raws = [found.raw for found in Ours(self.session.bench.program.place(name)).instructions.values()]
+        told = f"{sites} places, each gives the same code" if sites else "no place for a fault"
+        told = f"{told}, in {len(raws)} instructions"
+        if all(raw.id in EMPTY for raw in raws):
+            return {"note": told}
+        return {"verdict": SHORT, "reasons": [told]}
 
     def _answered(self, name: str, drawn: str, known: dict[int, str], batch: list[Planted], end: float) -> dict[int, str]:
         causes = {}

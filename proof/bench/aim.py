@@ -1,17 +1,19 @@
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
-from bench.case import ANSWERS, Call, Case
+from bench.case import ANSWERS, Call, Case, Outcome
 from bench.inputs import with_cell
 from bench.layout import REGISTERS
 from bench.types import Kind
-from bench.watch import Watch
+from bench.watch import Gauge
 
 if TYPE_CHECKING:
+    from bench.follow import Follow
     from bench.search import Search
+    from bench.subject import Subject
 
 WANTED = (0, 1, -1)
 STEPS = (1, 4096)
@@ -52,22 +54,69 @@ def _limits(kind: Kind) -> tuple[int, int]:
     return (kind.low, kind.high) if kind.form == "integer" else (-(1 << 31), WORD)
 
 
-class Aim:
-    def __init__(self, search: Search) -> None:
-        self.search, self.subject = search, search.subject
-        self.plays = self.most = self.turn = 0
+class Theirs:
+    def __init__(self, subject: Subject) -> None:
+        self.subject = subject
 
     @property
-    def watch(self) -> Watch:
+    def gauge(self) -> Gauge:
         return self.subject.watch
 
+    def setters(self) -> Iterable[int]:
+        return self.subject.flags.setters.keys() & self.subject.flags.feeds.keys()
+
+    def wanted(self, _address: int) -> Iterable[int]:
+        return WANTED
+
+    def is_met(self, address: int, wanted: int) -> bool:
+        return ("near", address, wanted) in self.subject.coverage.seen
+
+    def play(self, case: Case) -> Outcome:
+        return self.subject.settled(case)[1]
+
+    def cells(self) -> list[tuple[int, int]]:
+        return self.subject.cells()
+
+
+class Mine(Theirs):
+    @property
+    def gauge(self) -> Follow:
+        return self.subject.follow
+
+    def setters(self) -> Iterable[int]:
+        return [address for address in (*self.gauge.aims, *self.gauge.entries) if address in self.gauge.closest]
+
+    def wanted(self, address: int) -> Iterable[int]:
+        return sorted(self.gauge.entries.get(address, WANTED))
+
+    def is_met(self, address: int, wanted: int) -> bool:
+        return self.gauge.is_met(address, wanted, self.subject.coverage)
+
+    def play(self, case: Case) -> Outcome:
+        case, original = self.subject.settled(case)
+        return original if original.fault else self.subject.play_ours(case)
+
+    def cells(self) -> list[tuple[int, int]]:
+        cells = self.subject.cells()
+        return cells + self.subject.cells_of_ours(cells)
+
+
+def sides_of(subject: Subject) -> tuple[Theirs, ...]:
+    return (Theirs(subject),) if subject.follow is None else (Theirs(subject), Mine(subject))
+
+
+class Aim:
+    def __init__(self, search: Search, side: Theirs) -> None:
+        self.search, self.subject, self.side = search, search.subject, side
+        self.plays = self.most = self.turn = 0
+
     def run(self) -> None:
-        for address in sorted(self.watch.flags.setters.keys() & self.watch.flags.feeds.keys()):
-            for wanted in WANTED:
+        for address in sorted(self.side.setters()):
+            for wanted in self.side.wanted(address):
                 if self.search.is_over or self.search.is_late:
                     return
                 goal = "near", address, wanted
-                if goal in self.watch.coverage.seen or goal in self.search.given_up:
+                if self.side.is_met(address, wanted) or goal in self.search.given_up:
                     continue
                 self.plays, self.most = 0, MOST_SOFT_PLAYS if wanted else MOST_PLAYS
                 self._solve(address, wanted)
@@ -76,7 +125,7 @@ class Aim:
 
     def _solve(self, address: int, wanted: int) -> None:
         for _ in range(MOST_ROUNDS):
-            closest = self.watch.closest.get(address)
+            closest = self.side.gauge.closest.get(address)
             if closest is None:
                 return
             before, self.turn = closest.distance, closest.turn
@@ -88,21 +137,21 @@ class Aim:
                     return
                 if self.plays > self.most or self.search.is_late:
                     return
-            if abs(self.watch.closest[address].distance) >= abs(before):
+            if abs(self.side.gauge.closest[address].distance) >= abs(before):
                 return
 
     def _distance(self, case: Case | None, address: int) -> int | None:
         self.plays += 1
         if case is None:
             return None
-        _, outcome = self.subject.settled(case)
-        turns = self.watch.distances.get(address, [])
+        outcome = self.side.play(case)
+        turns = self.side.gauge.distances.get(address, [])
         return None if outcome.fault or self.turn >= len(turns) else turns[self.turn]
 
     def _knobs(self, case: Case) -> Iterator[tuple[Knob, int]]:
         words, original, is_fixed = self.subject.layout.words, self.subject.original, self.search.inputs.is_fixed
         calls = sum(isinstance(event, Call) for event in original.events)
-        cells = [(address, size) for address, size in self.subject.cells() if address >= LOWEST and not is_fixed(address)]
+        cells = [(address, size) for address, size in self.side.cells() if address >= LOWEST and not is_fixed(address)]
         held = {cell: original.given(*cell) for cell in cells}
         for word, kind in enumerate(words):
             if kind.form == "pointer":
@@ -137,7 +186,7 @@ class Aim:
                     turned = knob.turned(case, value)
                     if turned is not None:
                         self.search.judge(turned)
-                return ("near", address, wanted) in self.watch.coverage.seen
+                return self.side.is_met(address, wanted)
             if first[1] == second[1] or self.plays > self.most:
                 return False
             slope = (second[1] - first[1]) / (second[0] - first[0])

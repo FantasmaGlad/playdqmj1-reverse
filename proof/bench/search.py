@@ -6,12 +6,12 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 
-from bench.aim import Aim
-from bench.case import Call, Case
+from bench.aim import Aim, sides_of
+from bench.case import Call, Case, Verdict
 from bench.inputs import Inputs
 from bench.received import Received
 from bench.storm import Reach, stormy
-from bench.subject import Subject, Verdict
+from bench.subject import Subject
 
 MOST_DIFFERENCES = 3
 TRIES_PER_CASE = 50
@@ -20,6 +20,7 @@ LIGHT = 12
 MOST_CELLS = 1_000
 UNSTABLE = "unstable"
 AIMED_AT = (0.25, 0.6, 0.95)
+LIGHTENED_AT = (50, 400, 2_000)
 
 
 @dataclass(frozen=True)
@@ -69,7 +70,7 @@ class Search:
 
     @property
     def is_lacking(self) -> bool:
-        return not self.subject.goals.outcomes <= self.subject.coverage.seen
+        return not self.subject.goals.outcomes | self.subject.sought <= self.subject.coverage.seen
 
     @property
     def is_late(self) -> bool:
@@ -79,6 +80,7 @@ class Search:
         found, started, begun = self.found, time.monotonic(), self.subject.work
         self.end = started + budget.seconds
         aims = [*(round(budget.cases * share) for share in AIMED_AT), *range(2 * budget.cases, budget.most, 2 * budget.cases)]
+        lightened = list(LIGHTENED_AT)
         while not self.is_over and (found.valid < budget.cases or found.valid < budget.most and self.is_lacking):
             if self.is_late or found.tried > TRIES_PER_CASE * max(budget.cases, budget.most):
                 found.is_cut_short = True
@@ -87,14 +89,21 @@ class Search:
                 break
             if aims and found.valid >= aims[0]:
                 aims.pop(0)
-                Aim(self).run()
+                self.aim()
+            if lightened and found.valid >= lightened[0]:
+                lightened.pop(0)
+                self.subject.lighten()
             self.step()
         if not self.is_over and aims:
-            Aim(self).run()
+            self.aim()
         if not found.differences:
             self.confirm()
         found.seconds = time.monotonic() - started
         return found
+
+    def aim(self) -> None:
+        for side in sides_of(self.subject):
+            Aim(self, side).run()
 
     def step(self) -> None:
         pool, rng, draw = self.found.pool, self.rng, self.rng.random()
@@ -135,7 +144,7 @@ class Search:
         fresh = [cell for cell in verdict.cells if cell not in known][:MOST_CELLS]
         cells = verdict.cells if len(verdict.cells) <= MOST_CELLS else self.rng.sample(verdict.cells, MOST_CELLS)
         self.last = Kept(case, cells, fresh, len(verdict.original.events))
-        if not case.is_long and self.subject.watch.keep() or not found.pool:
+        if not case.is_long and self.subject.keep() or not found.pool:
             found.pool.append(self.last)
         if verdict.difference:
             self._blame(case)
@@ -145,7 +154,7 @@ class Search:
         for event in verdict.original.events:
             if isinstance(event, Call):
                 self.found.open_buffers |= {each[2] for each in event.arguments if isinstance(each, tuple) and each[2]}
-        for value in self.subject.watch.nulls:
+        for value in self.subject.nulls:
             given = (*case.registers, *case.stack)[: len(self.inputs.words)]
             if given.count(value) == 1 and self.inputs.words[given.index(value)].form == "pointer":
                 self.inputs.admits_null.add(given.index(value))
@@ -177,20 +186,21 @@ class Search:
             if verdict.discarded:
                 self.found.counts[UNSTABLE] += 1
                 continue
-            self.subject.watch.confirm(self.subject.confirmed)
+            self.subject.confirm()
             if verdict.difference:
                 self.found.differences.append((verdict.difference, kept.case))
                 return
 
 
 def with_new_processors[Answer](subject: Subject, act: Callable[[], Answer]) -> Answer:
-    held, subject.pair = (subject.pair, subject.watch), ()
+    held, subject.pair = (subject.pair, subject.watch, subject.follow, subject.early, subject.counted), ()
+    subject.counted = subject.confirmed
     subject.renew()
     try:
         return act()
     finally:
         subject.retire()
-        subject.pair, subject.watch = held
+        subject.pair, subject.watch, subject.follow, subject.early, subject.counted = held
         subject.original, subject.ours = subject.pair
 
 

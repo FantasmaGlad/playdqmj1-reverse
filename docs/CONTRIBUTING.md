@@ -118,11 +118,18 @@ python3 proof/run.py check --tree ../playdqmj1-decomp
 python3 -m unittest discover -s proof/tests -t proof
 ```
 
-The tests need `make` and `gcc` for `arm-none-eabi`, and are skipped without them, except in the CI. No test needs the ROM.
+The tests need `make` and `gcc` for `arm-none-eabi`, and are skipped without them, except in the CI. No test needs the ROM. The CI runs them in the parts of `proof/tests/shares.py`, and `PYTHONPATH=proof python3 -m tests.shares 1` runs the first. A new test goes into one part.
 
 With a ROM of your own and a folder of states, `prove` runs both. `equal` holds for the cases it played, and it never sees these faults:
 
-1. A null pointer that the C tests and the original does not: null is only given to a function whose original tests it. Read each such guard against the instructions.
-2. A type or a sign that is false both in the C and in its prototype.
-3. The cost in cycles, an interruption, and what a write to the hardware does. Only the order, the size and the value of these writes are compared.
-4. A case that the C adds on a constant that the original does not hold, as `if (skill == 0x1f5)`: the values played come from the original. Look for each constant of the C in the instructions.
+1. A type or a sign that is false both in the C and in its prototype.
+2. The cost in cycles, an interruption, and what a write to the hardware does. Only the order, the size and the value of these writes are compared.
+3. A sum that the C adds without a comparison, as `v += v >> 3 & v >> 9 & v >> 28 & 1`, when it is zero for every value played. Read every such expression of the C against the instructions.
+4. A value inside an outcome that is seen: each side of `v > 500` is played, not each `v`. The integers written in the C, its helpers, macros and enumerations are drawn with their neighbours. They are drawn, not all played in every field: a chain of equalities that the compiler turns into one test of bits can hide a case in a function that reads many fields. A value that only a sum of them gives is not drawn. So can a false constant that shows only when several rare equalities hold together: a whole proof can end `equal`, and `mutants` plants a fault there only by chance.
+5. An index computed from the address of an array, when another function of the C receives that address. In the function that holds the array, an index into the stack is not followed, and is named.
+
+A comparison, a condition, a carry, a sign and a jump of the C are followed: each outcome is seen or named. So is each entry of a table of the C, up to the bound that guards every way to the access, or else up to the end of the table. The other bytes of the table are named when they are never read. With real callees, nothing is named: the two other modes are needed.
+
+What is never seen is `PARTIAL`, with a line `ours <function> <16 digits> <place> <outcome>`. An outcome `byte-30-39` names bytes of a table, `stack-index` an access that is not followed. Look for a value that reaches it first. When the instructions prove that none does, or for `stack-index` that each entry is right, copy the line to `rom/eur/justified.txt` with its reason. The digits are those of the program: the line is refused once the program changes, and when the outcome is seen or follows from another line.
+
+`check` refuses a function whose map says that it reads a register from `r4` on before writing it. The map follows every path, even one that no case takes. `prove` follows these registers in the original, in every valid case: a read before the write is refused with its case, whatever the value does afterwards. Once `simulated` is `equal` and no case reads them, `prove` counts them as cleared and `check` turns the refusal into a note. A callee that is not written in C keeps its refusal.

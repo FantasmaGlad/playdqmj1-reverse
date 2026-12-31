@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from types import MappingProxyType
 
 from capstone import arm
 from unicorn import UC_HOOK_CODE, Uc
@@ -10,8 +11,10 @@ from unicorn import arm_const as names
 from bench.case import Case
 from bench.decode import SIDES, TAKEN, Code, Impossible, Instruction
 from bench.flags import ZERO, Flags, Operand, Setter, holds, signed
-from bench.machine import Processor, is_device
+from bench.machine import Processor
 from bench.objects import POINTERS
+from bench.setting import is_device
+from bench.turns import Fine
 
 REGISTER = {getattr(arm, f"ARM_REG_R{rank}"): getattr(names, f"UC_ARM_REG_R{rank}") for rank in range(13)}
 REGISTER |= {arm.ARM_REG_SP: names.UC_ARM_REG_SP, arm.ARM_REG_LR: names.UC_ARM_REG_LR, arm.ARM_REG_PC: names.UC_ARM_REG_PC}
@@ -49,9 +52,9 @@ class Coverage:
         return {at for start, size in self.blocks for at in range(start, start + size, step)}
 
 
-def goals_of(code: Code, flags: Flags, infeasible: frozenset[Impossible]) -> Goals:
+def goals_of(code: Code, flags: Flags, infeasible: frozenset[Impossible], fine: Mapping[int, Fine] = MappingProxyType({})) -> Goals:
     live = code.reachable(infeasible)
-    outcomes: set[Seen] = set()
+    outcomes: set[Seen] = {("fine", address, name) for address, each in fine.items() if address in live for name in each.wanted.values()}
     for address, found in code.instructions.items():
         if found.is_conditional:
             outcomes |= {("outcome", address, side) for side in (True, False) if address in live and (address, SIDES[side]) not in infeasible}
@@ -110,9 +113,11 @@ class Gauge:
 
 
 class Watch(Gauge):
-    def __init__(self, processor: Processor, code: Code, flags: Flags) -> None:
+    def __init__(self, processor: Processor, code: Code, flags: Flags, fine: Mapping[int, Fine] = MappingProxyType({})) -> None:
         super().__init__(processor, 4 if code.function.is_thumb else 8)
-        self.code, self.flags = code, flags
+        self.code, self.flags, self.fine = code, flags, fine
+        for address in fine:
+            self._hook(self._on_fine, address)
         self.coverage = Coverage()
         self.burst = (0, 0)
         self.place = 0
@@ -184,6 +189,13 @@ class Watch(Gauge):
         selected = self.register(register)
         self.now.add(("case", address, selected) if selected < jump.cases else ("beyond", address))
         self.now.add(("case there", address, min(selected, jump.cases), self.place))
+
+    def _on_fine(self, uc: Uc, address: int, _size: int, _data: object) -> None:
+        found = self.code.instructions[address]
+        if not found.is_conditional or holds(found.condition, uc.reg_read(names.UC_ARM_REG_CPSR)):
+            value = self.fine[address].value(self.register)
+            self.now.add(("fine", address, self.fine[address].told(value)))
+            self.note(-address, value)
 
     def _on_cut(self, _uc: Uc, address: int, _size: int, _data: object) -> None:
         for rank, register in enumerate(self.cuts[address]):

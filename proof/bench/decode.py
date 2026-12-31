@@ -54,6 +54,17 @@ def strangers_in(content: bytes, start: int, is_thumb: bool) -> set[int]:
     return {found.address for found in reader.disasm(content, start) if found.id == UNREADABLE or found.id in STRANGE}
 
 
+class Words:
+    def __init__(self, content: bytes, start: int) -> None:
+        self.content, self.start = content, start
+
+    def __contains__(self, address: object) -> bool:
+        return isinstance(address, int) and self.start <= address <= self.start + len(self.content) - 4
+
+    def __getitem__(self, address: int) -> int:
+        return int.from_bytes(self.content[address - self.start : address - self.start + 4], "little")
+
+
 class Code:
     def __init__(self, function: Function, content: bytes) -> None:
         self.function = function
@@ -70,6 +81,13 @@ class Code:
     def word(self, address: int, size: int = 4) -> int:
         at = address - self.function.address
         return int.from_bytes(self._content[at : at + size], "little")
+
+    def words(self) -> Words:
+        return Words(self._content, self.function.address)
+
+    def starts(self) -> set[int]:
+        jumps = (self.instructions[address] for address in self.jumps.keys() & self.instructions.keys())
+        return {self.function.address, *(target for found in jumps for target, _ in found.edges)}
 
     def _inside(self, address: int) -> bool:
         return self.function.address <= address < self.function.end

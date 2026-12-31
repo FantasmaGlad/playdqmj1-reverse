@@ -15,7 +15,19 @@ OVERLAYS = frozenset(MODULES[2:])
 FILES = ("facts.json", "flow.json", "accesses.json")
 LARGEST_MAP = 32 << 20
 MOST_CASES = 4096
-DIVISIONS = (("arm9", 0x020273E8), ("arm9", 0x020275F4))
+DIVISIONS = (0x020273E8, 0x020275F4)
+HELPERS = {
+    "__aeabi_dadd": 0x02025274, "__aeabi_d2f": 0x0202558C, "__aeabi_d2iz": 0x02025690, "__aeabi_d2uiz": 0x020256DC,
+    "__aeabi_i2d": 0x02025768, "__aeabi_ui2d": 0x020257A8, "__aeabi_dmul": 0x020257E4, "__aeabi_drsub": 0x02025CE4,
+    "__aeabi_dsub": 0x02025CFC, "__aeabi_fadd": 0x020260B0, "__aeabi_dcmpgt": 0x020262D4, "__aeabi_dcmple": 0x0202636C,
+    "__aeabi_dcmplt": 0x02026410, "__aeabi_dcmpeq": 0x020264AC, "__aeabi_fcmpge": 0x020265C4, "__aeabi_fcmpgt": 0x02026620,
+    "__aeabi_fcmple": 0x0202667C, "__aeabi_fcmplt": 0x020266E4, "__aeabi_fcmpeq": 0x02026740, "__aeabi_fdiv": 0x0202681C,
+    "__aeabi_f2d": 0x02026BD4, "__aeabi_f2iz": 0x02026C58, "__aeabi_f2uiz": 0x02026C8C, "__aeabi_i2f": 0x02026CCC,
+    "__aeabi_ui2f": 0x02026D14, "__aeabi_fmul": 0x02026D5C, "__aeabi_frsub": 0x02026F3C, "__aeabi_fsub": 0x02026F48,
+    "__aeabi_ddiv": 0x020277F0,
+}
+UNNAMED = (0x02026538, 0x020267A8, 0x02026810, 0x020277D8)
+PURE = tuple(("arm9", address) for address in (*DIVISIONS, *HELPERS.values(), *UNNAMED))
 
 type Place = tuple[str, int]
 
@@ -162,8 +174,8 @@ class GameMap:
     def function(self, place: Place) -> Function | None:
         return self.module(place[0]).functions.get(place[1])
 
-    def division(self) -> tuple[tuple[int, int], ...]:
-        todo: list[Place] = [(module, address) for module, address in DIVISIONS]
+    def pure(self) -> tuple[tuple[int, int], ...]:
+        todo: list[Place] = list(PURE)
         found: dict[Place, tuple[int, int]] = {}
         while todo:
             place = todo.pop()
@@ -172,7 +184,12 @@ class GameMap:
                 continue
             found[place] = function.address, function.end
             todo.extend((module or place[0], address) for module, address in function.calls)
-        return tuple(sorted(found.values()))
+        joined: list[tuple[int, int]] = []
+        for start, end in sorted(found.values()):
+            if joined and joined[-1][1] == start:
+                start = joined.pop()[0]
+            joined.append((start, end))
+        return tuple(joined)
 
     def reach(self, function: Function, word: int) -> Reach:
         rows = self._accesses_of(function.module).get(function.address, [])

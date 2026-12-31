@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
+from capstone import arm
+
 from bench.flags import MASK, signed
 
 
@@ -21,6 +23,10 @@ class Linear:
     def root(self, value: int) -> int:
         scaled = value >> self.shift if self.shift > 0 else value << -self.shift
         return signed(self.sign * (scaled - self.add) & MASK)
+
+    def given(self, value: int) -> int:
+        held = self.sign * value + self.add
+        return held << self.shift if self.shift > 0 else held >> -self.shift
 
     def moved(self, by: int) -> Linear | None:
         if self.shift > 0 and by % (1 << self.shift):
@@ -71,3 +77,11 @@ type Held = dict[int, Value | Under]
 
 def plain(value: Value | Under) -> Value:
     return value.otherwise if isinstance(value, Under) else value
+
+
+def folded(kind: int, first: int, second: int) -> int | None:
+    results = {
+        arm.ARM_INS_ADD: first + second, arm.ARM_INS_SUB: first - second, arm.ARM_INS_ORR: first | second,
+        arm.ARM_INS_EOR: first ^ second, arm.ARM_INS_BIC: first & ~second, arm.ARM_INS_AND: first & second,
+    }
+    return results.get(kind)

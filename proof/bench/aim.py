@@ -1,14 +1,15 @@
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from bench.case import ANSWERS, Call, Case, Outcome
 from bench.inputs import with_cell
 from bench.layout import REGISTERS
+from bench.turns import Fine
 from bench.types import Kind
-from bench.watch import Gauge
+from bench.watch import Coverage, Gauge
 
 if TYPE_CHECKING:
     from bench.follow import Follow
@@ -17,6 +18,7 @@ if TYPE_CHECKING:
 
 WANTED = (0, 1, -1)
 STEPS = (1, 4096)
+FINE_STEPS = tuple(sign << rank for rank in range(17) for sign in (1, -1))
 MOST_ROUNDS = 3
 MOST_DESCENT = 10
 MOST_PLAYS = 400
@@ -62,14 +64,23 @@ class Theirs:
     def gauge(self) -> Gauge:
         return self.subject.watch
 
-    def setters(self) -> Iterable[int]:
-        return self.subject.flags.setters.keys() & self.subject.flags.feeds.keys()
+    @property
+    def fine(self) -> Mapping[int, Fine]:
+        return self.subject.fine
 
-    def wanted(self, _address: int) -> Iterable[int]:
-        return WANTED
+    def setters(self) -> Iterable[int]:
+        return (self.subject.flags.setters.keys() & self.subject.flags.feeds.keys()) | {-address for address in self.fine}
+
+    def wanted(self, address: int) -> Iterable[int]:
+        return sorted(self.fine[-address].wanted) if address < 0 else WANTED
 
     def is_met(self, address: int, wanted: int) -> bool:
+        if address < 0:
+            return ("fine", -address, self.fine[-address].wanted[wanted]) in self.subject.coverage.seen
         return ("near", address, wanted) in self.subject.coverage.seen
+
+    def is_glimpsed(self, address: int, wanted: int) -> bool:
+        return ("near", address, wanted) in self.subject.glimpsed.seen
 
     def play(self, case: Case) -> Outcome:
         return self.subject.settled(case)[1]
@@ -92,9 +103,12 @@ class Mine(Theirs):
     def is_met(self, address: int, wanted: int) -> bool:
         return self.gauge.is_met(address, wanted, self.subject.coverage)
 
+    def is_glimpsed(self, address: int, wanted: int) -> bool:
+        return self.gauge.is_met(address, wanted, Coverage(self.subject.glimpsed.seen))
+
     def play(self, case: Case) -> Outcome:
         case, original = self.subject.settled(case)
-        return original if original.fault else self.subject.play_ours(case)
+        return original if not original.is_measured else self.subject.play_ours(case)
 
     def cells(self) -> list[tuple[int, int]]:
         cells = self.subject.cells()
@@ -118,9 +132,11 @@ class Aim:
                 goal = "near", address, wanted
                 if self.side.is_met(address, wanted) or goal in self.search.given_up:
                     continue
-                self.plays, self.most = 0, MOST_SOFT_PLAYS if wanted else MOST_PLAYS
+                is_soft = bool(wanted) or self.side.is_glimpsed(address, wanted)
+                is_brief = is_soft and (address > 0 or self.subject.through)
+                self.plays, self.most = 0, MOST_SOFT_PLAYS if is_brief else MOST_PLAYS
                 self._solve(address, wanted)
-                if wanted:
+                if is_soft:
                     self.search.given_up.add(goal)
 
     def _solve(self, address: int, wanted: int) -> None:
@@ -146,7 +162,7 @@ class Aim:
             return None
         outcome = self.side.play(case)
         turns = self.side.gauge.distances.get(address, [])
-        return None if outcome.fault or self.turn >= len(turns) else turns[self.turn]
+        return None if not outcome.is_measured or self.turn >= len(turns) else turns[self.turn]
 
     def _knobs(self, case: Case) -> Iterator[tuple[Knob, int]]:
         words, original, is_fixed = self.subject.layout.words, self.subject.original, self.search.inputs.is_fixed
@@ -171,10 +187,12 @@ class Aim:
                 yield Knob("fill", at, 4), int.from_bytes(whole[at : at + 4], "little", signed=True)
 
     def _turn(self, case: Case, knob: Knob, value: int, distance: int, address: int, wanted: int) -> bool:
-        for step in STEPS:
+        for step in FINE_STEPS if address < 0 else STEPS:
             moved = self._distance(knob.turned(case, value + step), address)
             if moved is not None and moved != distance:
-                return self._descend(case, knob, (value, distance), (value + step, moved), address, wanted)
+                is_met = self._descend(case, knob, (value, distance), (value + step, moved), address, wanted)
+                if is_met or address > 0 or self.plays > self.most:
+                    return is_met
         return False
 
     def _descend(

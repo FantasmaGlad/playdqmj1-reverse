@@ -6,16 +6,17 @@ from dataclasses import replace
 from capstone import arm
 
 from bench.decode import CALLS, MULTIPLE, PC, Instruction
-from bench.flags import MASK, shifted, signed
-from bench.held import Fixed, Guard, Held, Inside, Linear, Stacked, Table, Under, Value, plain
+from bench.flags import MASK, operand_of, shifted, signed
+from bench.held import Fixed, Guard, Held, Inside, Linear, Stacked, Table, Under, Value, folded, plain
+from bench.pairs import wides_given
 from bench.program import OURS
+from bench.turns import BITWISE, BY_REGISTER, KINDS, Test, Turned, Turns
 
 REGISTERS = tuple(getattr(arm, f"ARM_REG_R{rank}") for rank in range(13)) + (arm.ARM_REG_SP, arm.ARM_REG_LR)
 LOST = (*REGISTERS[:4], arm.ARM_REG_R12, arm.ARM_REG_LR)
 LOADS = {
     arm.ARM_INS_LDRB: 1, arm.ARM_INS_LDRSB: 1, arm.ARM_INS_LDRH: 2, arm.ARM_INS_LDRSH: 2, arm.ARM_INS_LDR: 4, arm.ARM_INS_LDRD: 8,
 }
-SHIFTS = {arm.ARM_INS_LSL: arm.ARM_SFT_LSL, arm.ARM_INS_LSR: arm.ARM_SFT_LSR, arm.ARM_INS_ASR: arm.ARM_SFT_ASR}
 TESTS = frozenset((arm.ARM_INS_CMP, arm.ARM_INS_CMN, arm.ARM_INS_TEQ, arm.ARM_INS_TST))
 UNDER = frozenset((arm.ARM_CC_LS, arm.ARM_CC_LO, arm.ARM_CC_EQ)), frozenset((arm.ARM_CC_HI, arm.ARM_CC_HS, arm.ARM_CC_NE))
 BELOW = frozenset((arm.ARM_CC_LO,)), frozenset((arm.ARM_CC_HS,))
@@ -36,10 +37,12 @@ class Values:
         self._entries: dict[int, Held] = {
             start: {register: Linear(start << 8 | register) for register in REGISTERS} | {SP: Stacked()} for start in self.starts
         }
-        is_settled = False
+        self.turns, is_settled = Turns(), False
         while not is_settled:
             self._begin()
+            among = dict(self.turns.among)
             is_settled = all([self._visit(instructions[address]) for address in sorted(instructions)])
+            is_settled = is_settled and not self._is_entered and among == self.turns.among
         self.guards = {address: tuple(self._guards(address)) for address in self.tables}
         for address, table in self.tables.items():
             told = max((guard.count for guard in self.guards[address]), default=0)
@@ -47,14 +50,16 @@ class Values:
 
     def _begin(self) -> None:
         self.constants: set[int] = set()
+        self.wides: set[int] = set()
         self.tables: dict[int, Table] = {}
         self.ends: dict[int, int] = {}
         self.jumps: dict[int, tuple[int, int]] = {}
         self.puzzles: set[int] = set()
         self.stacked: set[int] = set()
+        self.unsure: set[int] = set()
+        self._is_entered = self.has_frame = False
+        self.turns.clear()
         self._indexes: dict[int, Linear] = {}
-        self._masks: dict[int, int] = {}
-        self._limits: dict[int, dict[int, int]] = {}
         self._loaded: dict[int, int] = {}
 
     def _visit(self, found: Instruction) -> bool:
@@ -77,15 +82,14 @@ class Values:
         self._entries[address] = after
         return after == before
 
-    @staticmethod
-    def _joined(first: Value | Under, second: Value | Under, otherwise: Value) -> Value | Under:
+    def _joined(self, first: Value | Under, second: Value | Under, otherwise: Value) -> Value | Under:
         if first == second:
             return first
         first, second = plain(first), plain(second)
         stacked = [each for each in (first, second) if isinstance(each, Stacked)]
         if stacked:
             return Stacked(any(each.is_indexed for each in stacked))
-        return first if first == second else otherwise
+        return first if first == second else self.turns.joined(first, second, otherwise)
 
     def _following(self, found: Instruction) -> Iterator[int]:
         raw = found.raw
@@ -108,10 +112,17 @@ class Values:
 
     def _guards(self, address: int) -> Iterator[Guard]:
         index, end = self._indexes[address], self.ends[address]
-        for test, most in self._limits.get(index.origin, {}).items() if index.sign > 0 else ():
-            for count, sides in ((most + index.add + 1, UNDER), (most + index.add, BELOW)):
+        for test, limit in self.turns.tests.get(index.origin, {}).items() if index.sign > 0 else ():
+            for is_strict, sides in ((False, UNDER), (True, BELOW)):
+                count = index.given(limit.highest(is_strict)) + 1
                 if 0 < count < (end or MOST_ENTRIES + 1):
                     yield Guard(test, count, *sides)
+
+    def ending(self) -> set[int]:
+        return {
+            test for address, table in self.tables.items() for test, limit in self.turns.tests.get(self._indexes[address].origin, {}).items()
+            if self._indexes[address].given(limit.left.root(limit.value)) == table.count - 1
+        }
 
     def settle(self, counts: Mapping[int, int]) -> None:
         for address, count in counts.items():
@@ -138,8 +149,10 @@ class Values:
     def _operand(self, operand: arm.ArmOp) -> Value:
         if operand.type == arm.ARM_OP_IMM:
             return Fixed(operand.imm & MASK)
-        if operand.type != arm.ARM_OP_REG or operand.reg == PC or operand.shift.type > arm.ARM_SFT_RRX:
+        if operand.type != arm.ARM_OP_REG or operand.reg == PC:
             return self._new()
+        if operand.shift.type > arm.ARM_SFT_RRX:
+            return self._turned(operand.reg, operand.shift.type - BY_REGISTER, operand.shift.value)
         return self._shifted(self._of(operand.reg), operand.shift.type, operand.shift.value)
 
     def _shifted(self, value: Value, kind: int, by: int) -> Value:
@@ -147,25 +160,49 @@ class Values:
             return value
         if isinstance(value, Fixed):
             return Fixed(shifted(value.value, kind, by), value.is_place)
+        if isinstance(value, Turned):
+            self.turns.cut(value, kind, by)
+        if isinstance(value, Linear) and value.shift < 0 and kind == arm.ARM_SFT_LSL:
+            return Inside(0, value, by)
         if isinstance(value, Linear) and kind in (arm.ARM_SFT_LSL, arm.ARM_SFT_LSR, arm.ARM_SFT_ASR):
             return replace(value, shift=value.shift + (by if kind == arm.ARM_SFT_LSL else -by))
         return self._new()
 
+    def _turned(self, register: int, kind: int, by: int) -> Value:
+        return self.turns.turned(self._at, self._of(register), kind, by, self._of(by)) or self._new()
+
+    def _enter(self, raw: arm.CsInsn) -> None:
+        target = raw.operands[0].imm & ~1 if raw.operands[0].type == arm.ARM_OP_IMM else 0
+        for register in REGISTERS[:4] if target in self.starts else ():
+            held, before = self._of(register), self._entries[target][register]
+            if isinstance(held, Stacked) and before not in (held, Stacked(True)):
+                self._entries[target][register], self._is_entered = held, True
+
     def _step(self, found: Instruction) -> None:
         raw = found.raw
+        for register in raw.regs_access()[0] if raw.id not in BITWISE else ():
+            self.turns.look(plain(self._held[register]) if register in self._held else None)
         if raw.id in CALLS:
+            self.wides |= wides_given(raw, self._of)
+            self._enter(raw)
             for register in LOST:
                 self._held[register] = self._new()
             return
         if raw.id in TESTS:
             self._test(found)
             return
-        if any(each.shift.type > arm.ARM_SFT_RRX for each in raw.operands) or raw.id in SHIFTS and raw.operands[-1].type == arm.ARM_OP_REG:
+        if any(each.shift.type > arm.ARM_SFT_RRX for each in raw.operands) or raw.id in KINDS and raw.operands[-1].type == arm.ARM_OP_REG:
             self.constants |= set(range(33))
+        if raw.id == arm.ARM_INS_CLZ or raw.update_flags and raw.id in (arm.ARM_INS_SUB, arm.ARM_INS_RSB):
+            self._note_nought(raw)
         if self._is_on_stack(raw):
             self.stacked.add(found.address)
         writes = raw.regs_access()[1]
         value = self._loading(found) if raw.id in LOADS else self._computed(raw)
+        if raw.update_flags:
+            self.turns.signs(value, raw.address)
+        if raw.id in (arm.ARM_INS_AND, arm.ARM_INS_BIC):
+            self._note_mask(raw, value)
         if PC in writes and raw.id not in LEAVING:
             self._jump(found, value)
             return
@@ -176,6 +213,7 @@ class Values:
         first = raw.operands[0] if raw.operands else None
         if value is not None and first is not None and first.type == arm.ARM_OP_REG and first.reg in writes and first.reg in REGISTERS:
             otherwise = self._joined(plain(before[first.reg]), value, self._new())
+            self.has_frame = self.has_frame or isinstance(value, Stacked) and first.reg != SP
             self._held[first.reg] = Under(found.condition, value, otherwise) if found.is_conditional else value
 
     @staticmethod
@@ -188,13 +226,32 @@ class Values:
             return self._of(raw.operands[0].reg) == Stacked(True)
         for place in (each.mem for each in raw.operands if each.type == arm.ARM_OP_MEM):
             held = [self._of(register) for register in (place.base, place.index) if register in REGISTERS]
+            if place.base != PC and not any(isinstance(each, Stacked) for each in held):
+                self.unsure.add(raw.address)
             moves = [each for each in held if not isinstance(each, (Fixed, Stacked))]
             if any(isinstance(each, Stacked) and (each.is_indexed or moves) for each in held):
                 return True
         return False
 
+    def _note_nought(self, raw: arm.CsInsn) -> None:
+        left, right = self._operand(raw.operands[1]), Fixed(0) if raw.id == arm.ARM_INS_CLZ else self._operand(raw.operands[-1])
+        if isinstance(left, Linear) and isinstance(right, Fixed) and not right.is_place:
+            self.turns.compare(raw.address, left, right.value)
+
+    def _note_mask(self, raw: arm.CsInsn, value: Value | None) -> None:
+        first, second = raw.operands[-2:]
+        left, right = self._operand(first), self._operand(second)
+        if raw.id != arm.ARM_INS_BIC and isinstance(left, Fixed):
+            first, left, right = second, right, left
+        if isinstance(right, Fixed) and not right.is_place and not isinstance(left, Fixed):
+            self.turns.pick(raw.address, operand_of(first), right.value ^ MASK * (raw.id == arm.ARM_INS_BIC), left, value)
+
     def _test(self, found: Instruction) -> None:
         left, right = (self._operand(each) for each in found.raw.operands[:2])
+        if found.raw.id == arm.ARM_INS_TST:
+            self._note_mask(found.raw, None)
+        if isinstance(left, Turned) or isinstance(right, Turned):
+            self.turns.combined(arm.ARM_INS_AND if found.raw.id == arm.ARM_INS_TST else arm.ARM_INS_SUB, left, right)
         if isinstance(left, Fixed):
             left, right = right, left
         if not isinstance(right, Fixed) or right.is_place:
@@ -207,8 +264,9 @@ class Values:
             self._bound(found, left, value)
 
     def _bound(self, found: Instruction, left: Linear, value: int) -> None:
-        if left.sign > 0 and not left.shift and found.raw.id == arm.ARM_INS_CMP:
-            self._limits.setdefault(left.origin, {})[found.address] = value - left.add
+        self.turns.compare(found.address, left, value)
+        if left.sign > 0 and found.raw.id == arm.ARM_INS_CMP:
+            self.turns.tests.setdefault(left.origin, {})[found.address] = Test(left, value)
 
     def _computed(self, raw: arm.CsInsn) -> Value | None:
         operands = raw.operands
@@ -216,16 +274,18 @@ class Values:
             value = self._operand(operands[1])
             if raw.id == arm.ARM_INS_MOV:
                 return value
-            return Fixed(value.value ^ MASK) if isinstance(value, Fixed) else self._new()
-        if raw.id in SHIFTS:
-            if operands[-1].type != arm.ARM_OP_IMM:
-                return self._operand(operands[1]) if len(operands) == 2 else self._new()
-            return self._shifted(self._of(operands[-2].reg), SHIFTS[raw.id], operands[-1].imm)
+            return Fixed(value.value ^ MASK) if isinstance(value, Fixed) else value if isinstance(value, Turned) else self._new()
+        if raw.id in KINDS:
+            if (last := operands[-1]).type != arm.ARM_OP_IMM:
+                return self._turned(operands[1].reg, KINDS[raw.id], last.reg) if len(operands) == 3 else self._operand(last)
+            return self._shifted(self._of(operands[-2].reg), KINDS[raw.id], last.imm)
         if len(operands) != 3 or any(each.type not in (arm.ARM_OP_REG, arm.ARM_OP_IMM) for each in operands):
             return None
         return self._combined(raw.id, self._operand(operands[1]), self._operand(operands[2]))
 
     def _combined(self, kind: int, left: Value, right: Value) -> Value:
+        if isinstance(left, Turned) or isinstance(right, Turned):
+            return self.turns.combined(kind, left, right) or self._new()
         if kind == arm.ARM_INS_RSB:
             kind, left, right = arm.ARM_INS_SUB, right, left
         if isinstance(left, Stacked) != isinstance(right, Stacked) and kind in (arm.ARM_INS_ADD, arm.ARM_INS_SUB):
@@ -236,7 +296,7 @@ class Values:
         if kind in (arm.ARM_INS_ADD, arm.ARM_INS_ORR, arm.ARM_INS_EOR, arm.ARM_INS_AND) and isinstance(left, Fixed):
             left, right = right, left
         if kind == arm.ARM_INS_ADD and isinstance(right, Fixed) and isinstance(left, Linear) and OURS <= right.value < self.end:
-            return Inside(right.value, replace(left, shift=0), left.shift) if left.shift >= 0 else self._new()
+            return Inside(right.value, replace(left, shift=min(left.shift, 0)), max(left.shift, 0))
         if isinstance(left, Fixed) and isinstance(right, Linear) and kind == arm.ARM_INS_SUB:
             turned = replace(right, sign=-right.sign, add=-right.add) if right.shift == 0 else None
             return self._moved(turned, signed(left.value))
@@ -245,7 +305,7 @@ class Values:
                 return self._masked(left, right.value)
             if kind in (arm.ARM_INS_ADD, arm.ARM_INS_SUB, arm.ARM_INS_EOR):
                 return self._moved(left, signed(right.value) if kind == arm.ARM_INS_ADD else -signed(right.value))
-        if isinstance(left, Inside) and isinstance(right, Fixed) and kind == arm.ARM_INS_ADD:
+        if isinstance(left, Inside) and isinstance(right, Fixed) and kind == arm.ARM_INS_ADD and (left.base or OURS <= right.value < self.end):
             return replace(left, base=left.base + signed(right.value))
         return self._new()
 
@@ -258,22 +318,18 @@ class Values:
 
     def _masked(self, value: Linear, mask: int) -> Linear:
         found = replace(value, origin=self._new().origin)
-        if not mask & mask + 1 and not value.shift and value.sign > 0:
-            self._masks[found.origin] = mask - value.add
+        if value.sign > 0:
+            self.turns.tops[found.origin] = Test(found, mask)
         return found
 
     def _folded(self, kind: int, left: Fixed, right: Fixed) -> Value:
-        first, second = left.value, right.value
-        results = {
-            arm.ARM_INS_ADD: first + second, arm.ARM_INS_SUB: first - second, arm.ARM_INS_ORR: first | second,
-            arm.ARM_INS_EOR: first ^ second, arm.ARM_INS_BIC: first & ~second, arm.ARM_INS_AND: first & second,
-        }
-        if kind not in results:
+        result = folded(kind, left.value, right.value)
+        if result is None:
             return self._new()
         is_place = left.is_place or right.is_place
         if not is_place:
-            self._tell(results[kind])
-        return Fixed(results[kind] & MASK, is_place)
+            self._tell(result)
+        return Fixed(result & MASK, is_place)
 
     def _loading(self, found: Instruction) -> Value:
         raw, value = found.raw, self._new()
@@ -310,7 +366,8 @@ class Values:
         stride, index = 1 << aimed.scale, aimed.index
         ends = (end for start, end, _ in self.objects if start <= aimed.base < end)
         held = -((aimed.base - next(ends, aimed.base)) // stride) or self._run(aimed.base, stride)
-        masked = self._masks[index.origin] + index.add + 1 if index.origin in self._masks and index.sign > 0 else 0
+        top = self.turns.tops.get(index.origin) if index.sign > 0 else None
+        masked = 0 if top is None else index.given(top.highest(False)) + 1
         self._indexes[address] = index
         self.ends[address] = min((each for each in (held, masked) if each > 0), default=0)
         told = max((guard.count for guard in self._guards(address)), default=0)

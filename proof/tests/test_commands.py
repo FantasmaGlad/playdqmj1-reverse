@@ -418,6 +418,7 @@ class Commands(unittest.TestCase):
         self.assertEqual(self.run_main("record")[0], 0)
         first = path.read_bytes()
         entry = json.loads(first)["entries"][0]
+        self.assertEqual((json.loads(first)["schema"], entry["undefined"], entry["endless"]), (2, 0, 0))
         self.assertEqual((entry["interface"], entry["verdict"], entry["reviewed"]), ("1" * 64, "equal", None))
         self.assertEqual(entry["mutants"]["planted"], entry["mutants"]["sites"])
         self.run_main("prove", "--fresh")
@@ -441,6 +442,29 @@ class Commands(unittest.TestCase):
         self.assertEqual(json.loads(path.read_bytes())["entries"][0]["verdict"], "PROTOTYPE")
         self.sample.ours(CLAMP % "<=")
         self.assertIn("STALE clamp", self.run_main("check")[1])
+
+    def test_the_evidence_counts_what_is_seen_only_before_a_cut(self) -> None:
+        path, held = self.sample.tree / "proof/arm9.json", Results.held
+        self.print_fingerprints()
+        self.run_main("prove")
+        self.run_main("mutants")
+
+        def cut(results: Results, *asked: object) -> dict | None:
+            report = held(results, *asked)
+            return report and report | {"undefined": ["a", "b"], "endless": ["c"]}
+
+        with patch("bench.record.Results.held", cut):
+            self.assertEqual(self.run_main("record")[0], 0)
+        entry = json.loads(path.read_bytes())["entries"][0]
+        self.assertEqual((entry["infeasible"], entry["undefined"], entry["endless"]), (0, 2, 1))
+        other = entry | {"name": "lonely", "address": f"{self.sample.functions['lonely']:#010x}"}
+        path.write_text(json.dumps({"schema": 1, "module": "arm9", "entries": [entry | {"reviewed": entry["object"]}, other]}))
+        self.sample.ours("int lonely(void);\nint lonely(void)\n{\n\treturn 0;\n}\n", "lib/lonely.c")
+        code, out, _ = self.run_main("record", "clamp")
+        self.assertEqual(code, 1)
+        self.assertIn("lonely: its evidence is of another schema, record it again", out)
+        found = json.loads(path.read_bytes())
+        self.assertEqual((found["schema"], [(each["name"], each["reviewed"]) for each in found["entries"]]), (2, [("clamp", entry["object"])]))
 
     def test_the_smallest_case_names_the_instruction(self) -> None:
         self.assertEqual(self.run_main("shrink", "clamp", "--cases", "300")[:2], (0, "no difference\n"))

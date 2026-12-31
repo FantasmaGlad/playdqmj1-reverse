@@ -106,6 +106,14 @@ above:
     str r0, [sp, #0x100]
     mov r0, r1
     bx lr
+.type other_mode, %function
+other_mode:
+    msr cpsr_c, #0x13
+    mov r1, sp
+    mov sp, r0
+    msr cpsr_c, #0x1f
+    mov r0, r1
+    bx lr
 .type passes_on, %function
 passes_on:
     b slow
@@ -122,6 +130,7 @@ FLOWS = {
     "unusual": {"arguments": ["r0"]},
     "third": {"arguments": ["r0"]},
     "passes_on": {},
+    "other_mode": {"arguments": ["r0"]},
     "above": {"arguments": ["r0"]},
 }
 SIXTH = "int sixth(int a, int b, int c, int d, int e, int f);\nint sixth(int a, int b, int c, int d, int e, int f)\n{\n%s}\n"
@@ -272,6 +281,13 @@ class Witnesses(unittest.TestCase):
     def test_a_case_leaves_nothing_to_the_next(self) -> None:
         self.sample.ours("int above(int v);\nint above(int v)\n{\n\treturn v;\n}\n")
         subject = self.sample.judge().subject("above", "real")
+        case = Search(subject, 1).inputs.fresh()
+        results = {subject.play(replace(case, registers=(value, 0, 0, 0))).result for value in (5, 6, 7)}
+        self.assertEqual(len(results), 1)
+
+    def test_a_case_leaves_no_register_of_another_mode_to_the_next(self) -> None:
+        self.sample.ours("int other_mode(int v);\nint other_mode(int v)\n{\n\treturn v;\n}\n")
+        subject = self.sample.judge().subject("other_mode", "real")
         case = Search(subject, 1).inputs.fresh()
         results = {subject.play(replace(case, registers=(value, 0, 0, 0))).result for value in (5, 6, 7)}
         self.assertEqual(len(results), 1)

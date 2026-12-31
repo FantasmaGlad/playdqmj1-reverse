@@ -15,27 +15,33 @@ SHARES: tuple[tuple[str, ...], ...] = (
     ),
     (
         "test_machine",
+        "test_answers",
     ),
     (
         "test_commands",
+        "test_floating",
     ),
     (
         "test_holes",
         "test_followed",
+        "test_together",
     ),
     (
         "test_added",
+        "test_partly",
     ),
     (
         "test_excess",
         "test_source",
         "test_decode",
+        "test_fine",
     ),
     (
         "test_early",
         "test_reading",
         "test_silence",
         "test_shares",
+        "test_wides",
     ),
 )
 

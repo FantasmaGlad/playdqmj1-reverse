@@ -12,6 +12,7 @@ from bench.gamemap import GameMap
 from bench.symbols import Symbols
 from bench.tree import Built, Tree
 from bench.types import Types
+from bench.wides import wides_in, words_of_wides
 from bench.written import Written
 
 OURS = 0x02600000
@@ -67,10 +68,17 @@ class Unit:
     def written(self) -> Written:
         return Written(self._expand())
 
-    def values(self, names: Iterable[str]) -> frozenset[int]:
+    def _asked(self, names: Iterable[str]) -> tuple[frozenset[str], frozenset[str]]:
         own = frozenset(name.split(".")[0] for name in names) & self.written.bodies.keys()
         known = frozenset(name for name, symbol in self.symbols.by_name.items() if symbol.is_function)
-        return self.written.values(own | self.types.dwarf.inlined_in(own), known)
+        return own | self.types.dwarf.inlined_in(own), known
+
+    def values(self, names: Iterable[str]) -> frozenset[int]:
+        asked = self._asked(names)
+        return self.written.values(*asked) | words_of_wides(self.written, *asked)
+
+    def wides(self, names: Iterable[str]) -> frozenset[int]:
+        return wides_in(self.written, *self._asked(names))
 
     def fail(self, cause: str) -> Refused:
         return Refused(str(self.source), 0, cause)

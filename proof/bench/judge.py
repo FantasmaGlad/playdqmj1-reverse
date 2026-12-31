@@ -4,17 +4,21 @@ from collections import Counter
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from bench.case import Case
+from bench.case import ENDLESS, UNDEFINED, Case
 from bench.decode import EQUAL as NEVER_EQUAL
 from bench.decode import TAKEN
+from bench.deeper import moving
 from bench.layout import rank_of
 from bench.machine import WORD
 from bench.objects import CROSSED, FOLLOWED, UNMEASURED
+from bench.ours import BYTES, ON_STACK, Goal
+from bench.partly import Glimpses, seen_only_there
 from bench.search import UNSTABLE, Budget, Findings, Kept, Search, again
 from bench.storm import MOST_SECONDS, Strict
 from bench.subject import ALIGNMENT, Subject
 from bench.states import State
-from bench.watch import Coverage
+from bench.turns import BIT
+from bench.watch import Coverage, Seen
 from bench.workbench import Bench
 
 EQUAL, SHORT, PARTIAL, DIVERGES = "equal", "SHORT", "PARTIAL", "DIVERGES"
@@ -63,6 +67,8 @@ class Report:
     stopped_at: list[str] = field(default_factory=list)
     state: str = ""
     unread: list[str] = field(default_factory=list)
+    undefined: list[str] = field(default_factory=list)
+    endless: list[str] = field(default_factory=list)
 
     def shown(self) -> dict[str, Any]:
         return asdict(self) | {"address": f"{self.address:#010x}"}
@@ -75,6 +81,7 @@ class Part:
     undeclared: set[str]
     touched: set[str]
     cut_places: int
+    glimpsed: Glimpses
     counts: Counter = field(default_factory=Counter)
     reasons: list[str] = field(default_factory=list)
     early: dict[str, tuple[int, Case]] = field(default_factory=dict)
@@ -115,13 +122,14 @@ class Judge:
     def play(self, name: str, mode: str, plan: Plan, seed: int, stops: tuple[str, ...] = ()) -> Part:
         subject = self.subject(name, mode, stops)
         findings = Search(subject, seed).run(plan.budget)
-        part = Part(findings, subject.confirmed, subject.undeclared, subject.touched, sum(map(len, subject.watch.cuts.values())))
+        cut_places = sum(map(len, subject.watch.cuts.values()))
+        part = Part(findings, subject.confirmed, subject.undeclared, subject.repairs.touched, cut_places, subject.glimpsed_for_good)
         part.early = subject.early_reads
         if mode == STRICT and not findings.differences:
-            self._be_strict(part, subject, [each.case for each in findings.pool], seed)
+            self._be_strict(part, subject, [each.case for each in findings.pool if not each.is_guide], seed)
         part.counts = findings.counts | Counter(part.counts) | Counter(work=subject.work)
         subject.retire()
-        findings.pool = [Kept(each.case, []) for each in findings.pool]
+        findings.pool = [Kept(each.case, []) for each in findings.pool if not each.is_guide]
         return part
 
     def conclude(self, name: str, mode: str, plan: Plan, parts: list[Part], stops: tuple[str, ...] = ()) -> Trial:
@@ -142,6 +150,7 @@ class Judge:
         report.reasons += [_told_early(register, *read) for register, read in sorted(subject.early_reads.items())]
         if report.cases and not subject.through:
             report.unread = [each for each in subject.function.flow.unusual if each not in subject.undeclared]
+        self._add_glimpses(report, subject, [part.glimpsed for part in parts])
         self._measure(report, subject, parts[0].cut_places)
         difference = next((each for found in findings for each in found.differences), None)
         self._conclude(report, subject, plan, findings, difference)
@@ -150,6 +159,21 @@ class Judge:
 
     def try_out(self, name: str, mode: str, plan: Plan, stops: tuple[str, ...] = ()) -> Trial:
         return self.conclude(name, mode, plan, [self.play(name, mode, plan, seed, stops) for seed in plan.seeds], stops)
+
+    @staticmethod
+    def _add_glimpses(report: Report, subject: Subject, glimpsed: list[Glimpses]) -> None:
+        confirmed, together = subject.confirmed, Glimpses()
+        for glimpses in glimpsed:
+            for kind, coverage in glimpses.kinds.items():
+                together.add(kind, coverage.seen - confirmed.seen, coverage.blocks)
+        found = {
+            kind: [*seen_only_there(subject.goals, subject.wanted, coverage.seen), *_bytes_only_there(subject, coverage.seen)]
+            for kind, coverage in together.kinds.items()
+        }
+        report.undefined, report.endless = found.get(UNDEFINED, []), found.get(ENDLESS, [])
+        for coverage in together.kinds.values():
+            confirmed.seen |= coverage.seen
+            confirmed.blocks |= coverage.blocks
 
     @staticmethod
     def _measure(report: Report, subject: Subject, cut_places: int) -> None:
@@ -219,7 +243,8 @@ def holes_of(subject: Subject, mode: str, findings: list[Findings]) -> list[str]
         return reasons
     reasons += _doubtful_arguments(subject)
     for _, address, side in sorted(goals.outcomes - seen)[:MOST_SHOWN]:
-        reasons.append(f"never seen: {address:#010x} {'taken' if side is True else 'passed' if side is False else f'case {side}'}")
+        told = side if isinstance(side, str) else "taken" if side is True else "passed" if side is False else f"case {side}"
+        reasons.append(f"never seen: {address:#010x} {told}")
     reasons += _holes_in_ours(subject)
     if mode == STRICT:
         return reasons
@@ -232,11 +257,23 @@ def holes_of(subject: Subject, mode: str, findings: list[Findings]) -> list[str]
     return reasons
 
 
+def _read_of(subject: Subject, seen: set[Seen]) -> frozenset[Goal]:
+    return frozenset(each.goal(at) for each in subject.loose for at in range(each.low, each.high) if (BYTES, at) in seen)
+
+
+def _bytes_only_there(subject: Subject, seen: set[Seen]) -> list[str]:
+    read = _read_of(subject, seen)
+    bases = sorted({goal[1] for goal in read})
+    together = (subject.mine.told_together(frozenset(goal for goal in read if goal[1] == base)) for base in bases)
+    return [f"ours {base:#010x} {outcome}" for base, (_, outcome) in zip(bases, together, strict=True)]
+
+
 def _holes_in_ours(subject: Subject) -> list[str]:
     seen, mine, given = subject.confirmed.seen, subject.mine, f"ours {subject.name}"
     reasons = _listed("what these do in ours is not followed", mine.puzzles)
     bytes_of_ours = {each.goal(at) for each in subject.loose for at in range(each.low, each.high)}
-    read = {each.goal(at) for each in subject.loose for at in range(each.low, each.high) if ("ours byte", at) in seen}
+    read = _read_of(subject, seen)
+    deep = {("ours", at, ON_STACK, 0) for at in mine.values.unsure}
     for mark, place, outcome in sorted(subject.lines):
         goals = subject.excused.get((place, outcome), frozenset())
         others = frozenset().union(*(each for line, each in subject.excused.items() if line != (place, outcome)))
@@ -246,20 +283,18 @@ def _holes_in_ours(subject: Subject) -> list[str]:
             reasons.append(f"{given} {mark} {place} {outcome} is justified and there is no such outcome")
         elif goals & seen or goals & read:
             reasons.append(f"{given} {mark} {place} {outcome} is justified and is seen")
-        elif not goals - bytes_of_ours <= mine.walk(others).goals:
+        elif not goals - bytes_of_ours - deep <= mine.walk(others).goals:
             reasons.append(f"{given} {mark} {place} {outcome} is justified and follows from the other lines")
-    touched = {goal[1] for goal in read} | {each.base for each in subject.loose if each.has_table}
-    for base in sorted(touched):
-        unread = frozenset(goal for goal in bytes_of_ours - read - subject.left_out if goal[1] == base)
-        if unread:
-            place, outcome = mine.told_together(unread)
-            reasons.append(f"bytes of an object of ours never read, beside others that are: {given} {subject.mark} {place} {outcome}")
+    left = mine.unread(seen) - subject.left_out
+    for base in sorted({goal[1] for goal in left}):
+        place, outcome = mine.told_together(frozenset(goal for goal in left if goal[1] == base))
+        reasons.append(f"bytes of an object of ours never read, beside others that are: {given} {subject.mark} {place} {outcome}")
     return reasons + _never_seen(subject)
 
 
 def _never_seen(subject: Subject) -> list[str]:
     seen, mine, given = subject.confirmed.seen, subject.mine, f"ours {subject.name}"
-    missing = subject.wanted - seen
+    missing = subject.wanted - seen | {("ours", at, ON_STACK, 0) for at in moving(seen)} - subject.left_out
     met = {address for _, address, _, _ in seen & mine.whole.goals}
     reasons, told, left = [], frozenset(), missing
     for goal in sorted(missing, key=lambda goal: (goal[1] not in met, goal)):
@@ -267,7 +302,7 @@ def _never_seen(subject: Subject) -> list[str]:
             continue
         together = mine.beside(goal, left)
         told |= together
-        left = missing & mine.walk(subject.left_out | told).goals
+        left = missing - told & (mine.walk(subject.left_out | told).goals | missing - subject.wanted)
         place, outcome = mine.told_together(together)
         reasons.append(f"never seen in ours: {goal[1]:#010x}, {given} {subject.mark} {place} {outcome}")
     if missing > told:
@@ -309,6 +344,8 @@ def is_reached(subject: Subject, address: int, outcome: str) -> bool:
     seen = subject.confirmed.seen
     if outcome == NEVER_EQUAL:
         return ("near", address, 0) in seen
+    if outcome.startswith(BIT):
+        return ("fine", address, outcome) in seen
     if ("outcome", address, outcome == TAKEN) in seen:
         return True
     return outcome == TAKEN and any(("case", *each) in seen for each in _case_at(subject, address))
@@ -320,6 +357,8 @@ def is_meaningful(subject: Subject, address: int, outcome: str) -> bool:
         return False
     if outcome == NEVER_EQUAL:
         return address in subject.flags.feeds
+    if outcome.startswith(BIT):
+        return address in subject.fine
     return found.is_conditional or outcome == TAKEN and bool(_case_at(subject, address))
 
 

@@ -6,20 +6,25 @@ from collections import Counter
 from collections.abc import Iterator
 from dataclasses import replace
 
-from bench.bounds import Domain
-from bench.case import Access, Call, Case, Cell, Outcome, Verdict
+from bench.case import ENDLESS, Case, Outcome, Verdict
 from bench.decode import CALLS, Code, strangers_in
 from bench.difference import difference_of, difference_so_far
 from bench.early import Early
 from bench.errors import Refused
-from bench.flags import flags_of, signed
+from bench.flags import flags_of
 from bench.follow import Follow
 from bench.gamemap import OVERLAYS, Function
-from bench.layout import REGISTERS, Layout, lay_out, rank_of, unknown
-from bench.machine import ENDLESS, FRAME, LAST_PAGE, MOST_CALLS, MOST_INSTRUCTIONS, TOO_MANY_CALLS, Processor, Setting
-from bench.ours import ON_STACK, Goal, Ours
+from bench.layout import REGISTERS, Layout, rank_of, unknown
+from bench.levels import fine_of
+from bench.machine import FRAME, ROOM, TOO_MANY_CALLS, Processor
+from bench.memory import LAST_PAGE
+from bench.ours import BYTES, ON_STACK, Goal, Ours
+from bench.partly import Glimpses, endless_difference, undefined_difference
 from bench.program import LARGEST_PROGRAM, OURS, Placed, Unit
+from bench.repairs import Repairs
+from bench.setting import MOST_CALLS, MOST_INSTRUCTIONS, Setting
 from bench.states import State
+from bench.values import Values
 from bench.watch import Coverage, Watch, goals_of, saved_slots
 from bench.workbench import Bench
 
@@ -31,6 +36,7 @@ MOST_REPAIRS = 4
 LONG_CASES, LONG_CASE = 4, 1024
 MARK = 16
 PATIENCE = 8
+ENDLESS_CASES, ALIKE, FEW_INSTRUCTIONS, EVERY = 8, 3, 2_000, 1_000
 
 
 def _by_byte(late: dict[tuple[int, int], Counter[int]]) -> dict[int, Counter[int]]:
@@ -39,11 +45,6 @@ def _by_byte(late: dict[tuple[int, int], Counter[int]]) -> dict[int, Counter[int
         for at in range(address, address + size):
             found[at] = found[at] + turns if at in found else turns
     return found
-
-
-def _is_within(arguments: tuple, word: int, low: int, high: int) -> bool:
-    value = arguments[word]
-    return not isinstance(value, int) or low <= value <= high or low <= signed(value) <= high
 
 
 def likely_words(function: Function) -> int:
@@ -65,14 +66,14 @@ class Subject:
         self.function = self._mapped(place)
         self.code = Code(self.function, bench.images.part(place[0], place[1], self.function.size))
         self.flags = flags_of(self.code)
+        self.wides = Values(self.code.instructions, self.code.words(), frozenset(), 0, (), self.code.starts()).wides
         self.infeasible = frozenset(bench.bounds.infeasible.get(name, ()))
         self.undeclared: set[str] = set()
         self.places: dict[int, dict[int, int]] = {}
-        self.false_domains: set[int] = set()
-        self.is_unsettled = False
         self.most_calls = max(MOST_CALLS, 2 * sum(found.raw.id in CALLS for found in self.code.instructions.values()))
-        self.long_cases_left, self.is_bottomless = LONG_CASES, False
-        self.goals = goals_of(self.code, self.flags, self.infeasible)
+        self.allowed, self.long_cases_left, self.is_bottomless = self.most_calls, LONG_CASES, False
+        self.fine = fine_of(self.code, self.flags, self.infeasible)
+        self.goals = goals_of(self.code, self.flags, self.infeasible, self.fine)
         prototypes = self.unit.types.prototypes
         if name not in prototypes:
             raise self.unit.fail(f"{name} has no prototype")
@@ -87,18 +88,20 @@ class Subject:
         self.loose = self.mine.loose
         names = [each[2] for each in self.placed.labels]
         self.written = frozenset().union(*(each.values(names) for each in self.placed.units))
+        self.wides = self.wides.union(*(each.wides(names) for each in self.placed.units))
         self.modules = tuple(module for module in state.modules)
-        self.domains = [each for each in bench.bounds.domains if each.function in ("*", name)]
-        self.aimed = [each for each in self.domains if each.is_pointer]
-        self.touched: set[str] = set()
+        self.repairs = Repairs(self)
         self.coverage, self.confirmed = Coverage(), Coverage()
+        self.glimpsed, self.glimpsed_for_good = Glimpses(), Glimpses()
+        self.endless_left, self.alike_left = ENDLESS_CASES, ALIKE
+        self.stopped, self.is_patient = 0, False
         self.counted = self.coverage
         self.watch: Watch | None = None
         self.follow: Follow | None = None
         self.early: Early | None = None
         self.early_reads: dict[str, tuple[int, Case]] = {}
         self.pair: tuple[Processor, ...] = ()
-        self.spent = 0
+        self.spent = self.shift = 0
         if is_played:
             self.renew()
 
@@ -107,7 +110,8 @@ class Subject:
         return self.placed.digest[:MARK]
 
     def missing(self, coverage: Coverage) -> frozenset[Goal]:
-        return self.sought - coverage.seen
+        sought = filter(self.mine.is_folded, self.sought) if self.through else self.sought
+        return frozenset(sought) - coverage.seen
 
     def strangers(self) -> set[int]:
         content = self.placed.content
@@ -124,22 +128,26 @@ class Subject:
         self.setting = setting = Setting(self.state, self.placed.content, known, self.layout_of, self.through)
         modules = (self.bench.game.module(module) for module in self.modules)
         setting.runnable = tuple(module.code for module in modules if module.functions)
+        setting.most_calls = self.allowed
         setting.has_buffers = bool(self.bench.bounds.buffers)
         setting.cuts = frozenset(self.bench.symbols.by_name[name].address for name in self.cuts)
         function, closest = self.function, self.watch.closest if self.watch is not None else {}
         nearest = self.follow.closest if self.follow is not None else {}
-        division = self.bench.game.division()
-        theirs = ((function.address, function.end), *(() if self.through else division))
-        ours = () if self.through else (*self.placed.functions, *division)
+        pure = self.bench.game.pure()
+        theirs = ((function.address, function.end), *(() if self.through else pure))
+        ours = (*self.placed.functions, *(() if self.through else pure))
         self.retire()
         self.pair = self.original, self.ours = Processor(setting, theirs), Processor(setting, ours)
         self.original.saved_slots = saved_slots(self.code)
-        self.watch = Watch(self.original, self.code, self.flags)
+        self.original.halts_on, self.ours.halts_on = frozenset((False,)), frozenset((False, True))
+        self.ours.shift = self.shift
+        self.watch = Watch(self.original, self.code, self.flags, self.fine)
         self.watch.coverage, self.watch.closest, self.watch.places = self.coverage, closest, self.places
         if self.function.flow.unusual and not self.through:
             self.early = Early(self.original, self.code, self.function.flow.unusual)
-        if not self.through:
-            self.follow = Follow(self.ours, self.mine, self.missing(self.counted), self.left_out - self.counted.seen)
+        missing = self.missing(self.counted)
+        if not self.through or missing:
+            self.follow = Follow(self.ours, self.mine, missing, self.left_out - self.counted.seen)
             self.follow.closest = nearest
 
     @property
@@ -160,11 +168,31 @@ class Subject:
         if self.follow is None:
             return set()
         read = [(address, size) for address, size in self.ours.reads if any(each.low < address + size and address < each.high for each in self.loose)]
-        return self.follow.now | {("ours byte", at) for address, size in read for at in range(address, address + size)}
+        return self.follow.now | self.follow.deeper.now() | {(BYTES, at) for address, size in read for at in range(address, address + size)}
 
     def confirm(self) -> None:
         self.watch.confirm(self.confirmed)
         self.confirmed.seen |= self._now()
+
+    def _is_shifted(self) -> bool:
+        theirs, mine = self.original.first_entry, self.ours.first_entry
+        if theirs is None or mine is None or theirs[0] != mine[0] or mine[1] - theirs[1] == self.shift or abs(mine[1] - theirs[1]) > ROOM // 2:
+            return False
+        self.shift = self.ours.shift = mine[1] - theirs[1]
+        return True
+
+    def _is_worth_it(self) -> bool:
+        self.stopped += 1
+        is_new = not self.watch.now <= self.coverage.seen | self.glimpsed.seen
+        return is_new and self.endless_left > 0 or self.stopped.bit_count() == 1
+
+    def glimpse(self, verdict: Verdict, glimpses: Glimpses) -> bool:
+        now, kind = self.watch.now, verdict.original.fault
+        if kind == ENDLESS or verdict.ours.is_cut:
+            now = now | self._now()
+        is_new = not now <= self.coverage.seen | glimpses.seen
+        glimpses.add(kind, now, self.original.blocks)
+        return is_new
 
     @functools.cached_property
     def _layouts(self) -> dict[int, Layout]:
@@ -186,66 +214,17 @@ class Subject:
         order = sorted(self.modules, key=lambda module: (module != self.function.module, module in OVERLAYS))
         return next((found for module in order if (found := self.bench.game.function((module, address))) is not None), None)
 
-    @functools.cached_property
-    def _fixed(self) -> dict[int, tuple[Domain, ...]]:
-        return {}
-
-    def _aims(self) -> list[tuple[Domain, int]]:
-        return [(domain, self.original.given(domain.base, 4)) for domain in self.aimed]
-
-    def _holding(self, at: int, aims: list[tuple[Domain, int]]) -> list[Domain]:
-        if at not in self._fixed:
-            self._fixed[at] = tuple(each for each in self.domains if not each.is_pointer and each.holds(at, each.base))
-        return [*self._fixed[at], *(domain for domain, base in aims if domain.holds(at, base))]
-
-    def admitted(self, cell: Cell, aims: list[tuple[Domain, int]] | None = None) -> Cell:
-        address, value, size = cell
-        value &= (1 << 8 * size) - 1
-        if not self.domains:
-            return address, value, size
-        aims = self._aims() if aims is None else aims
-        for rank in range(size):
-            for domain in self._holding(address + rank, aims):
-                if domain.function == "*":
-                    self.touched.add(domain.row)
-                byte = domain.clip(value >> 8 * rank & 255)
-                value = value & ~(255 << 8 * rank) | byte << 8 * rank
-        return address, value, size
-
-    def _repaired(self, case: Case) -> Case | None:
-        given, aims = self.original.given, self._aims()
-        held = [each for each in self.original.reads if any(self._holding(at, aims) for at in range(each[0], sum(each)))]
-        cells = {*case.memory, *((address, given(address, size), size) for address, size in held)}
-        wrong = {}
-        for cell in sorted(cells):
-            fixed = self.admitted(cell, aims)
-            if fixed[1] != cell[1] & (1 << 8 * cell[2]) - 1:
-                wrong[cell] = fixed
-        if any(self._holding(event.address, aims) for event in self.original.events if isinstance(event, Access) and event.kind == "read"):
-            self.is_unsettled = True
-            return case
-        if not wrong:
-            return None
-        chosen = {at for address, _, size in case.memory for at in range(address, address + size)}
-        read = {address for address, _, _ in wrong if address not in chosen}
-        if chosen.isdisjoint(domain.base for domain in self.aimed):
-            starts = [(start, start + len(content)) for start, content in self.state.parts]
-            self.false_domains |= {address for address in read if any(low <= address < high for low, high in starts)}
-        self.is_unsettled = any(not self._is_cell(address) for address in read)
-        kept = tuple(cell for cell in case.memory if cell not in wrong)
-        return replace(case, memory=(*kept, *wrong.values()))
-
     def settled(self, case: Case) -> tuple[Case, Outcome]:
         original = self.play(case)
-        for _ in range(MOST_REPAIRS if self.domains else 0):
-            repaired = self._repaired(case)
+        for _ in range(MOST_REPAIRS if self.repairs.domains else 0):
+            repaired = self.repairs.repaired(case)
             if repaired is None:
                 return case, original
-            if self.is_unsettled:
+            if self.repairs.is_unsettled:
                 break
             case, original = repaired, self.play(repaired)
-        if self.domains:
-            original.fault = original.fault or UNSETTLED
+        if self.repairs.domains:
+            original.fault, original.is_cut = original.fault or UNSETTLED, False
         return case, original
 
     def retire(self) -> None:
@@ -265,42 +244,60 @@ class Subject:
         if self.original.is_worn or self.ours.is_worn:
             self.renew()
 
-    def play(self, case: Case) -> Outcome:
+    def play(self, case: Case, times: int = 0) -> Outcome:
         self.refresh()
         self.watch.begin(case)
         if self.early is not None:
             self.early.begin()
         self.original.blocks.clear()
         declared = FRAME if self.through else 4 * max(0, len(self.layout.words) - REGISTERS)
-        return self.original.run(self.function.address, self.function.is_thumb, case, declared)
+        is_compared = times > 0 or min(self.endless_left, self.alike_left) > 0
+        is_whole = is_compared or self.is_patient
+        self.setting.most_instructions = max(times, 1) * MOST_INSTRUCTIONS if is_whole else FEW_INSTRUCTIONS
+        try:
+            outcome = self.original.run(self.function.address, self.function.is_thumb, case, declared)
+        finally:
+            self.setting.most_instructions = MOST_INSTRUCTIONS
+        outcome.is_cut = outcome.is_cut or outcome.fault == ENDLESS and is_compared
+        return outcome
 
-    def play_ours(self, case: Case) -> Outcome:
+    def play_ours(self, case: Case, times: int = PATIENCE) -> Outcome:
         if self.follow is not None:
             self.follow.begin(case)
         ours = self.ours.run(self.placed.start, self.placed.is_thumb, case)
-        if ours.fault != ENDLESS or self.setting.most_instructions > MOST_INSTRUCTIONS:
+        if self._is_shifted():
+            ours = self.ours.run(self.placed.start, self.placed.is_thumb, case)
+        if ours.fault != ENDLESS or times == 1:
             return ours
-        self.setting.most_instructions = PATIENCE * MOST_INSTRUCTIONS
+        self.setting.most_instructions = times * MOST_INSTRUCTIONS
         try:
-            return self.play_ours(case)
+            return self.play_ours(case, 1)
         finally:
             self.setting.most_instructions = MOST_INSTRUCTIONS
 
     def cells_of_ours(self, cells: list[tuple[int, int]]) -> list[tuple[int, int]]:
         known = set(cells)
-        return [each for each in {**self.ours.reads, **self.ours.writes} if each not in known and self._is_cell(each[0])]
+        return [each for each in {**self.ours.reads, **self.ours.writes} if each not in known and self.is_cell(each[0])]
+
+    def _allow(self, calls: int) -> None:
+        self.allowed = self.setting.most_calls = calls
 
     def compare(self, case: Case) -> Verdict:
-        self.setting.most_calls = LONG_CASE if case.is_long else self.most_calls
+        self._allow(LONG_CASE if case.is_long else self.most_calls)
         case, original = self.settled(case)
         if original.fault == TOO_MANY_CALLS and self.long_cases_left and not case.is_long:
             self.long_cases_left -= 1
-            self.setting.most_calls = LONG_CASE
+            self._allow(LONG_CASE)
             case, original = self.settled(replace(case, is_long=True))
             self.is_bottomless = self.is_bottomless or original.fault == TOO_MANY_CALLS
+        if original.fault == ENDLESS and not original.is_cut and self._is_worth_it():
+            original = self.play(case, 1)
+            self.is_patient = self.is_patient or not original.fault
         self._note_early(case, original)
         cells = self.cells()
         is_long = original.fault == TOO_MANY_CALLS
+        if original.is_cut:
+            return self._compare_partly(case, original, cells)
         if original.fault and not is_long:
             return Verdict(case, original, None, None, original.fault, cells)
         if not original.is_saved and not is_long:
@@ -322,49 +319,39 @@ class Subject:
             if known is None or len(case.memory) < len(known[1].memory):
                 self.early_reads[register] = address, case
 
-    def broken_bounds(self, original: Outcome) -> set[str]:
-        found = set()
-        if original.is_escaped:
-            found.add("an address of the stack goes to memory: what it aims at is not compared")
-        if self.is_bottomless:
-            found.add(f"cases make more than {LONG_CASE} calls and are not compared to the end: bound what they count")
-        if self.false_domains:
-            found.add(f"a line of domains.txt is false in the memory of the state at {min(self.false_domains):#010x}")
-        limits = self.bench.bounds.results.get(self.name)
-        if limits is not None and not original.fault and not any(limits[0] <= value <= limits[1] for value in (original.result, signed(original.result))):
-            found.add(f"result {self.name} {limits[0]} {limits[1]} is false: the original gives another value")
-        for event in original.events:
-            if isinstance(event, Call):
-                found |= {told for word, low, high, told in self._limits_of(event.callee) if not _is_within(event.arguments, word, low, high)}
-        return found
+    def _compare_partly(self, case: Case, original: Outcome, cells: list[tuple[int, int]]) -> Verdict:
+        is_endless = original.fault == ENDLESS
+        self.endless_left -= is_endless
+        self.alike_left -= is_endless
+        ours = self.play_ours(case, 1 if is_endless else PATIENCE)
+        if original.is_wild and ours.fault == UNALIGNED:
+            return Verdict(case, original, None, None, "pointer to nothing", cells)
+        if not is_endless:
+            difference = undefined_difference(original, ours)
+        elif ours.fault == ENDLESS:
+            difference = endless_difference(original, ours, lambda is_ours, times: self._longer(case, is_ours, times))
+        else:
+            original = self.play(case, PATIENCE)
+            self._note_early(case, original)
+            if not original.fault:
+                return Verdict(case, original, ours, difference_of(original, ours, self.layout), None, cells)
+            difference = f"ours: {ours.fault or 'it returns'} where the original never ends"
+        return Verdict(case, original, ours, difference, None if difference else original.fault, cells)
 
-    def _limits_of(self, callee: int) -> list[tuple[int, int, int, str]]:
-        if callee not in self._called:
-            self._called[callee] = self._named_limits(self.placed.targets.get(callee, ""))
-        return self._called[callee]
-
-    def _named_limits(self, name: str) -> list[tuple[int, int, int, str]]:
-        unit, limits = self.bench.program.units.get(name), self.bench.bounds.parameters
-        if unit is None or not limits:
-            return []
-        prototype = unit.types.prototypes[name]
-        ranks = [rank for rank in lay_out(prototype).ranks if rank >= 0]
-        shift = len(set(ranks)) - len(prototype.names)
-        return [
-            (word, *limits[named], f"parameter {named} {limits[named][0]} {limits[named][1]} is false: {name} receives another value")
-            for word, rank in enumerate(ranks)
-            if rank >= shift and (named := prototype.names[rank - shift]) in limits
-        ]
-
-    @functools.cached_property
-    def _called(self) -> dict[int, list[tuple[int, int, int, str]]]:
-        return {}
+    def _longer(self, case: Case, is_ours: bool, times: int) -> Outcome:
+        if not is_ours:
+            return self.play(case, times)
+        self.setting.most_instructions = times * MOST_INSTRUCTIONS
+        try:
+            return self.play_ours(case, 1)
+        finally:
+            self.setting.most_instructions = MOST_INSTRUCTIONS
 
     def cells(self) -> list[tuple[int, int]]:
         found = [*self.original.reads, *(each for each in self.original.writes if each not in self.original.reads)]
-        return [each for each in found if self._is_cell(each[0])]
+        return [each for each in found if self.is_cell(each[0])]
 
-    def _is_cell(self, address: int) -> bool:
+    def is_cell(self, address: int) -> bool:
         is_ours = OURS <= address < OURS + LARGEST_PROGRAM
         return address < LAST_PAGE and not is_ours and not self.is_code(address)
 
@@ -372,7 +359,7 @@ class Subject:
         theirs, ours = _by_byte(self.original.late), _by_byte(self.ours.late)
         nothing: Counter[int] = Counter()
         for address, size in {**self.original.late, **self.ours.late}:
-            if not self._is_cell(address):
+            if not self.is_cell(address):
                 continue
             pairs = [(theirs.get(at, nothing), ours.get(at, nothing)) for at in range(address, address + size)]
             last = max(max(turns, default=0) for pair in pairs for turns in pair)

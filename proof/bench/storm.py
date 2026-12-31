@@ -10,7 +10,8 @@ from capstone import arm
 
 from bench.case import Call, Case, Cell
 from bench.inputs import MEMORY, MEMORY_END, Inputs
-from bench.machine import STOP
+from bench.machine import TOO_MANY_CALLS
+from bench.memory import STOP
 from bench.objects import POINTERS
 from bench.subject import Subject
 
@@ -101,7 +102,7 @@ def stormy(reach: Reach, inputs: Inputs, calls: list[Call], cells: list[tuple[in
         if hit and rng.random() < 0.4:
             address, size = rng.choice(hit)
             value = inputs.constant() if rng.random() < 0.75 else rng.getrandbits(8 * size)
-            found[rank] = (reach.subject.admitted((address, value, size)),)
+            found[rank] = (reach.subject.repairs.admitted((address, value, size)),)
     return found
 
 
@@ -183,12 +184,15 @@ class Strict:
     def _try(self, visit: Visit, trials: Trials) -> None:
         address, held, size = visit.cell
         trials.tried += 1
-        changed = self.subject.admitted((address, self._value(trials.tried, held, size), size))
+        changed = self.subject.repairs.admitted((address, self._value(trials.tried, held, size), size))
         if changed[1] == held:
             return
         case = replace(visit.case, storm={visit.rank: (changed,)})
         self.played += 1
         verdict = self.subject.compare(case)
+        if verdict.discarded == TOO_MANY_CALLS and trials.valid < LEAST_VALID:
+            case = replace(case, is_long=True)
+            verdict = self.subject.compare(case)
         if verdict.discarded:
             return
         trials.valid += 1

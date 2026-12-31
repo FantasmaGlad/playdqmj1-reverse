@@ -6,6 +6,7 @@ from dataclasses import replace
 from tests.needs import bench_only
 
 try:
+    from bench.above import ABOVE
     from bench.search import Search
     from tests.sample import Sample
 except ModuleNotFoundError:
@@ -194,11 +195,23 @@ class OutcomesOfOurs(unittest.TestCase):
         subject = self.sample.judge().subject("plain", "simulated")
         never = [goal for goal in subject.mine.whole.goals if " ".join(subject.mine.told(goal)) != " ".join(line.split()[3:])]
         others = [" ".join((*line.split()[:3], *subject.mine.told(goal))) for goal in never]
-        causes = []
-        for other in others:
+        causes, raised = [], []
+        for goal, other in zip(never, others, strict=True):
             self.excuse(line, other)
-            causes += [each.partition(" is justified and ")[2] for each in self.reasons()]
+            told = raised if goal[2].startswith(ABOVE) else causes
+            told += [each.partition(" is justified and ")[2] for each in self.reasons()]
         self.assertEqual(sorted(causes), ["follows from the other lines"] + ["is seen"] * 2)
+        self.assertEqual(sorted(raised), ["follows from the other lines", "is seen"])
+
+    def test_a_lost_bit_follows_from_the_side_that_it_needs(self) -> None:
+        mine = self.sample.judge().subject("plain", "simulated").mine
+        test = next(goal[1] for goal in mine.whole.goals if goal[2] == f"{ABOVE}1")
+        reader = min(at for at, lasts in mine.whole.feeds.items() if test in lasts)
+        kept = {}
+        for side in ("taken", "passed"):
+            goals = mine.walk(frozenset({("ours", reader, side, test)})).goals
+            kept[side] = {goal[2] for goal in goals if goal[1] == test and goal[2].startswith(ABOVE)}
+        self.assertEqual(sorted(map(sorted, kept.values())), [[f"{ABOVE}0"], [f"{ABOVE}1"]])
 
     def test_a_table_is_read_no_further_than_its_end(self) -> None:
         self.sample.ours(PLAIN % (MASKED, "\tif (alone(v < 0 ? 0 : v > 2 ? 2 : v) == 5)\n\t\treturn 0;\n"))

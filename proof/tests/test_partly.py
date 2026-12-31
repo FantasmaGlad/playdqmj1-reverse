@@ -9,7 +9,7 @@ from tests.needs import bench_only
 try:
     from bench.judge import Plan, Report
     from bench.search import Budget, Kept, Search
-    from tests.sample import VARIABLE, Sample
+    from tests.sample import VARIABLE, Limits, Sample
 except ModuleNotFoundError:
     VARIABLE, Sample = 0, None
 
@@ -99,12 +99,30 @@ turns:
 2:  mov r0, #1
     bx lr
     .ltorg
+.type counts, %function
+counts:
+    ldr r1, =variable
+    ldr r2, [r1]
+    cmp r2, #5
+    movne r3, #3
+    bne 2f
+    ldr r3, =70000
+1:  ldr r2, [r1, #4]
+    add r2, r2, #1
+    str r2, [r1, #4]
+    subs r3, r3, #1
+    bne 1b
+    mov r3, #7
+2:  str r3, [r1, #12]
+    mov r0, #1
+    bx lr
+    .ltorg
 .set variable, {VARIABLE:#x}
 """
 FLOWS = {
     "picks": {}, "never": {}, "plain": {},
     **{name: {"arguments": ["r0"]} for name in ("use", "opens", "fill", "keeps", "calls")},
-    "turns": {},
+    "turns": {}, "counts": {},
 }
 HEAD = "extern volatile int variable[8];\nvoid use(int v);\n"
 PICKS = HEAD + "void picks(void);\nvoid picks(void)\n{{\n\tvolatile int v[2];\n\n\tif (variable[0])\n\t\tv[0] = 7;\n\telse {{\n{empty}\t}}\n\tvariable[1] = v[0]{after};\n}}\n"
@@ -112,6 +130,9 @@ STEPS = ("\t\tvariable[2] = 3;\n", "\t\tuse(9);\n", "\t\tvariable[3] = 4;\n")
 CALLS = "extern int variable[8];\nvoid keeps(int v);\nint calls(int v);\nint calls(int v)\n{\n\tkeeps(v%s);\n%s\t__asm__ volatile(\"\" ::: \"r5\", \"r6\");\n\treturn v;\n}\n"
 TURNS = "extern volatile int variable[8];\nint turns(void);\nint turns(void)\n{\n\tif (variable[0] == 5) {\n%s\t}\n\treturn 1;\n}\n"
 LOOP = "\t\tvariable[2] = 6;\n\t\tfor (;;)\n\t\t\tvariable[1]++;\n"
+COUNTS = "extern volatile int variable[8];\nint counts(void);\nint counts(void)\n{\n\tint k = 3;\n\n\tif (variable[0] == 5) {\n%s\t\tk = 7;\n\t}\n\tvariable[3] = k;\n\treturn 1;\n}\n"
+HANGS = "\t\tint n = variable[1];\n\n\t\tfor (;;)\n\t\t\tvariable[1] = ++n;\n"
+ENDS = "\t\tfor (int i = 70000; i; i--)\n\t\t\tvariable[1]++;\n"
 
 
 @bench_only
@@ -225,6 +246,31 @@ class Partly(unittest.TestCase):
                 subject = self.sample.judge().subject("turns", "simulated")
                 case = replace(Search(subject, 1).inputs.fresh(), memory=((VARIABLE, 5, 4),))
                 self.assertIsNotNone(subject.compare(case).difference)
+
+
+@bench_only
+class LongLoops(unittest.TestCase):
+    setUp = Partly.setUp
+
+    def check(self, loop: str, mode: str, verdict: str) -> None:
+        self.sample.ours(COUNTS % loop)
+        report = self.sample.trial("counts", mode, 600, limits=Limits(1 if loop == HANGS else None)).report
+        self.assertEqual(report.verdict, verdict, report.reasons)
+        self.assertEqual(report.endless, [])
+
+    def test_ours_never_ends_and_callees_are_simulated(self) -> None:
+        self.check(HANGS, "simulated", "DIVERGES")
+
+    def test_ours_never_ends_and_cells_change(self) -> None:
+        self.check(HANGS, "strict", "DIVERGES")
+
+    def test_ours_never_ends_and_callees_are_real(self) -> None:
+        self.check(HANGS, "real", "DIVERGES")
+
+    def test_ours_ends_as_the_original(self) -> None:
+        for mode in ("simulated", "strict", "real"):
+            with self.subTest(mode=mode):
+                self.check(ENDS, mode, "equal")
 
 
 if __name__ == "__main__":

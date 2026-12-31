@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 import tempfile
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from unittest import TestCase
@@ -45,6 +47,19 @@ FLOW: dict[str, Any] = {
     "result_high": [], "result_high_read": "no", "jumps": [], "unreached": [],
 }
 BRANCH_AND_LINK = 0xEB
+PLACE = re.compile(r"\s*\.word\s+([\w.]+)$")
+SET = re.compile(r"^\.set (\w+), (\w+)$", re.MULTILINE)
+NOTED = re.compile(r"\s*\.(global|file|ident|cpu|arch|fpu|eabi_attribute|text|syntax|arm|section)\b")
+
+
+@dataclass(frozen=True)
+class Limits:
+    seeds: int | None = None
+    seconds: float = 100.0
+    most: int | None = None
+
+
+USUAL = Limits()
 
 
 class Sample:
@@ -69,6 +84,7 @@ class Sample:
         subprocess.run([COMPILER, "-c", str(source), "-o", str(made)], check=True, capture_output=True)
         elf = read_elf("original.o", made.read_bytes())
         section = elf.section(".text")
+        self.objects = [(symbol.value, symbol.size) for symbol in elf.symbols if symbol.kind == 1]
         assert section is not None and not section.relocations
         starts = sorted((symbol.value & ~1, symbol.name) for symbol in elf.symbols if symbol.kind == 2)
         ends = [*(start for start, _ in starts[1:]), section.size]
@@ -100,6 +116,20 @@ class Sample:
         memory = bytearray(0x400000)
         memory[: len(content)] = content
         self.state = State("sample", ("arm9", "arm9-itcm"), ((MAIN, bytes(memory)), (ITCM, bytes(0x8000)), (DTCM, bytes(0x4000))))
+
+    def compiled(self, text: str, flows: dict[str, dict[str, Any]], extra: str = "") -> None:
+        source, made = self.root / "first.c", self.root / "first.s"
+        source.write_text(TYPES + text)
+        flags = [each for each in FLAGS.split() if each not in ("-ffunction-sections", "-Iinclude") and not each.startswith("-fno-inline")]
+        subprocess.run([COMPILER, *flags, "-Os", "-w", "-S", str(source), "-o", str(made)], check=True, capture_output=True)
+        lines = [line for line in made.read_text().splitlines() if not NOTED.match(line)]
+        named, held = ({line.split()[1].rstrip(",") for line in lines if kind in line} for kind in ("%function", "%object"))
+        lines = [f"\t.word\t{BASE:#x} + {word[1]} - .Lbegin" if (word := PLACE.match(line)) and word[1] in held else line for line in lines]
+        text = "\n".join([".Lbegin:", *lines, extra])
+        _, spans = self._assembled(text)
+        held = {name: [{"address": at - low, "size": size} for at, size in self.objects if low <= at < high] for name, (low, high) in spans.items()}
+        data = {name: int(value, 0) for name, value in SET.findall(extra)}
+        self.original(text, {name: {"unreached": held.get(name, [])} | flows.get(name, {}) for name in named}, data)
 
     @staticmethod
     def _placed(value: Any, start: int) -> Any:
@@ -145,10 +175,12 @@ class Sample:
     def judge(self) -> Judge:
         return Judge(self.bench(), self.state)
 
-    def trial(self, name: str, mode: str = "simulated", cases: int = 1500, stops: Sequence[str] = ()) -> Trial:
+    def trial(
+        self, name: str, mode: str = "simulated", cases: int = 1500, stops: Sequence[str] = (), limits: Limits = USUAL,
+    ) -> Trial:
         plan = PLANS[mode]
-        budget = Budget(cases, 100.0, plan.budget.work, plan.budget.most)
-        return self.judge().try_out(name, mode, Plan(plan.seeds, budget, min(cases, 500 if mode == REAL else cases)), tuple(stops))
+        budget = Budget(cases, limits.seconds, plan.budget.work, plan.budget.most if limits.most is None else limits.most)
+        return self.judge().try_out(name, mode, Plan(plan.seeds[: limits.seeds], budget, min(cases, 500 if mode == REAL else cases)), tuple(stops))
 
     def verdict(self, name: str, mode: str = "simulated", cases: int = 1500) -> str:
         return self.trial(name, mode, cases).report.verdict

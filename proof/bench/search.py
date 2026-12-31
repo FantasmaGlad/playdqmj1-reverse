@@ -14,13 +14,13 @@ from bench.received import Received
 from bench.storm import Reach, stormy
 from bench.subject import EVERY, Subject
 
-MOST_DIFFERENCES = 3
+MOST_DIFFERENCES, FURTHER = 3, 8
 TRIES_PER_CASE = 50
 WALKING = 0.4
 LIGHT, HEAVY = 12, 1_000
 OFTEN, RARELY = 0.1, 0.01
 MOST_CELLS = 1_000
-UNSTABLE = "unstable"
+UNSTABLE, CUT_SHORT = "unstable", "compared in part"
 AIMED_AT = (0.25, 0.6, 0.95)
 LIGHTENED_AT = (50, 400, 2_000)
 
@@ -76,7 +76,17 @@ class Search:
     @property
     def is_lacking(self) -> bool:
         subject, seen = self.subject, self.subject.coverage.seen | self.subject.glimpsed.seen
-        return not subject.goals.outcomes | subject.sought <= seen or not subject.mine.unread(seen) <= subject.left_out
+        return not subject.goals.outcomes | subject.sought <= seen or self.is_unread
+
+    @property
+    def is_unread(self) -> bool:
+        return not self.subject.mine.unread(self.subject.coverage.seen | self.subject.glimpsed.seen) <= self.subject.left_out
+
+    def _goes_on(self, budget: Budget) -> bool:
+        valid = self.found.valid
+        if valid < budget.cases or valid < budget.most and self.is_lacking:
+            return True
+        return valid < FURTHER * budget.cases and self.is_unread
 
     @property
     def is_late(self) -> bool:
@@ -87,9 +97,9 @@ class Search:
         self.end = started + budget.seconds
         aims = [*(round(budget.cases * share) for share in AIMED_AT), *range(2 * budget.cases, budget.most, 2 * budget.cases)]
         lightened = list(LIGHTENED_AT)
-        while not self.is_over and (found.valid < budget.cases or found.valid < budget.most and self.is_lacking):
+        while not self.is_over and self._goes_on(budget):
             if self.is_late or found.tried > TRIES_PER_CASE * max(budget.cases, budget.most):
-                found.is_cut_short = True
+                found.is_cut_short = found.valid < max(budget.cases, budget.most)
                 break
             if budget.work and self.subject.work - begun > budget.work:
                 break
@@ -147,6 +157,7 @@ class Search:
         if verdict.discarded:
             found.counts[f"discarded: {verdict.discarded}"] += 1
             if verdict.is_partial:
+                found.counts[CUT_SHORT] += 1
                 self._keep_partly(verdict, case)
             elif verdict.discarded == ENDLESS and self._guides():
                 found.pool.append(Kept(case, self._given(verdict), [], HEAVY, True))
@@ -226,16 +237,17 @@ class Search:
 
 
 def with_new_processors[Answer](subject: Subject, act: Callable[[], Answer]) -> Answer:
-    held, subject.pair = (subject.pair, subject.setting, subject.watch, subject.follow, subject.early, subject.counted), ()
+    held, subject.pair = (subject.pair, subject.setting, subject.watch, subject.follow, subject.early, subject.climbs, subject.counted), ()
     subject.counted, left = subject.confirmed, (subject.endless_left, subject.alike_left, subject.is_patient)
     subject.endless_left, subject.alike_left, subject.is_patient = EVERY, EVERY, True
+    subject.climbs = ()
     subject.renew()
     try:
         return act()
     finally:
         subject.retire()
         subject.endless_left, subject.alike_left, subject.is_patient = left
-        subject.pair, subject.setting, subject.watch, subject.follow, subject.early, subject.counted = held
+        subject.pair, subject.setting, subject.watch, subject.follow, subject.early, subject.climbs, subject.counted = held
         subject.original, subject.ours = subject.pair
 
 

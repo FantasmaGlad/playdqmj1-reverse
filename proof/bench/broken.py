@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 from bench.case import Call, Outcome
+from bench.comparison import LONG_CASE
 from bench.flags import signed
 from bench.layout import lay_out
-from bench.subject import LONG_CASE, Subject
+from bench.subject import Subject
 
 type Limit = tuple[int, int, int, str]
 

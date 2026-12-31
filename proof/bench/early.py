@@ -9,7 +9,7 @@ from bench.flags import holds
 from bench.machine import TOP, Processor
 from bench.watch import saved_registers
 
-ACCUMULATING = frozenset((arm.ARM_INS_SMLAL, arm.ARM_INS_UMLAL, arm.ARM_INS_SMLALBB))
+ACCUMULATING = frozenset((arm.ARM_INS_SMLAL, arm.ARM_INS_UMLAL, arm.ARM_INS_SMLALBB, arm.ARM_INS_SMLALBT, arm.ARM_INS_SMLALTB, arm.ARM_INS_SMLALTT))
 LOWERED = 4
 
 

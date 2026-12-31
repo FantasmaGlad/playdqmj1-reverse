@@ -8,6 +8,7 @@ from capstone import arm
 from unicorn import UC_HOOK_CODE, Uc
 from unicorn import arm_const as names
 
+from bench.above import Height
 from bench.case import Case
 from bench.decode import SIDES, TAKEN, Code, Impossible, Instruction
 from bench.flags import ZERO, Flags, Operand, Setter, holds, signed
@@ -52,7 +53,12 @@ class Coverage:
         return {at for start, size in self.blocks for at in range(start, start + size, step)}
 
 
-def goals_of(code: Code, flags: Flags, infeasible: frozenset[Impossible], fine: Mapping[int, Fine] = MappingProxyType({})) -> Goals:
+def _rises(flags: Flags, live: set[int], equalities: set[int], infeasible: frozenset[Impossible], above: Mapping[int, Height]) -> set[Seen]:
+    kept = (each for address, each in above.items() if address in live and (address in equalities or address not in flags.feeds))
+    return {("above", each.at, name) for each in kept for name in each.told if (each.at, name) not in infeasible}
+
+
+def goals_of(code: Code, flags: Flags, infeasible: frozenset[Impossible], fine: Mapping[int, Fine] = MappingProxyType({}), above: Mapping[int, Height] = MappingProxyType({})) -> Goals:
     live = code.reachable(infeasible)
     outcomes: set[Seen] = {("fine", address, name) for address, each in fine.items() if address in live for name in each.wanted.values()}
     for address, found in code.instructions.items():
@@ -63,6 +69,7 @@ def goals_of(code: Code, flags: Flags, infeasible: frozenset[Impossible], fine: 
             kept = (rank for rank in range(jump.cases) if (jump.first + 4 * rank, TAKEN) not in infeasible)
             outcomes |= {("case", address, rank) for rank in kept if address in live}
     equalities = {address for address in flags.equalities(code, infeasible) if address in live}
+    outcomes |= _rises(flags, live, equalities, infeasible, above)
     stores = {(address, rank) for address, words in code.stores().items() if address in live for rank in range(words)}
     return Goals(frozenset(outcomes), frozenset(live), frozenset(equalities), frozenset(stores))
 

@@ -4,6 +4,7 @@ from collections import Counter
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+from bench.above import ABOVE
 from bench.case import ENDLESS, UNDEFINED, Case
 from bench.decode import EQUAL as NEVER_EQUAL
 from bench.decode import TAKEN
@@ -22,6 +23,7 @@ from bench.watch import Coverage, Seen
 from bench.workbench import Bench
 
 EQUAL, SHORT, PARTIAL, DIVERGES = "equal", "SHORT", "PARTIAL", "DIVERGES"
+HIGHER = "above"
 CRASHED, PROTOTYPE = "CRASHED", "PROTOTYPE"
 SIMULATED, REAL, STRICT = "simulated", "real", "strict"
 MODES = (SIMULATED, STRICT, REAL)
@@ -170,7 +172,8 @@ class Judge:
             kind: [*seen_only_there(subject.goals, subject.wanted, coverage.seen), *_bytes_only_there(subject, coverage.seen)]
             for kind, coverage in together.kinds.items()
         }
-        report.undefined, report.endless = found.get(UNDEFINED, []), found.get(ENDLESS, [])
+        report.undefined = found.get(UNDEFINED, [])
+        report.endless = [each for each in found.get(ENDLESS, []) if each not in report.undefined]
         for coverage in together.kinds.values():
             confirmed.seen |= coverage.seen
             confirmed.blocks |= coverage.blocks
@@ -242,7 +245,8 @@ def holes_of(subject: Subject, mode: str, findings: list[Findings]) -> list[str]
     if mode == REAL:
         return reasons
     reasons += _doubtful_arguments(subject)
-    for _, address, side in sorted(goals.outcomes - seen)[:MOST_SHOWN]:
+    owed = frozenset(each for each in subject.owed(seen) if each[0] == HIGHER)
+    for _, address, side in sorted(goals.outcomes - seen | owed)[:MOST_SHOWN]:
         told = side if isinstance(side, str) else "taken" if side is True else "passed" if side is False else f"case {side}"
         reasons.append(f"never seen: {address:#010x} {told}")
     reasons += _holes_in_ours(subject)
@@ -273,7 +277,7 @@ def _holes_in_ours(subject: Subject) -> list[str]:
     reasons = _listed("what these do in ours is not followed", mine.puzzles)
     bytes_of_ours = {each.goal(at) for each in subject.loose for at in range(each.low, each.high)}
     read = _read_of(subject, seen)
-    deep = {("ours", at, ON_STACK, 0) for at in mine.values.unsure}
+    deep = {("ours", at, ON_STACK, 0) for at in mine.values.unsure} | mine.lent()
     for mark, place, outcome in sorted(subject.lines):
         goals = subject.excused.get((place, outcome), frozenset())
         others = frozenset().union(*(each for line, each in subject.excused.items() if line != (place, outcome)))
@@ -295,6 +299,8 @@ def _holes_in_ours(subject: Subject) -> list[str]:
 def _never_seen(subject: Subject) -> list[str]:
     seen, mine, given = subject.confirmed.seen, subject.mine, f"ours {subject.name}"
     missing = subject.wanted - seen | {("ours", at, ON_STACK, 0) for at in moving(seen)} - subject.left_out
+    missing |= {each for each in subject.owed(seen) if each[0] == "ours"}
+    missing -= mine.behind(missing)
     met = {address for _, address, _, _ in seen & mine.whole.goals}
     reasons, told, left = [], frozenset(), missing
     for goal in sorted(missing, key=lambda goal: (goal[1] not in met, goal)):
@@ -344,8 +350,8 @@ def is_reached(subject: Subject, address: int, outcome: str) -> bool:
     seen = subject.confirmed.seen
     if outcome == NEVER_EQUAL:
         return ("near", address, 0) in seen
-    if outcome.startswith(BIT):
-        return ("fine", address, outcome) in seen
+    if outcome.startswith((BIT, ABOVE)):
+        return ("fine", address, outcome) in seen or (HIGHER, address, outcome) in seen
     if ("outcome", address, outcome == TAKEN) in seen:
         return True
     return outcome == TAKEN and any(("case", *each) in seen for each in _case_at(subject, address))
@@ -359,6 +365,8 @@ def is_meaningful(subject: Subject, address: int, outcome: str) -> bool:
         return address in subject.flags.feeds
     if outcome.startswith(BIT):
         return address in subject.fine
+    if outcome.startswith(ABOVE):
+        return address in subject.above and outcome in {name for name, _, _ in subject.above[address].names}
     return found.is_conditional or outcome == TAKEN and bool(_case_at(subject, address))
 
 

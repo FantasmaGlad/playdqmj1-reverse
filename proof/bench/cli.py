@@ -96,6 +96,7 @@ def _line(report: dict[str, Any]) -> str:
     head = f"{report['name']:28} {report['mode']:9} {report['verdict']:9}"
     if report["mode"] == "mutants":
         told = f"{report['planted']} planted, {report['refused']} refused, {report['equivalent']} equivalent of {report['sites']} places"
+        told += f"; every fault of a form: {', '.join(f'{count} {name}' for name, count in report['each'].items() if count)}" if report["each"]["places"] else ""
         told += f", {report['note']}" if report.get("note") else ""
     else:
         extra = " ".join(f"{name}={count}" for name, count in report["counts"].items())

@@ -3,7 +3,7 @@ from __future__ import annotations
 import random
 import re
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from bench.errors import Refused
 
@@ -39,6 +39,9 @@ class Token:
     end: int
 
 
+type Edit = tuple[int, int, str]
+
+
 @dataclass(frozen=True)
 class Fault:
     function: str
@@ -48,9 +51,31 @@ class Fault:
     line: int
     shown: str
     path: str = ""
+    also: tuple[Edit, ...] = ()
+    is_width: bool = False
+    others: tuple[str, ...] = ()
+    away: tuple[tuple[str, Edit], ...] = ()
+    restored: tuple[tuple[str, Edit], ...] = ()
+
+    @property
+    def edits(self) -> tuple[str, tuple[Edit, ...]]:
+        return self.path, tuple(sorted(((self.start, self.end, self.text), *self.also)))
+
+    @property
+    def places(self) -> tuple[tuple[str, Edit], ...]:
+        return *((self.path, each) for each in self.edits[1]), *self.away
+
+    def turned(self) -> Iterator[Fault]:
+        for text in self.others:
+            also, away = (tuple((*each[:-1], text) if each[-1] == self.text else each for each in edits) for edits in (self.also, (each for _, each in self.away)))
+            paths = (path for path, _ in self.away)
+            shown = self.shown.removesuffix(f"becomes {self.text or 'nothing'}") + f"becomes {text}"
+            yield replace(self, text=text, also=also, away=tuple(zip(paths, away, strict=True)), others=(), shown=shown)
 
     def planted(self, source: str) -> str:
-        return source[: self.start] + self.text + source[self.end :]
+        for start, end, text in reversed(self.edits[1]):
+            source = source[:start] + text + source[end:]
+        return source
 
 
 def tokens_of(source: str) -> list[Token]:

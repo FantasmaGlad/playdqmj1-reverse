@@ -119,7 +119,10 @@ class Search:
 
     def aim(self) -> None:
         for side in sides_of(self.subject):
+            side.arm()
             Aim(self, side).run()
+        if any(final.is_armed for final in self.subject.finals):
+            self.subject.renew()
 
     def step(self) -> None:
         pool, rng, draw = self.found.pool, self.rng, self.rng.random()
@@ -237,17 +240,17 @@ class Search:
 
 
 def with_new_processors[Answer](subject: Subject, act: Callable[[], Answer]) -> Answer:
-    held, subject.pair = (subject.pair, subject.setting, subject.watch, subject.follow, subject.early, subject.climbs, subject.counted), ()
+    held, subject.pair = (subject.pair, subject.setting, subject.watch, subject.follow, subject.early, subject.climbs, subject.finals, subject.rows, subject.counted), ()
     subject.counted, left = subject.confirmed, (subject.endless_left, subject.alike_left, subject.is_patient)
     subject.endless_left, subject.alike_left, subject.is_patient = EVERY, EVERY, True
-    subject.climbs = ()
+    subject.climbs = subject.finals = subject.rows = ()
     subject.renew()
     try:
         return act()
     finally:
         subject.retire()
         subject.endless_left, subject.alike_left, subject.is_patient = left
-        subject.pair, subject.setting, subject.watch, subject.follow, subject.early, subject.climbs, subject.counted = held
+        subject.pair, subject.setting, subject.watch, subject.follow, subject.early, subject.climbs, subject.finals, subject.rows, subject.counted = held
         subject.original, subject.ours = subject.pair
 
 

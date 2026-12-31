@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import unittest
+from collections import Counter
 
 from tests.shares import PROOF, SHARES, is_in, names_in_the_folder, refusal_of
 
@@ -16,6 +17,9 @@ class Shares(unittest.TestCase):
         for name in names:
             with self.subTest(name=name):
                 self.assertEqual(sum(is_in(name, share) for share in SHARES), 1)
+
+    def test_no_test_is_loaded_twice(self) -> None:
+        self.assertEqual([name for name, count in Counter(names_in_the_folder()).items() if count > 1], [])
 
     def test_each_line_of_a_share_holds_a_test(self) -> None:
         names = names_in_the_folder()

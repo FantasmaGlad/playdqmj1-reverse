@@ -1,46 +1,54 @@
 from __future__ import annotations
 
+import functools
 import hashlib
 import random
 import time
-from collections.abc import Iterator, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Collection, Iterator, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from capstone import arm
 
-from bench.elf import read_elf
+from bench.chosen import ALIKE, MOST_EACH, NOT_C, OPEN, SAME, Chosen, Planted, chosen_from
+from bench.cuts import Closing, Compiled, Cuts
 from bench.errors import Refused
 from bench.files import read_text
+from bench.joint import REFUSED, SURVIVED, Play
 from bench.judge import EQUAL, PARTIAL, SHORT, Judge
 from bench.ours import Ours
+from bench.parsed import File, file_of
 from bench.plans import FAULTS_JUDGED, FAULTS_SEED, faults_row, ground_of
 from bench.program import Unit
 from bench.prove import WAITING
 from bench.results import MUTANTS, Results
 from bench.search import Budget, Search, again
 from bench.session import Session
-from bench.source import Fault, bodies_of, faults_in, tokens_of
+from bench.source import Edit, Fault, faults_in
 from bench.storm import Strict
 from bench.subject import Subject
-from bench.tree import LARGEST_SOURCE, Built
+from bench.systematic import Systematic
+from bench.tree import LARGEST_SOURCE
 from bench.workers import LATE, STOPPED, each_apart
 
-QUIET = ("-w",)
 EMPTY = frozenset((arm.ARM_INS_MOV, arm.ARM_INS_MVN, arm.ARM_INS_BX, arm.ARM_INS_NOP))
 SHOWN = 16
 SEED = 7
 SIMULATED_BUDGET, REAL_BUDGET = Budget(20_000, 60.0), Budget(1_000, 40.0, 4_000_000)
 STRICT_SECONDS = 40.0
-REFUSED, SURVIVED, EXCUSED, SAME, NOT_C = "refused", "survived", "excused", "same code", "does not compile"
+EXCUSED = "excused"
 
 
-@dataclass(frozen=True)
-class Planted:
-    name: str
-    rank: int
-    fault: Fault
+@dataclass
+class Tally:
+    counts: dict[str, int] = field(default_factory=lambda: dict.fromkeys((REFUSED, SURVIVED, EXCUSED, SAME, NOT_C), 0))
+    lost: list[str] = field(default_factory=list)
+    met: set[str] = field(default_factory=set)
+
+
+class Late(Exception):
+    pass
 
 
 def _judged(counts: dict[str, int]) -> int:
@@ -51,41 +59,63 @@ class Mutants:
     def __init__(self, session: Session) -> None:
         self.session, self.results = session, Results(session.bench)
         self.count, self.seed = session.choice.count, session.choice.seed or FAULTS_SEED
+        self.read: dict[Path, File] = {}
+        self.compiled = Compiled(session, self._is_foreign)
 
     def plan(self, name: str) -> dict[str, Any]:
         return faults_row(self.session, name, self.count, self.seed)
 
-    def faults(self, name: str) -> tuple[list[Fault], list[str]]:
-        unit, tree = self.session.bench.program.unit(name), self.session.tree
+    def _own(self, name: str) -> set[str]:
+        unit = self.session.bench.program.unit(name)
         own = {name, *(helper.split(".")[0] for helper in unit.closure(name).helpers)}
-        left, rng = own | unit.types.dwarf.inlined_in(own), random.Random(f"{self.seed} {name}")
-        found: list[Fault] = []
+        return own | unit.types.dwarf.inlined_in(own)
+
+    def _files(self, name: str) -> Iterator[File]:
+        unit, tree = self.session.bench.program.unit(name), self.session.tree
         for path in dict.fromkeys((unit.source, *tree.needs(unit.source))):
-            text = read_text(tree.root / path, LARGEST_SOURCE)
-            here = left & bodies_of(tokens_of(text)).keys()
-            found += faults_in(text, frozenset(here), rng, str(path)) if here else []
+            if path not in self.read:
+                self.read[path] = file_of(str(path), read_text(tree.root / path, LARGEST_SOURCE))
+            yield self.read[path]
+
+    def _is_foreign(self, name: str, path: str, line: int) -> bool:
+        own = self._own(name)
+        at = [(each in own, file.lines_of(*span)) for file in self._files(name) if file.path == path for each, span in file.bodies.items()]
+        return any(line in lines for _, lines in at) and not any(is_own and line in lines for is_own, lines in at)
+
+    def faults(self, name: str) -> tuple[list[Fault], list[str]]:
+        left, rng = self._own(name), random.Random(f"{self.seed} {name}")
+        source = str(self.session.bench.program.unit(name).source)
+        found: list[Fault] = []
+        for file in self._files(name):
+            here = left & file.bodies.keys()
+            found += faults_in(file.text, frozenset(here), rng, file.path) if here else []
             left -= here
             if not left:
                 break
-        if any(each.path != str(unit.source) for each in found):
+        if any(each.path != source for each in found):
             rng.shuffle(found)
         return found, sorted(left)
 
-    def judge(self, planted: Planted) -> str:
-        bench, fault = self.session.bench, planted.fault
-        unit = bench.program.unit(planted.name)
-        source = read_text(self.session.tree.root / fault.path, LARGEST_SOURCE)
+    def each(self, name: str) -> Systematic:
+        return Systematic(list(self._files(name)), self._own(name), name, random.Random(f"each {self.seed} {name}"))
+
+    def changed(self, planted: Planted) -> Unit | None:
         try:
-            content, text = self.session.tree.compile_changed(unit.source, Path(fault.path), fault.planted(source), QUIET)
+            return self.compiled.unit(planted.name, (place for each in planted.faults for place in each.places), True)
         except Refused:
-            return NOT_C
-        changed = Unit(Built(unit.source, read_elf(str(unit.source), content), lambda: text), bench.symbols)
-        if planted.name not in changed.elf.functions:
+            return None
+
+    def judge(self, planted: Planted) -> str:
+        unit, changed = self.session.bench.program.unit(planted.name), self.changed(planted)
+        if changed is None:
             return NOT_C
         if changed.closure(planted.name).fingerprint == unit.closure(planted.name).fingerprint:
             return SAME
         answer = self._tried(self.session.judge(planted.name), planted.name, changed)
         return f"{SURVIVED} {changed.closure(planted.name).fingerprint[:SHOWN]}" if answer == SURVIVED else answer
+
+    def sorted_out(self, planted: Planted) -> str:
+        return self.compiled.sorted_out(planted)
 
     @staticmethod
     def _tried(judge: Judge, name: str, changed: Unit) -> str:
@@ -93,10 +123,14 @@ class Mutants:
         found = Search(subject, SEED, stop_at_first=True).run(SIMULATED_BUDGET)
         if found.differences:
             return REFUSED
-        strict = Strict(subject, [kept.case for kept in found.pool], SEED, again)
+        cases = [kept.case for kept in found.pool]
+        strict = Strict(subject, cases, SEED, again)
         strict.run(STRICT_SECONDS)
-        if strict.found.keys() - judge.bench.bounds.strict.get(name, set()):
-            return REFUSED
+        apart = strict.found.keys() - judge.bench.bounds.strict.get(name, set())
+        if apart:
+            sound = Strict(Subject(judge.bench, name, judge.state, False), cases, SEED, again)
+            if sound.run(STRICT_SECONDS, apart) and apart - sound.found.keys():
+                return REFUSED
         real = Subject(judge.bench, name, judge.state, True, changed)
         return REFUSED if Search(real, SEED, stop_at_first=True).run(REAL_BUDGET).differences else SURVIVED
 
@@ -107,42 +141,77 @@ class Mutants:
             yield held | {"held": True} if held is not None else self._campaign(name, end)
 
     def _campaign(self, name: str, end: float) -> dict[str, Any]:
-        (faults, unread), bench = self.faults(name), self.session.bench
-        drawn = hashlib.sha256(repr((faults, ground_of(self.session, name))).encode()).hexdigest()
+        (faults, unread), systematic, bench = self.faults(name), self.each(name), self.session.bench
+        each = systematic.faults()
+        drawn = hashlib.sha256(repr((faults, each, ground_of(self.session, name))).encode()).hexdigest()
         known = {} if self.session.choice.fresh else self.results.answers(name, drawn)
         self.session.state(bench.symbols.by_name[name].module)
-        counts = {REFUSED: 0, SURVIVED: 0, EXCUSED: 0, SAME: 0, NOT_C: 0}
-        lost: list[str] = []
-        excuses, met = bench.bounds.mutants.get(name, set()), set()
-        at = 0
-        while at < len(faults) and _judged(counts) < self.count:
-            width = self.count - _judged(counts)
-            batch = [Planted(name, rank, fault) for rank, fault in enumerate(faults[at : at + width], at)]
-            at += width
-            causes = self._answered(name, drawn, known, [each for each in batch if each.rank not in known], end)
-            late = next((each for each in (STOPPED, LATE) if each in causes.values()), None)
-            if late is not None:
-                return self._report(name, counts, [], len(faults)) | {"verdict": WAITING, "reasons": [late]}
-            for planted in batch:
-                answer = known.get(planted.rank)
-                if answer is None:
-                    lost.append(f"{planted.fault.path}:{planted.fault.line}: {planted.fault.shown}: crashed, {causes[planted.rank]}")
-                    continue
-                kind, _, mark = answer.partition(" ")
-                if kind != SURVIVED:
-                    counts[answer] += 1
-                    continue
-                met.add(mark)
-                counts[EXCUSED if mark in excuses else SURVIVED] += 1
-                if mark not in excuses:
-                    lost.append(f"mutant {name} {mark}, {planted.fault.path}:{planted.fault.line}: {planted.fault.shown}")
-        report = self._report(name, counts, lost, len(faults), sorted(excuses - met)) | {"justified": len(excuses & met)}
+        excuses, some, whole = bench.bounds.mutants.get(name, set()), Tally(), Tally()
+        play = functools.partial(self._answered, name, drawn, known, end)
+        try:
+            self._draw(name, faults, known, some, play)
+            drawn_too = {faults[rank].edits for rank in known if rank < len(faults)}
+            chosen = self._chosen(name, each, len(faults), known, play, drawn_too)
+            self._count(chosen.planted, known, play(self.judge, chosen.planted), whole)
+            cuts = Cuts(name, self.compiled, self.judge, play, known)
+            cuts.run([*self._places(name, each, len(faults), ())], chosen, len(each), Closing(self.compiled, name, systematic.files, systematic.wider))
+            self._name(name, cuts, whole)
+        except Late as late:
+            return self._report(name, some, whole, Chosen(), len(faults)) | {"verdict": WAITING, "reasons": [str(late)]}
+        whole.lost += [f"{_place(each)}: crashed, {cause}" for each, cause in chosen.crashed]
+        report = self._report(name, some, whole, chosen, len(faults), sorted(excuses - some.met - whole.met))
+        report["sites"] += cuts.more
+        report["justified"] = len(excuses & (some.met | whole.met))
         if unread:
             report["reasons"].append(f"no fault is planted in {', '.join(unread)}: its body is in no file of the object")
             report["verdict"] = PARTIAL
-        if not _judged(counts) and not report["reasons"]:
+        if not _judged(some.counts) and not _judged(whole.counts) and not report["reasons"]:
             report |= self._without_fault(name, report["sites"])
         return self.results.keep(name, MUTANTS, self.plan(name), report)
+
+    def _draw(self, name: str, faults: list[Fault], known: dict[int, str], some: Tally, play: Play) -> None:
+        at = 0
+        while at < len(faults) and _judged(some.counts) < self.count:
+            width = self.count - _judged(some.counts)
+            batch = [Planted(name, rank, fault) for rank, fault in enumerate(faults[at : at + width], at)]
+            at += width
+            self._count(batch, known, play(self.judge, batch), some)
+
+    @staticmethod
+    def _places(name: str, each: list[Fault], first: int, met: Collection[tuple[str, tuple[Edit, ...]]]) -> list[Planted]:
+        return [Planted(name, rank, fault) for rank, fault in enumerate(each, first) if fault.is_width or fault.edits not in met]
+
+    def _chosen(self, name: str, each: list[Fault], first: int, known: dict[int, str], play: Play, met: Collection[tuple[str, tuple[Edit, ...]]]) -> Chosen:
+        places = self._places(name, each, first, met)
+        causes = play(self.sorted_out, places)
+        found = chosen_from(places, known, causes, len(each), random.Random(f"most {self.seed} {name}"))
+        found.places, found.spared[ALIKE] = len(each), found.spared[ALIKE] + len(each) - len(places)
+        return found
+
+    def _count(self, batch: list[Planted], known: dict[int, str], causes: dict[int, str], tally: Tally) -> None:
+        for planted in batch:
+            answer = known.get(planted.rank)
+            if answer is None:
+                tally.lost.append(f"{_place(planted)}: crashed, {causes[planted.rank]}")
+                continue
+            kind, _, mark = answer.partition(" ")
+            if kind != SURVIVED:
+                tally.counts[answer] += 1
+            elif not planted.fault.is_width:
+                self._survive(planted.name, mark, _place(planted), tally)
+
+    def _survive(self, name: str, mark: str, place: str, tally: Tally) -> None:
+        is_excused = mark in self.session.bench.bounds.mutants.get(name, set())
+        tally.met.add(mark)
+        tally.counts[EXCUSED if is_excused else SURVIVED] += 1
+        if not is_excused:
+            tally.lost.append(f"mutant {name} {mark}, {place}")
+
+    def _name(self, name: str, cuts: Cuts, tally: Tally) -> None:
+        for mark, place in cuts.named:
+            self._survive(name, mark, place, tally)
+        tally.counts[SAME] += cuts.proved
+        tally.lost += [f"widths together: crashed, {cause}" for cause in cuts.crashed]
 
     def _without_fault(self, name: str, sites: int) -> dict[str, Any]:
         raws = [found.raw for found in Ours(self.session.bench.program.place(name)).instructions.values()]
@@ -152,21 +221,29 @@ class Mutants:
             return {"note": told}
         return {"verdict": SHORT, "reasons": [told]}
 
-    def _answered(self, name: str, drawn: str, known: dict[int, str], batch: list[Planted], end: float) -> dict[int, str]:
-        causes = {}
-        for planted, answer, cause in each_apart(self.judge, batch, self.session.choice.jobs, end - time.monotonic()):
+    def _answered(
+        self, name: str, drawn: str, known: dict[int, str], end: float, work: Callable[[Planted], str], batch: list[Planted]
+    ) -> dict[int, str]:
+        causes, left = {}, [each for each in batch if each.rank not in known]
+        for planted, answer, cause in each_apart(work, left, self.session.choice.jobs, end - time.monotonic()):
             if answer is None:
                 causes[planted.rank] = cause
             else:
                 known[planted.rank] = answer
         self.results.keep_answers(name, drawn, known)
+        late = next((each for each in (STOPPED, LATE) if each in causes.values()), None)
+        if late is not None:
+            raise Late(late)
         return causes
 
-    def _report(self, name: str, counts: dict[str, int], lost: list[str], sites: int, idle: Sequence[str] = ()) -> dict[str, Any]:
+    def _report(self, name: str, some: Tally, whole: Tally, chosen: Chosen, sites: int, idle: Sequence[str] = ()) -> dict[str, Any]:
         module, address = self.session.bench.symbols.by_name[name].place
-        judged, played = _judged(counts), sum(counts.values())
-        reasons = [f"survived: {each}" for each in lost]
+        counts = {kind: some.counts[kind] + whole.counts[kind] for kind in some.counts}
+        judged, played = _judged(some.counts), sum(some.counts.values())
+        reasons = [f"survived: {each}" for each in dict.fromkeys((*some.lost, *whole.lost))]
         reasons += [f"mutant {name} {mark} is justified and excuses no survivor" for mark in idle]
+        if chosen.unplanted:
+            reasons.append(f"{chosen.unplanted} faults of a width are not planted, {MOST_EACH} at most")
         if judged < FAULTS_JUDGED and played < sites:
             reasons.append(f"{judged} faults judged, {FAULTS_JUDGED} needed, or every one of the {sites} places")
         return {
@@ -175,14 +252,17 @@ class Mutants:
             "address": f"{address:#010x}",
             "mode": MUTANTS,
             "verdict": PARTIAL if reasons else EQUAL,
-            "planted": judged + counts[SAME],
+            "planted": _judged(counts) + counts[SAME],
             "refused": counts[REFUSED],
             "equivalent": counts[SAME] + counts[EXCUSED],
             "justified": 0,
             "not_compiled": counts[NOT_C],
-            "sites": sites - counts[NOT_C],
+            "sites": sites + len(chosen.planted) - counts[NOT_C],
+            "each": chosen.shown() | {kind: whole.counts[kind] for kind in (REFUSED, SURVIVED, EXCUSED)},
             "reasons": reasons,
             "touched": [],
         }
 
 
+def _place(planted: Planted) -> str:
+    return f"{planted.fault.path}:{planted.fault.line}: {planted.fault.shown}"

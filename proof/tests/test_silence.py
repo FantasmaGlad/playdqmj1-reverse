@@ -109,11 +109,13 @@ class Silence(unittest.TestCase):
         subject = self.sample.judge().subject(name, "simulated")
         return subject, Search(subject, 1).inputs.fresh()
 
-    def tried(self, name: str, text: str) -> str:
+    def tried(self, name: str, text: str, sound: str) -> str:
         self.sample.ours(text)
+        changed = self.sample.bench().program.unit(name)
+        self.sample.ours(sound)
         judge = self.sample.judge()
         with patch("bench.mutants.SIMULATED_BUDGET", QUICK), patch("bench.mutants.REAL_BUDGET", QUICK):
-            return Mutants._tried(judge, name, judge.bench.program.unit(name))
+            return Mutants._tried(judge, name, changed)
 
     def test_an_address_of_the_stack_inside_an_object_is_told(self) -> None:
         self.sample.ours("void use(int **at);\nvoid chains(int x);\nvoid chains(int x)\n{\n\tint v = x;\n\tint *at = &v;\n\n\tuse(&at);\n}\n")
@@ -171,14 +173,18 @@ class Silence(unittest.TestCase):
         self.assertGreater(report.cases, 1)
 
     def test_a_planted_fault_is_not_refused_for_what_is_justified(self) -> None:
-        self.assertEqual(self.tried("both", BOTH % KEPT), REFUSED)
+        sound = BOTH % "\tuse(v);\n\treturn variable[0];\n"
+        self.assertEqual(self.tried("both", BOTH % KEPT, sound), REFUSED)
         site = self.sample.functions["both"] + 8
         self.sample.write("rom/eur/justified.txt", f"strict both variable[]+0x0 {site:#010x} : nobody writes it\n")
-        self.assertEqual(self.tried("both", BOTH % KEPT), SURVIVED)
+        self.assertEqual(self.tried("both", BOTH % KEPT, sound), SURVIVED)
+
+    def test_a_planted_fault_is_not_refused_for_what_the_sound_c_has_already(self) -> None:
+        self.assertEqual(self.tried("both", BOTH % KEPT, BOTH % KEPT), SURVIVED)
 
     def test_a_planted_fault_that_only_the_real_callees_show(self) -> None:
-        self.assertEqual(self.tried("gives", GIVES % ""), SURVIVED)
-        self.assertEqual(self.tried("gives", GIVES % " ^ 1"), REFUSED)
+        self.assertEqual(self.tried("gives", GIVES % "", GIVES % ""), SURVIVED)
+        self.assertEqual(self.tried("gives", GIVES % " ^ 1", GIVES % ""), REFUSED)
 
 
 if __name__ == "__main__":

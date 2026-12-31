@@ -53,9 +53,11 @@ SHARES: tuple[tuple[str, ...], ...] = (
         "test_source",
         "test_decode",
         "test_verdicts",
+        "test_systematic",
         "test_severed",
         "test_kept.Followed",
         "test_branches",
+        "test_edges",
     ),
     (
         "test_corpus.Corpus1",
@@ -65,6 +67,7 @@ SHARES: tuple[tuple[str, ...], ...] = (
         "test_corpus.ManyFieldsReal",
         "test_corpus.LoopThenAValueReal",
         "test_wides",
+        "test_lasts",
         "test_corpus.Undefined",
     ),
     (
@@ -77,6 +80,8 @@ SHARES: tuple[tuple[str, ...], ...] = (
         "test_reading",
         "test_parts",
         "test_shares",
+        "test_owed",
+        "test_cuts",
     ),
 )
 

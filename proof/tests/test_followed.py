@@ -235,7 +235,7 @@ class SilentEqual(Followed):
                 self.assertIsNone(Results(self.sample.bench()).held("f", mode, plan))
 
     def test_the_rules_of_a_proof_are_numbered(self) -> None:
-        self.assertEqual(keys.RULES, 5)
+        self.assertEqual(keys.RULES, 6)
 
     def test_a_program_that_starts_elsewhere_is_another(self) -> None:
         self.given(PLAIN, BODY % "\treturn p->b + 3;\n")
@@ -246,7 +246,7 @@ class SilentEqual(Followed):
         self.given(PLAIN, BODY % "\treturn p->b + 3;\n")
         tree = self.sample.bench().program.tree
         with self.assertRaisesRegex(Refused, "is outside the tree"):
-            tree.compile_changed(Path("game/ours.c"), Path("../beside.h"), "")
+            tree.compile_changed(Path("game/ours.c"), {Path("../beside.h"): ""})
 
 
 del Followed

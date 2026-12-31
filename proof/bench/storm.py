@@ -3,7 +3,7 @@ from __future__ import annotations
 import bisect
 import random
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass, replace
 
 from capstone import arm
@@ -130,9 +130,9 @@ class Strict:
         self.found: dict[Key, str] = {}
         self.played = 0
 
-    def run(self, seconds: float) -> bool:
+    def run(self, seconds: float, only: Collection[Key] | None = None) -> bool:
         end = time.monotonic() + seconds
-        visits = [visit for case in self.cases for visit in self._visits(replace(case, storm={}))]
+        visits = [visit for case in self.cases for visit in self._visits(replace(case, storm={})) if only is None or visit.key in only]
         self.inputs.rng.shuffle(visits)
         by_key: dict[Key, list[Visit]] = {}
         for visit in visits:

@@ -4,15 +4,20 @@ from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
+from capstone import arm
+
 from bench.case import ANSWERS, Call, Case, Outcome
+from bench.flags import holds
 from bench.height import OWED, Climb
 from bench.inputs import with_cell
 from bench.layout import REGISTERS
+from bench.loops import flags_after
 from bench.turns import Fine
 from bench.types import Kind
 from bench.watch import Coverage, Gauge
 
 if TYPE_CHECKING:
+    from bench.final import Final
     from bench.follow import Follow
     from bench.search import Search
     from bench.subject import Subject
@@ -88,6 +93,12 @@ class Theirs:
 
     def steps(self, address: int) -> Iterable[int]:
         return FINE_STEPS if address < 0 else STEPS
+
+    def arm(self) -> None:
+        return
+
+    def aimed(self, _address: int) -> list[tuple[int, int]]:
+        return []
 
     def play(self, case: Case) -> Outcome:
         return self.subject.settled(case)[1]
@@ -168,9 +179,43 @@ class Rising(Theirs):
         return cells + self.subject.cells_of_ours(cells)
 
 
+class Finishing(Rising):
+    @property
+    def gauge(self) -> Final:
+        return self.subject.finals[self.rank]
+
+    def arm(self) -> None:
+        self.gauge.arm()
+
+    def is_hopeless(self, _address: int) -> bool:
+        return True
+
+    def wanted(self, address: int) -> Iterable[int]:
+        branch, side = self.gauge.keys[address]
+        return [wanted for wanted in WANTED if holds(branch.condition, flags_after(arm.ARM_INS_CMP, wanted & WORD, 0)) == side][:1]
+
+    def steps(self, _address: int) -> Iterable[int]:
+        return STEPS
+
+    def is_met(self, address: int, wanted: int) -> bool:
+        branch, side = self.gauge.keys[address]
+        goal = self.gauge.goal(branch.at, branch.name(side))
+        return goal in self.subject.coverage.seen or goal not in self.subject.owed(self.subject.coverage.seen)
+
+    def is_glimpsed(self, address: int, wanted: int) -> bool:
+        return False
+
+    def cells(self) -> list[tuple[int, int]]:
+        return [cell for cell in dict.fromkeys(cell for held in self.gauge.aimed.values() for cell in held) if self.subject.is_cell(cell[0])]
+
+    def aimed(self, address: int) -> list[tuple[int, int]]:
+        return self.gauge.aimed.get(address, [])
+
+
 def sides_of(subject: Subject) -> tuple[Theirs, ...]:
     mine = () if subject.follow is None else (Mine(subject),)
-    return Theirs(subject), *mine, Rising(subject, 0), Rising(subject, 1)
+    finishing = () if subject.through else (Finishing(subject, 0), Finishing(subject, 1))
+    return Theirs(subject), *mine, Rising(subject, 0), Rising(subject, 1), *finishing
 
 
 class Aim:
@@ -202,7 +247,7 @@ class Aim:
             distance = self._distance(closest.case, address)
             if distance is None:
                 return
-            for knob, value in list(self._knobs(closest.case)):
+            for knob, value in self._ordered(closest.case, address):
                 if self._turn(closest.case, knob, value, distance, address, wanted):
                     return
                 if self.plays > self.most or self.search.is_late:
@@ -217,6 +262,10 @@ class Aim:
         outcome = self.side.play(case)
         turns = self.side.gauge.distances.get(address, [])
         return None if not outcome.is_measured or self.turn >= len(turns) else turns[self.turn]
+
+    def _ordered(self, case: Case, address: int) -> list[tuple[Knob, int]]:
+        first = self.side.aimed(address)
+        return sorted(self._knobs(case), key=lambda each: each[0].kind != "cell" or (each[0].at, each[0].size) not in first) if first else list(self._knobs(case))
 
     def _knobs(self, case: Case) -> Iterator[tuple[Knob, int]]:
         words, original, is_fixed = self.subject.layout.words, self.subject.original, self.search.inputs.is_fixed

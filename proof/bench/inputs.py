@@ -28,7 +28,7 @@ LARGEST_CONSTANT = 70_000
 MOST_CELLS = 64
 MOST_TABLE = 256
 WIDENED, REPEATED, BROKEN, RAISED = 0.08, 0.08, 0.75, 0.04
-SPARE = 4
+SPARE, FROM_TABLES = 4, 0.25
 WORD = (1 << 32) - 1
 HALVES = frozenset((1, 2))
 MEMORY, MEMORY_END = 0x02000000, 0x02400000
@@ -69,6 +69,7 @@ class Inputs:
         self.constants, self.wides = constants_of(subject), wides_of(subject)
         self.written = tuple(sorted(subject.written))
         self.words = subject.layout.words
+        self.tabled: tuple[int, ...] = ()
         self.admits_null: set[int] = set()
         sites = sum(each.raw.id in CALLS for each in subject.code.instructions.values())
         self.asked = sites if sites > ANSWERS else 0
@@ -89,7 +90,15 @@ class Inputs:
         return self._number(kind)
 
     def constant(self) -> int:
+        if self.subject.drawn and self.rng.random() < FROM_TABLES:
+            left = [value for value in self.subject.pending.values() if value is not None]
+            return self.rng.choice(left or self._drawn())
         return self.rng.choice(self.written if self.written and self.rng.random() < 0.5 else self.constants)
+
+    def _drawn(self) -> tuple[int, ...]:
+        if len(self.tabled) != len(self.subject.drawn):
+            self.tabled = tuple(sorted(self.subject.drawn))
+        return self.tabled
 
     def _number(self, kind: Kind) -> int:
         rng, draw = self.rng, self.rng.random()
@@ -100,7 +109,7 @@ class Inputs:
         elif draw < 0.92:
             value = rng.randrange(256)
         elif draw < 0.96:
-            value = rng.choice(EDGES)
+            value = rng.choice((rng.choice(EDGES), rng.choice((kind.low, kind.high)), 1 << rng.randrange(kind.high.bit_length())))
         else:
             value = rng.randint(kind.low, kind.high)
         return value & WORD if kind.high == WORD else min(max(value, kind.low), kind.high)

@@ -41,6 +41,7 @@ class Rules:
     built: Built | None = None
     used: dict[str, Used] = field(default_factory=dict)
     pointers: int = 0
+    written: str | None = None
 
     def __post_init__(self) -> None:
         self.exclusions = self.scene.exclusions if self.built else ()
@@ -51,6 +52,10 @@ class Rules:
         self._code = [
             Placed(one.span, self.original.image_at(one.span), one.data) for one in pieces
         ]
+
+    @property
+    def watched(self) -> Exclusion | None:
+        return next((one for one in self.exclusions if one.watched), None)
 
     def set_aside(self) -> dict[str, int]:
         code = sum(one.span.size for one in self._code)
@@ -66,6 +71,8 @@ class Rules:
             at = address - region.base
             theirs[region.name][at:at + 4] = bytes(4)
         for one in self.exclusions:
+            if one.watched and self.written:
+                continue
             if one.span.module == DTCM or not self.original.overlaid(one.span, set(left.modules)):
                 self._exclude(one, left, right, theirs)
         for name, mine in left.memory.items():

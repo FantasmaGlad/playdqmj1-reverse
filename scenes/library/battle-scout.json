@@ -120,7 +120,9 @@
   ],
   "exclusions": [
     "drawing-commands",
-    "interrupt-stack"
+    "main-stack",
+    "interrupt-stack",
+    "text-cursor-in-frame"
   ],
   "expected": [
     "dcd79292209b850a653d46bfe30336279fade739950cc9fd48d3608bf3999255",

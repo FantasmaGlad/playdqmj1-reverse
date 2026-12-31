@@ -13,6 +13,7 @@ FUNCTION, OVERLAY_FUNCTION = 0x100, OVERLAY + 0x1100
 RANDOM, SCORE = 0x100000, OVERLAY + 0x1810
 FAST_CODE, FAST_CODE_TWO, COUNTER_AT = 0x40, 0x70, 40
 TICKS = 0x1F00
+SOUND, SOUND_WATCH = 0x788E0, ["020788e0", "608"]
 WATCHED_WRITES = (
     "arm9:{0}:02100000:4:{0:08x}:02000100:02000200 arm7:{0}:02100000:2:{0:08x}:037f0100:037f0200"
 )
@@ -31,7 +32,7 @@ class Console:
         self.rom = bytearray()
         self.regions: dict[str, bytearray] = {}
         self.frame, self.keys, self.touched = 0, 0, 0
-        self.watching = False
+        self.watched: list[str] = []
         self.turns, self.elapsed, self.lost, self.paced = [], 0, 0, False
         self.due: dict[str, int] = {}
         self.held: dict[str, tuple[int, dict[str, bytes]]] = {}
@@ -136,6 +137,8 @@ class Console:
             main[0x200000] ^= 1
         if self.broken("flag"):
             struct.pack_into("<I", main, 0x7AE48, 0x200)
+        if any(map(self.broken, ("sound", "sound-by-arm9", "sound-by-dma9", "sound-lost"))):
+            main[SOUND] = 9
         if self.broken("module"):
             main[OVERLAY] ^= 1
         if self.broken("graft"):
@@ -198,10 +201,17 @@ class Console:
         return "OK " + pixels.hex()
 
     def writes(self) -> str:
-        if not self.watching:
+        if self.watched == SOUND_WATCH:
+            return self.sound_writes()
+        if not self.watched:
             return "OK count=0 dropped=0"
         dropped = int(self.fault["kind"] == "dropped")
         return f"OK count=2 dropped={dropped} " + WATCHED_WRITES.format(self.frame)
+
+    def sound_writes(self) -> str:
+        sources = ["arm7"] + [one for one in ("arm9", "dma9") if self.broken(f"sound-by-{one}")]
+        told = [f"{one}:{self.frame}:020788e0:4:00000009:02000100:02000200" for one in sources]
+        return " ".join([f"OK count={len(told)} dropped={int(self.broken('sound-lost'))}", *told])
 
     def answer(self, line: str) -> str:
         order, _, rest = line.partition(" ")
@@ -222,7 +232,7 @@ class Console:
             self.paced = words == ["0209a348", "0209a754"]
             return "OK"
         if order == "trace":
-            self.watching = True
+            self.watched = words
             return "OK"
         if order in ("await", "held") and self.broken("blind"):
             return "OK rest=none"

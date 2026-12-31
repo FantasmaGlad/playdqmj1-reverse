@@ -13,6 +13,7 @@ from player.pace import Behind, Pace, behind, load_pace, unpaired
 from player.rules import Finding, Rules
 from player.scene import Scene
 from player.session import EPILOGUE, Checkpoint, live_objects, read_word, walk
+from player.trace import watch, written_by_arm9
 
 MOST_LATE = 2
 EQUAL, DIVERGES, SLOWER, MUTE = "equal", "DIVERGES", "SLOWER", "MUTE"
@@ -82,15 +83,30 @@ def _follow(paces: Sequence[Pace], pair: Sequence[Emulator], since: int) -> int:
     return pair[0].frame
 
 
+def _watch_sound(rules: Rules, pair: Sequence[Emulator]) -> None:
+    for emulator in pair:
+        if rules.watched:
+            watch(emulator, rules.watched.span.address, rules.watched.span.size)
+
+
+def _look_at_sound(rules: Rules, pair: Sequence[Emulator]) -> None:
+    for emulator in pair:
+        if rules.watched and not rules.written:
+            told = written_by_arm9(emulator)
+            rules.written = told and f"{emulator.name}: {told}"
+
+
 def play(
     scene: Scene, rules: Rules, pair: Sequence[Emulator], cartridges: Sequence[Cartridge]
 ) -> Comparison:
     result, order = Comparison(scene), load_pace().order()
     for emulator in pair:
         emulator.ask(order)
+    _watch_sound(rules, pair)
     seen = pair[0].frame
     for found in walk(scene, pair, cartridges, (*scene.steps, EPILOGUE)):
         seen = _follow(result.paces, pair, seen)
+        _look_at_sound(rules, pair)
         if not found:
             continue
         left, right = found

@@ -33,6 +33,7 @@ class Console:
         self.regions: dict[str, bytearray] = {}
         self.frame, self.keys, self.touched = 0, 0, 0
         self.watched: list[str] = []
+        self.sounded = False
         self.turns, self.elapsed, self.lost, self.paced = [], 0, 0, False
         self.due: dict[str, int] = {}
         self.held: dict[str, tuple[int, dict[str, bytes]]] = {}
@@ -71,6 +72,8 @@ class Console:
             self.due = {"point": self.frame + 1}
         if self.fault["kind"] == "settling":
             self.due = {"point": self.frame + 1} | ({"rest": self.frame + 1} if self.faulty else {})
+        if self.fault["kind"] == "sound-while-waiting":
+            self.due = {"rest": self.frame + 1}
         if self.fault["kind"] == "both":
             self.due = {"point": self.frame, "rest": self.frame + 1}
         if self.fault["kind"] == "restless":
@@ -129,6 +132,8 @@ class Console:
             score = word(main, SCORE) + self.call(OVERLAY_FUNCTION, FAST_CODE_TWO)
             struct.pack_into("<I", main, SCORE, score)
             struct.pack_into("<I", main, TICKS, self.frame ^ self.broken("ticks"))
+            if self.broken("sound-while-waiting"):
+                main[SOUND] = 9
             self.hold()
             self.turn()
         if self.fault["kind"] == "reload" and self.frame >= self.fault["frame"]:
@@ -137,7 +142,7 @@ class Console:
             main[0x200000] ^= 1
         if self.broken("flag"):
             struct.pack_into("<I", main, 0x7AE48, 0x200)
-        if any(map(self.broken, ("sound", "sound-by-arm9", "sound-by-dma9", "sound-lost"))):
+        if self.sounding():
             main[SOUND] = 9
         if self.broken("module"):
             main[OVERLAY] ^= 1
@@ -208,8 +213,20 @@ class Console:
         dropped = int(self.fault["kind"] == "dropped")
         return f"OK count=2 dropped={dropped} " + WATCHED_WRITES.format(self.frame)
 
+    def sounding(self) -> bool:
+        kinds = "sound", "sound-by-arm9", "sound-by-dma9", "sound-lost", "sound-once"
+        return any(map(self.broken, kinds)) or self.original_sounds()
+
+    def original_sounds(self) -> bool:
+        started = self.frame >= self.fault["frame"]
+        return self.fault["kind"] == "sound-by-original" and not self.faulty and started
+
     def sound_writes(self) -> str:
         sources = ["arm7"] + [one for one in ("arm9", "dma9") if self.broken(f"sound-by-{one}")]
+        once = self.broken("sound-once") and not self.sounded
+        self.sounded = self.sounded or once
+        waiting = self.broken("sound-while-waiting")
+        sources += ["arm9"] * (once or waiting or self.original_sounds())
         told = [f"{one}:{self.frame}:020788e0:4:00000009:02000100:02000200" for one in sources]
         return " ".join([f"OK count={len(told)} dropped={int(self.broken('sound-lost'))}", *told])
 

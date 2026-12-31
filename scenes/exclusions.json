@@ -19,6 +19,8 @@
      "proof": "Positions of the sound archive in the cartridge: the program of the built ROM is longer, so every file sits further by one same distance."},
     {"name": "position-of-sound-archive", "module": "arm9", "address": "0x0209d9a0", "bytes": 12, "rule": "files",
      "proof": "Positions of the sound archive in the cartridge: the program of the built ROM is longer, so every file sits further by one same distance."},
+    {"name": "music-stream", "module": "arm9", "address": "0x02088500", "bytes": 372, "rule": "stream",
+     "proof": "Player of the music read from the cartridge: 0x020347cc fills one block of 512 bytes for each side at each alarm of the sound, and the alarm keeps its time whatever the main thread does. The main thread of the built ROM may come to rest just before the alarm where the original rests just after. scenes/stream.json says what follows the block."},
     {"name": "text-cursor-in-frame", "module": "arm9", "address": "0x0216698c", "bytes": 4, "rule": "frame", "stack": "main-stack",
      "proof": "Next character of the text of the second window, moved by 0x02042e88. 0x02043b5c starts it on a text given by its caller, which may lie in a frame of the main stack: two compilers lay their frames in their own way. The characters drawn are in the pictures."},
     {"name": "drawing-commands-in-field", "module": "overlay0", "address": "0x022107d4", "bytes": 772, "rule": "tail",
@@ -37,6 +39,8 @@
      "proof": "Copy of the header of the cartridge left by the start of the console."},
     {"name": "main-stack", "module": "arm9-dtcm", "address": "0x027e0084", "bytes": 15096, "rule": "stack", "pointer": "0x0207860c",
      "proof": "Stack of the main thread between its two guards, stored by 0x02006f04 and 0x02006f0c, which stay compared. Below the pointer kept at 0x0207860c a word is dead; above it, two compilers lay their frames in their own way."},
+    {"name": "main-stack-dead", "module": "arm9-dtcm", "address": "0x027e0084", "bytes": 15096, "rule": "dead", "pointer": "0x0207860c",
+     "proof": "The same stack, set aside only below the pointer kept at 0x0207860c, where a word is dead. A live word stays compared."},
     {"name": "interrupt-stack", "module": "arm9-dtcm", "address": "0x027e3b84", "bytes": 1016, "rule": "stack", "pointer": "interrupts",
      "proof": "Stack of the interrupts between its two guards, stored by 0x02005d1c and 0x02005d24, which stay compared. Each interrupt leaves there the address that it cut, which follows the cycles spent."}
   ]

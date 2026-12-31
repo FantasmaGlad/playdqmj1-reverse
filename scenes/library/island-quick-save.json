@@ -102,6 +102,7 @@
     }
   ],
   "exclusions": [
+    "main-stack-dead",
     "interrupt-stack"
   ],
   "expected": [

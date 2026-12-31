@@ -177,6 +177,7 @@
     }
   ],
   "exclusions": [
+    "drawing-commands",
     "main-stack",
     "interrupt-stack",
     "sound-progress"

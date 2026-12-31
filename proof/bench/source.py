@@ -39,6 +39,9 @@ class Token:
     end: int
 
 
+type Edit = tuple[int, int, str]
+
+
 @dataclass(frozen=True)
 class Fault:
     function: str
@@ -48,9 +51,17 @@ class Fault:
     line: int
     shown: str
     path: str = ""
+    also: tuple[Edit, ...] = ()
+    is_width: bool = False
+
+    @property
+    def edits(self) -> tuple[str, tuple[Edit, ...]]:
+        return self.path, tuple(sorted(((self.start, self.end, self.text), *self.also)))
 
     def planted(self, source: str) -> str:
-        return source[: self.start] + self.text + source[self.end :]
+        for start, end, text in reversed(self.edits[1]):
+            source = source[:start] + text + source[end:]
+        return source
 
 
 def tokens_of(source: str) -> list[Token]:

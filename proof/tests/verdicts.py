@@ -13,10 +13,14 @@ VERDICTS = {
     "undefined after a branch": (EQUAL, EQUAL, EQUAL),
     "undefined at an index": (EQUAL, EQUAL, EQUAL),
     "wide mask of a quotient": (DIVERGES, EQUAL, EQUAL),
+    "held cut of a nested field": (EQUAL, EQUAL, EQUAL),
+    "held cut of a returned value": (EQUAL, EQUAL, EQUAL),
+    "held cut by a mask": (EQUAL, EQUAL, EQUAL),
 }
 EACH_BIT = "each entry is seen, not each bit of each entry"
 EACH_ENTRY = "or for `stack-index` that each entry is right"
 NOTHING_AFTER = "Nothing after that is compared, and the case never counts among those that a verdict needs."
+IN_A_STRUCTURE = "Nor is a cut kept in an array of the stack, or in a structure whose address goes to a helper"
 LIMITS = {
     "loop that ends": ("the million turns of the C outlast the replay", "With real callees, nothing is named: the two other modes are needed."),
     "table of masks": ("the false bit of the third mask is never the one shifted", EACH_BIT),
@@ -27,5 +31,11 @@ LIMITS = {
     "undefined after a branch": ("the false value is written after the undefined read", NOTHING_AFTER),
     "undefined at an index": ("the false value is written after the undefined read", NOTHING_AFTER),
     "wide mask of a quotient": ("no drawn quotient holds the thirteenth bit alone", "one bit too wide or too narrow, on an argument or an answer, or after a division"),
+    "held cut of a nested field": ("the narrow field is written by a helper", IN_A_STRUCTURE),
+    "held cut of a returned value": ("the field that receives the cut is written by a helper", IN_A_STRUCTURE),
+    "held cut by a mask": ("the field that receives the cut is written by a helper", IN_A_STRUCTURE),
 }
-SEEN_IN_NO_MODE = ("table of masks of a quotient", "undefined after a branch", "undefined at an index")
+SEEN_IN_NO_MODE = (
+    "table of masks of a quotient", "undefined after a branch", "undefined at an index",
+    "held cut of a nested field", "held cut of a returned value", "held cut by a mask",
+)

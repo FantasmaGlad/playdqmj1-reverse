@@ -4,29 +4,30 @@ import functools
 import hashlib
 import random
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from capstone import arm
 
-from bench.chosen import ALIKE, NOT_C, OPEN, SAME, Chosen, Planted, chosen_from
+from bench.chosen import ALIKE, MOST_EACH, NOT_C, OPEN, SAME, Chosen, Planted, chosen_from
 from bench.elf import read_elf
 from bench.errors import Refused
 from bench.files import read_text
 from bench.judge import EQUAL, PARTIAL, SHORT, Judge
 from bench.ours import Ours
+from bench.parsed import File, file_of
 from bench.plans import FAULTS_JUDGED, FAULTS_SEED, faults_row, ground_of
 from bench.program import Unit
 from bench.prove import WAITING
 from bench.results import MUTANTS, Results
 from bench.search import Budget, Search, again
 from bench.session import Session
-from bench.source import Fault, faults_in
+from bench.source import Edit, Fault, faults_in
 from bench.storm import Strict
 from bench.subject import Subject
-from bench.systematic import File, Systematic, file_of
+from bench.systematic import Systematic
 from bench.tree import LARGEST_SOURCE, Built
 from bench.workers import LATE, STOPPED, each_apart
 
@@ -93,7 +94,7 @@ class Mutants:
         return found, sorted(left)
 
     def each(self, name: str) -> list[Fault]:
-        return Systematic(list(self._files(name)), self._own(name), random.Random(f"each {self.seed} {name}")).faults()
+        return Systematic(list(self._files(name)), self._own(name), name, random.Random(f"each {self.seed} {name}")).faults()
 
     def changed(self, planted: Planted) -> Unit | None:
         bench, fault = self.session.bench, planted.fault
@@ -150,7 +151,7 @@ class Mutants:
         play = functools.partial(self._answered, name, drawn, known, end)
         try:
             self._draw(name, faults, known, some, play)
-            drawn_too = {_edit(faults[rank]) for rank in known if rank < len(faults)}
+            drawn_too = {faults[rank].edits for rank in known if rank < len(faults)}
             chosen = self._chosen(name, each, len(faults), known, play, drawn_too)
             self._count(chosen.planted, known, play(self.judge, chosen.planted), whole)
         except Late as late:
@@ -173,8 +174,8 @@ class Mutants:
             at += width
             self._count(batch, known, play(self.judge, batch), some)
 
-    def _chosen(self, name: str, each: list[Fault], first: int, known: dict[int, str], play: Play, met: set[tuple]) -> Chosen:
-        places = [Planted(name, rank, fault) for rank, fault in enumerate(each, first) if _edit(fault) not in met]
+    def _chosen(self, name: str, each: list[Fault], first: int, known: dict[int, str], play: Play, met: Collection[tuple[str, tuple[Edit, ...]]]) -> Chosen:
+        places = [Planted(name, rank, fault) for rank, fault in enumerate(each, first) if fault.edits not in met]
         causes = play(self.sorted_out, places)
         found = chosen_from(places, known, causes, len(each), random.Random(f"most {self.seed} {name}"))
         found.places, found.spared[ALIKE] = len(each), found.spared[ALIKE] + len(each) - len(places)
@@ -225,6 +226,8 @@ class Mutants:
         judged, played = _judged(some.counts), sum(some.counts.values())
         reasons = [f"survived: {each}" for each in dict.fromkeys((*some.lost, *whole.lost))]
         reasons += [f"mutant {name} {mark} is justified and excuses no survivor" for mark in idle]
+        if chosen.unplanted:
+            reasons.append(f"{chosen.unplanted} faults of a width are not planted, {MOST_EACH} at most")
         if judged < FAULTS_JUDGED and played < sites:
             reasons.append(f"{judged} faults judged, {FAULTS_JUDGED} needed, or every one of the {sites} places")
         return {
@@ -243,10 +246,6 @@ class Mutants:
             "reasons": reasons,
             "touched": [],
         }
-
-
-def _edit(fault: Fault) -> tuple[str, int, int, str]:
-    return fault.path, fault.start, fault.end, fault.text
 
 
 def _place(planted: Planted) -> str:

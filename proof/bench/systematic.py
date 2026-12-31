@@ -2,80 +2,37 @@ from __future__ import annotations
 
 import random
 from collections.abc import Collection, Iterator
-from dataclasses import dataclass
 
-from bench.source import KEYWORDS, SWAPPED, Fault, Token, bodies_of, number_of, tokens_of
-from bench.widths import Typed, is_cast, is_declaring, types_in
+from bench.parsed import File
+from bench.source import KEYWORDS, SWAPPED, Edit, Fault, number_of
+from bench.wider import Wider
 
 ORDERS = frozenset(("<", "<=", ">", ">="))
 APART = ORDERS | {"!="}
-OPENING, CLOSING = frozenset("([{"), frozenset(")]}")
 DOWN = frozenset(("--", "-="))
 NEARER, FARTHER = "-1 +", "1 +"
 
 
-@dataclass(frozen=True)
-class File:
-    path: str
-    text: str
-    tokens: list[Token]
-    bodies: dict[str, tuple[int, int]]
-
-    def fault(self, name: str, first: int, last: int, text: str, shown: str = "") -> Fault:
-        start = self.tokens[first].start
-        end = self.tokens[last - 1].end if last > first else start
-        held = " ".join(self.text[start:end].split())
-        return Fault(name, start, end, text, self.text.count("\n", 0, start) + 1, shown or f"{held} becomes {text or 'nothing'}", self.path)
-
-    def closing(self, first: int) -> int:
-        depth = 0
-        for rank in range(first, len(self.tokens)):
-            depth += (self.tokens[rank].text in OPENING) - (self.tokens[rank].text in CLOSING)
-            if not depth:
-                return rank
-        return len(self.tokens) - 1
-
-    def opening(self, last: int) -> int:
-        depth = 0
-        for rank in range(last, -1, -1):
-            depth += (self.tokens[rank].text in CLOSING) - (self.tokens[rank].text in OPENING)
-            if not depth:
-                return rank
-        return 0
-
-    def table_before(self, rank: int) -> str:
-        first = rank
-        while first and self.tokens[first - 1].text not in (";", "{", "}"):
-            first -= 1
-        pairs = zip(self.tokens[first:rank], self.tokens[first + 1 : rank], strict=False)
-        return next((name.text for name, after in pairs if name.kind == "name" and after.text == "["), "")
-
-    def has(self, first: int, last: int, texts: Collection[str]) -> bool:
-        return any(each.text in texts for each in self.tokens[first:last])
-
-
-def file_of(path: str, text: str) -> File:
-    tokens = tokens_of(text)
-    return File(path, text, tokens, bodies_of(tokens))
-
-
 class Systematic:
-    def __init__(self, files: list[File], functions: Collection[str], rng: random.Random) -> None:
+    def __init__(self, files: list[File], functions: Collection[str], proved: str, rng: random.Random) -> None:
         self.files, self.rng = files, rng
         self.own = [(file, name, *span) for file in files for name, span in file.bodies.items() if name in functions]
-        inside = [(file.tokens[rank - 1], *file.tokens[rank : rank + 3]) for file, _, first, last in self.own for rank in range(first, last)]
-        self.names = {token.text for _, token, *_ in inside if token.kind == "name" and token.text not in KEYWORDS}
-        self.held = {name.text for _, token, name, *after in inside if token.text == "struct" and after and after[0].kind == "name"}
+        inside = [token for file, _, first, last in self.own for token in file.tokens[first:last]]
+        self.names = {token.text for token in inside if token.kind == "name" and token.text not in KEYWORDS}
+        self.wider = Wider(files, self.own, proved)
 
     def faults(self) -> list[Fault]:
-        found: dict[tuple[str, int, int, str], Fault] = {}
-        for file, name, first, last in self.own:
-            for fault in (*self._loops(file, name, first, last), *self._orders(file, name, first, last), *self._widths(file, name, first, last)):
-                found.setdefault((fault.path, fault.start, fault.end, fault.text), fault)
-        for file in self.files:
-            for fault in (*self._fields(file), *self._tables(file)):
-                found.setdefault((fault.path, fault.start, fault.end, fault.text), fault)
+        found: dict[tuple[str, tuple[Edit, ...]], Fault] = {}
+        for fault in (*self.wider.faults(), *self._others()):
+            found.setdefault(fault.edits, fault)
         return list(found.values())
+
+    def _others(self) -> Iterator[Fault]:
+        for file, name, first, last in self.own:
+            yield from self._loops(file, name, first, last)
+            yield from self._orders(file, name, first, last)
+        for file in self.files:
+            yield from self._tables(file)
 
     @staticmethod
     def _orders(file: File, name: str, first: int, last: int) -> Iterator[Fault]:
@@ -110,30 +67,6 @@ class Systematic:
             whole = file.text[file.tokens[low].start : file.tokens[high - 1].end]
             for text in (f"({whole}) > 1", f"({whole}) + 1"):
                 yield file.fault(name, low, high, text)
-
-    def _widths(self, file: File, name: str, first: int, last: int) -> Iterator[Fault]:
-        close = first - 2
-        for found in types_in(file.tokens, file.opening(close), close):
-            if is_declaring(file.tokens, found):
-                yield from self._widened(file, name, found)
-        for found in types_in(file.tokens, first, last):
-            if is_declaring(file.tokens, found):
-                yield from self._widened(file, name, found)
-            elif is_cast(file.tokens, found):
-                yield file.fault(name, found.first - 1, found.last + 1, "")
-
-    @staticmethod
-    def _widened(file: File, name: str, found: Typed) -> Iterator[Fault]:
-        if found.width.is_narrow:
-            yield file.fault(name, found.first, found.last, found.width.widened().text)
-
-    def _fields(self, file: File) -> Iterator[Fault]:
-        tokens = file.tokens
-        for rank in range(len(tokens) - 2):
-            if tokens[rank].text == "struct" and tokens[rank + 1].text in self.held and tokens[rank + 2].text == "{":
-                for found in types_in(tokens, rank + 3, file.closing(rank + 2)):
-                    if is_declaring(tokens, found):
-                        yield from self._widened(file, f"struct {tokens[rank + 1].text}", found)
 
     def _tables(self, file: File) -> Iterator[Fault]:
         tokens = file.tokens

@@ -9,7 +9,8 @@ VARIABLES = "extern volatile int variable[8];\n"
 GLOBAL = VARIABLES + "int f(void);\n"
 FIELD_COUNT = 100
 MANY = f"struct s {{ int a; u32 b; u16 f[{FIELD_COUNT}]; }};\nint f(const struct s *p);\n"
-HEADS = {"global": GLOBAL, "many": MANY, "raw": HEAD % "u32", "word": HEAD % "u32"}
+HELD = "struct s { int a; u32 b; u32 c; u16 h; };\nint f(const struct s *p);\n"
+HEADS = {"held": HELD, "global": GLOBAL, "many": MANY, "raw": HEAD % "u32", "word": HEAD % "u32"}
 YES = "moveq r0, #1\n    movne r0, #0\n    bx lr"
 DIVIDED = "ldr r1, =0xcccccccd\n    umull r2, r0, r1, r0\n    lsr r0, r0, #3"
 FIELDS = "ldr r1, [r0]\n    ldr r0, [r0, #4]\n    "
@@ -255,6 +256,27 @@ def _cut() -> Iterator[Pair]:
     yield Pair("cut of an argument", "word", one_of(14), "int g(u32 k);\nint g(u32 k)\n{\n\treturn k == 14;\n}\n", "int g(u32 k);\nint g(u32 k)\n{\n\treturn (u16)k == 14;\n}\n")
 
 
+def _held() -> Iterator[Pair]:
+    original = f"""ldr r3, [r0, #8]
+    ldrh ip, [r0, #12]
+    ldr r0, [r0, #4]
+    {DIVIDED}
+    ldr r1, =1437
+    cmp r0, r1
+    movne r0, #0
+    addeq r0, r3, %s
+    bx lr"""
+    fill = "static void fill(struct q *q, const struct s *p)\n{\n\tq->%s = %s;\n%s\tq->left = p->c;\n}\n"
+    test = "\tstruct q q;\n\n\tfill(&q, p);\n\tif (q.%s == 1437)\n\t\treturn q.left%s;\n\treturn 0;\n"
+    nested = "struct r { %s kind; u16 more; };\nstruct q { struct r in; u32 left; };\n" + fill % ("in.kind", "p->b / 10", "\tq->in.more = p->h;\n")
+    flat = "struct q { u32 kind; u32 left; };\n"
+    tenth = "static %s tenth(u32 x)\n{\n\treturn x / 10;\n}\n" + flat + fill % ("kind", "tenth(p->b)", "")
+    masked = flat + fill % ("kind", "p->b / 10%s", "")
+    yield Pair("held cut of a nested field", "held", original % "ip", *(body(test % ("in.kind", " + q.in.more"), nested % kind) for kind in ("u32", "u16")))
+    yield Pair("held cut of a returned value", "held", original % "#0", *(body(test % ("kind", ""), tenth % kind) for kind in ("u32", "u16")))
+    yield Pair("held cut by a mask", "held", original % "#0", *(body(test % ("kind", ""), masked % mask) for mask in ("", " & 0xffff")))
+
+
 def _loops() -> Iterator[Pair]:
     ends = "int f(void)\n{\n\tint k = 3;\n\n\tif (variable[0] == 5) {\n%s\t\tk = %d;\n\t}\n\tvariable[3] = k;\n\treturn 1;\n}\n"
     counted = "\t\tfor (int i = 45000; i; i--)\n\t\t\tvariable[1]++;\n"
@@ -284,4 +306,4 @@ def _undefined() -> Iterator[Pair]:
     yield Pair("undefined at an index", "word", PICK, pick % "i", pick % "i & ~(i >> 1 & i & 1)", ("stack-index",))
 
 
-PAIRS = (*_added(), *_tables(), *_ranges(), *_cut(), *_loops(), *_many(), *_undefined())
+PAIRS = (*_added(), *_tables(), *_ranges(), *_cut(), *_loops(), *_many(), *_undefined(), *_held())

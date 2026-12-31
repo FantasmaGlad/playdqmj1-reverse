@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from bench.parsed import CLOSING, OPENING, File
 from bench.source import KEYWORDS, tokens_of
+from bench.views import SEEN, Views
 from bench.widest import GROUPS
 from bench.widths import QUALIFIERS, is_static, typed_at
 
@@ -14,6 +15,7 @@ ATTRIBUTE = "__attribute__"
 SHOWN = 6
 HARMLESS = frozenset("noinline noipa noclone always_inline unused used fallthrough aligned packed pure noreturn naked cold hot".split())
 RESERVED = frozenset(("_Bool", "_Static_assert", "__asm__", "__volatile__", "__extension__", "__func__"))
+STRANGE = frozenset("typeof typeof_unqual auto asm alignas constexpr thread_local".split())
 BUILTIN = "__builtin_"
 UNKNOWN = "a narrow type that no rule knows here"
 
@@ -66,12 +68,18 @@ class Inventory:
 
     def unknown(self) -> list[str]:
         found = {}
+        aliases = {name: any(file.has(low, high, ("*",)) for file, low, high in sites) for name, sites in self.typedefs.items() if name not in self.kept.named}
+        for file, at in Views(self.files, self.own, self.kept.named, aliases).seen():
+            found[self._told(file, at, SEEN)] = None
         for file, first, last in (*self._bodies(), *self._kept_apart()):
             for each, at in self._left(file, first, last, frozenset()):
-                line = each.text.count("\n", 0, each.tokens[at].start) + 1
-                shown = " ".join(token.text for token in each.tokens[at : at + SHOWN])
-                found[f"{each.path}:{line}: {shown}: {UNKNOWN}"] = None
+                found[self._told(each, at, UNKNOWN)] = None
         return list(found)
+
+    @staticmethod
+    def _told(file: File, at: int, cause: str) -> str:
+        line = file.text.count("\n", 0, file.tokens[at].start) + 1
+        return f"{file.path}:{line}: {' '.join(token.text for token in file.tokens[at : at + SHOWN])}: {cause}"
 
     def _bodies(self) -> Iterator[Site]:
         for file, name, first, last in self.own:
@@ -137,7 +145,7 @@ class Inventory:
                 if any(each.kind == "name" and each.text.strip("_") not in HARMLESS for each in file.tokens[rank + 1 : end]):
                     yield file, rank
                 rank = end
-            elif token.text == "enum" or token.text.startswith("_") and token.text not in RESERVED and not token.text.startswith(BUILTIN):
+            elif token.text in STRANGE or token.text == "enum" or token.text.startswith("_") and token.text not in RESERVED and not token.text.startswith(BUILTIN):
                 yield file, rank
             elif token.text in GROUPS:
                 yield from self._of_group(file, rank, seen)
@@ -153,6 +161,8 @@ class Inventory:
             return any(self._left(body, 0, len(body.tokens), seen))
         if name not in self.typedefs or self._is_known(file, rank, rank + 1):
             return False
+        if not file.path and any(site[0].has(*site[1:], ("*",)) for site in self.typedefs[name]):
+            return True
         return any(each for site in self.typedefs[name] for each in self._left(*site, seen))
 
     def _of_group(self, file: File, rank: int, seen: frozenset[str]) -> Iterator[tuple[File, int]]:

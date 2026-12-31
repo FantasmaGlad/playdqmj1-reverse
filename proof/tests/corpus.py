@@ -315,6 +315,16 @@ def _unknown() -> Iterator[Pair]:
         yield Pair(f"unknown cut {name}", "held", original, *(shape % (made % kind, "struct q", statement, "struct q", read) for kind in ("u32", "u16")))
     whole = shape % (plain % "u32", "struct q", "\tq->kind = %s;\n", "struct q", "kind")
     half = "#define HALF(x) ((u16)(x))\n"
+    seen = "\tu32 k = p->b / 10;\n\n\tq->kind = %s;\n"
+    apart = "\tif (p->b)\n\t\t(q->kind) = p->b / 10;\n\telse\n\t\t(q->kind) = 0;\n"
+    for name, before, statement in (
+        ("by a variable of the type of a field", "", "\t__typeof__(p->h) k = p->b / 10;\n\n\tq->kind = k;\n"),
+        ("by a type that is a pointer", "typedef const u16 *halves;\n", seen % "*(halves)&k"),
+        ("by the pointer of a helper", "static u32 low(const u16 *at)\n{\n\treturn *at;\n}\n", seen % "low((const u16 *)&k)"),
+        ("by the view of a structure", "struct view { u16 low; };\n", seen % "((const struct view *)&k)->low"),
+    ):
+        yield Pair(f"unknown cut {name}", "held", original, whole.replace("\tq->kind = %s;\n", tenth), before + whole.replace("\tq->kind = %s;\n", statement))
+    yield Pair("unknown cut written between parentheses after a condition", "held", original, *(shape % (plain % kind, "struct q", apart, "struct q", "kind") for kind in ("u32", "u16")))
     for name, before, value in (("in a macro", half, "HALF(p->b / 10)"), ("by a constant type", "", "(const u16)(p->b / 10)")):
         yield Pair(f"unknown cut {name}", "held", original, whole % "p->b / 10", before + whole % value)
 

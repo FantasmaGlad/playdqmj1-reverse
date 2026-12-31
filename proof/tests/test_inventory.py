@@ -25,7 +25,8 @@ except ModuleNotFoundError:
     test_systematic = None
 
 WIDTH, UNKNOWN = "u16 becomes unsigned int", "a narrow type that no rule knows here"
-FORMS = (UNKNOWN,) * 4 + (WIDTH,) * 3 + (UNKNOWN,) * 2
+SEEN = "an object of the stack is seen through another type"
+FORMS = (UNKNOWN,) * 4 + (WIDTH,) * 3 + (UNKNOWN,) + (SEEN,) * 3 + (WIDTH,) + (UNKNOWN,) * 2
 TENTH = "\treturn k * 3 == 4311;\n"
 LOCAL = "int f(const struct s *p)\n{\n\t%s = p->b / 10;\n\n" + TENTH + "}\n"
 SETS = "#define SET_TO(to, from) ((to) = (from))\n%s" + body("\t%s k = 0;\n\n\tSET_TO(k, p->b / 10);\n" + TENTH)
@@ -72,12 +73,42 @@ class Inventory(unittest.TestCase):
         self.assertEqual(unknown("u16 f(u16 n)\n{\n\treturn n;\n}\n"), [])
 
 
+class Views(unittest.TestCase):
+    BEFORE = "struct r { u32 low; };\nstruct q { u32 k; struct r in; u32 v[2]; void *any; u32 *at; };\ntypedef u32 *words;\n#define HALF(x) (*(halves)(x))\ntypedef const u16 *halves;\nstatic void g(%s)\n{\n}\nvoid f(struct q *p, int n)\n{\n\tu32 k = n;\n\tu32 v[2];\n\tstruct q q;\n\n"
+
+    def named(self, inside: str, given: str = "u32 *at") -> list[str]:
+        return unknown(self.BEFORE % given + f"{inside}}}\n", "f", "g")
+
+    def test_an_object_of_the_stack_seen_through_another_type_is_named(self) -> None:
+        for inside in (
+            "\th((void *)&k);\n", "\th(*(words)&k);\n", "\th(((struct r *)&k)->low);\n", "\th((int *)(&k));\n", "\th((const void *)v);\n", "\th((u32)&k);\n", "\th((int *)&n);\n",
+            "\th((struct r *)&q.k);\n", "\th((struct r *)&q.v[1]);\n", "\th((struct r *)q.v);\n", "\tvoid *at = &k;\n", "\tvoid *at;\n\n\tat = v;\n", "\twords at = &k;\n",
+            "\tq.any = &k;\n", "\tu32 *at = &k;\n\n\th((const void *)at);\n", "\treturn (void *)&k;\n",
+        ):
+            told = self.named(inside)
+            self.assertEqual([SEEN in each for each in told], [True], (inside, told))
+        for inside in ("\tg(&k);\n", "\tg(v);\n", "\tg(&q.k);\n", "\tg(q.v);\n"):
+            self.assertEqual([len(self.named(inside, given)) for given in ("u32 *at", "void *at", "const struct r *at")], [0, 1, 1], inside)
+        self.assertEqual(len(self.named("\th(HALF(&k));\n")), 1)
+
+    def test_the_memory_of_the_game_and_the_same_type_are_not_named(self) -> None:
+        for inside in (
+            "\th((void *)p, (void *)&p->k, (words)&kept, *(const u16 *)p->at);\n", "\tu32 *at = &k, *to = v;\n", "\tstruct q *at = &q;\n", "\tstruct r *at = &q.in;\n",
+            "\tq.at = &k;\n", "\th(&k, v, (n) & k, n & k, v[0] & k);\n", "\tif (n) h(&k);\n", "\th((u32)k, (u32)q.k, (u32)v[1]);\n", "\tstruct { u32 k[2]; } o;\n\n\th((u32)(q.k), n ? (n) : q.k);\n",
+        ):
+            self.assertEqual(self.named(inside), [], inside)
+
+    def test_a_word_that_takes_its_type_elsewhere_is_named(self) -> None:
+        for inside in ("\ttypeof(p->k) j = n;\n", "\tauto j = n;\n", "\th(_Generic(n, int: 1));\n", "\t__typeof__(k) j = n;\n"):
+            self.assertTrue(self.named(inside), inside)
+
+
 @bench_only
 class Written(unittest.TestCase):
     def test_only_a_plain_write_and_a_known_read_are_followed(self) -> None:
         text = "struct q {{ u16 k; u16 v[2]; }};\n#define SET(to, n) ((to) = (n))\n#define SET_V(q, n) ((q).v[1] = (n))\nvoid f(struct q *q, int n)\n{{\n\tu8 j = n;\n\tstruct q o;\n\n{inside}}}\n"
         for inside, count in {
-            "\th(j + 1, n & j, (j), n ? j : 2);\n\tif (j)\n\t\treturn;\n": 1, "\t(j) = n;\n": 1, "\tn = j = 3;\n": 1, "\tSET(j, n);\n": 0, "\t(j) += n;\n": 0,
+            "\th(j + 1, n & j, (j), n ? j : 2);\n\tif (j)\n\t\treturn;\n": 1, "\t(j) = n;\n": 0, "\tif (n)\n\t\t(j) = n;\n": 0, "\th(&(j));\n": 0, "\tif (j)\n\t\tn = 1;\n": 1, "\tn = j = 3;\n": 1, "\tSET(j, n);\n": 0, "\t(j) += n;\n": 0,
             "\t((j))++;\n": 0, "\t__asm__(\"\" : \"+r\"(j));\n": 0, "\th(&j);\n": 0, "\treturn &j;\n": 0,
         }.items():
             self.assertEqual(sum("(u8)(" in each for each in restored_in(text.format(inside=inside))), count, inside)
@@ -146,13 +177,16 @@ class Judged(unittest.TestCase):
     def test_each_cut_that_a_conversion_hides_is_named(self) -> None:
         self.are_named(2)
 
+    def test_each_cut_that_a_view_or_a_condition_hides_is_named(self) -> None:
+        self.are_named(3)
+
     def are_named(self, part: int) -> None:
         pairs = list(zip((each for each in PAIRS if each.name.startswith("unknown cut")), FORMS, strict=True))
-        for pair, form in (pairs[:4], pairs[4:7], pairs[7:])[part]:
+        for pair, form in (pairs[:4], pairs[4:7], pairs[7:10], pairs[10:])[part]:
             with self.subTest(pair=pair.name):
                 right, wrong = (self.survivors.of_pair(pair, text) for text in (pair.right, pair.wrong))
                 self.assertEqual((wrong["verdict"], any(form in each for each in wrong["reasons"])), ("PARTIAL", True), wrong["reasons"])
-                self.assertFalse([each for each in right["reasons"] if WIDTH in each or UNKNOWN in each], right["reasons"])
+                self.assertFalse([each for each in right["reasons"] if any(form in each for form in FORMS)], right["reasons"])
 
     def test_a_cut_that_a_case_may_show_is_named_as_well(self) -> None:
         for right, wrong, form in (

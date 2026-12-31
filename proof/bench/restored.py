@@ -9,8 +9,8 @@ from bench.widths import Typed
 
 INTO = frozenset((".", "->"))
 READ_BEFORE = frozenset("; , ) ] } + - * / % & | ^ << >> < <= > >= == != && || ? :".split())
+CHANGING = frozenset("= += -= *= /= %= &= |= ^= <<= >>= ++ -- [".split())
 WRITTEN_AFTER = frozenset("; { } ( ) : , =".split())
-ASKING = frozenset(("if", "while", "for", "switch", "sizeof"))
 COPIES = ("__builtin_mem", "memcpy", "memset", "memmove")
 
 type Own = tuple[File, str, int, int]
@@ -147,7 +147,9 @@ class Restored:
             if held != depth or (file.path, rank) in self.veiled:
                 raise Unfollowed
             is_listed = tokens[rank - 1].text == "." and tokens[rank - 2].text in ("{", ",")
-            start, after = (rank, after) if is_listed else self._bare(file, self._start(file, rank), after)
+            start = rank if is_listed else self._start(file, rank)
+            if self._is_changed_between(file, start, after):
+                raise Unfollowed
             if tokens[after].text != "=":
                 self._read(file, start, after, is_only_read)
             elif tokens[after + 1].text == "{":
@@ -159,14 +161,11 @@ class Restored:
                 raise Unfollowed
 
     @staticmethod
-    def _bare(file: File, start: int, after: int) -> tuple[int, int]:
-        tokens = file.tokens
+    def _is_changed_between(file: File, start: int, after: int) -> bool:
+        tokens, first = file.tokens, start
         while tokens[start - 1].text == "(" and tokens[after].text == ")":
-            before = tokens[start - 2]
-            if before.kind in ("name", "text") and before.text != "return" or before.text in ASKING | {")", "]"}:
-                break
             start, after = start - 1, after + 1
-        return start, after
+        return start < first and (tokens[after].text in CHANGING or tokens[start - 1].text in ("&", "++", "--"))
 
     @staticmethod
     def _read(file: File, start: int, after: int, is_only_read: bool) -> None:

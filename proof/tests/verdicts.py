@@ -11,6 +11,11 @@ UNKNOWN_CUTS = tuple(f"unknown cut {each}" for each in (
     "written between parentheses",
     "written by a macro",
     "written through an array",
+    "by a variable of the type of a field",
+    "by a type that is a pointer",
+    "by the pointer of a helper",
+    "by the view of a structure",
+    "written between parentheses after a condition",
     "in a macro",
     "by a constant type",
 ))
@@ -31,8 +36,9 @@ VERDICTS = {
     "held cut and converted": (EQUAL, EQUAL, EQUAL),
     "held cut by a helper that is given": (EQUAL, EQUAL, EQUAL),
     "held cut by a field of bits": (EQUAL, PARTIAL, EQUAL),
-    **dict.fromkeys(UNKNOWN_CUTS[:-2], (EQUAL, DIVERGES, EQUAL)),
-    **dict.fromkeys(UNKNOWN_CUTS[-2:], (EQUAL, EQUAL, EQUAL)),
+    **dict.fromkeys(UNKNOWN_CUTS, (EQUAL, EQUAL, EQUAL)),
+    **dict.fromkeys(UNKNOWN_CUTS[:7], (EQUAL, DIVERGES, EQUAL)),
+    "unknown cut written between parentheses after a condition": (EQUAL, PARTIAL, EQUAL),
 }
 EACH_BIT = "each entry is seen, not each bit of each entry"
 EACH_ENTRY = "or for `stack-index` that each entry is right"
@@ -61,5 +67,5 @@ SEEN_IN_NO_MODE = (
     "table of masks of a quotient", "undefined after a branch", "undefined at an index",
     "held cut of a nested field", "held cut of a returned value", "held cut by a mask",
     "held cut twice", "held cut and converted", "held cut by a helper that is given",
-    *UNKNOWN_CUTS[-2:],
+    *(each for each in UNKNOWN_CUTS[7:] if not each.endswith("after a condition")),
 )

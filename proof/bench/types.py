@@ -60,6 +60,23 @@ RUNTIME = {
     "__aeabi_llsr": Prototype(WIDE_KIND, (WIDE_KIND, WORD_KIND), ("", "")),
     "__aeabi_lasr": Prototype(WIDE_KIND, (WIDE_KIND, WORD_KIND), ("", "")),
 }
+OPERATIONS = ("add", "sub", "rsub", "mul", "div")
+COMPARISONS = ("cmpeq", "cmplt", "cmple", "cmpge", "cmpgt", "cmpun")
+INTEGERS = {"i": WORD_KIND, "ui": WORD_KIND, "l": WIDE_KIND, "ul": WIDE_KIND}
+
+
+def _floating(letter: str, kind: Kind) -> dict[str, Prototype]:
+    found = {name: Prototype(kind, (kind, kind), ("", "")) for name in OPERATIONS}
+    found |= {name: Prototype(WORD_KIND, (kind, kind), ("", "")) for name in COMPARISONS}
+    named = {f"__aeabi_{letter}{name}": prototype for name, prototype in found.items()}
+    for name, integer in INTEGERS.items():
+        named[f"__aeabi_{letter}2{name}z"] = Prototype(integer, (kind,), ("",))
+        named[f"__aeabi_{name}2{letter}"] = Prototype(kind, (integer,), ("",))
+    return named
+
+
+RUNTIME |= _floating("d", WIDE_KIND) | _floating("f", WORD_KIND)
+RUNTIME |= {"__aeabi_d2f": Prototype(WORD_KIND, (WIDE_KIND,), ("",)), "__aeabi_f2d": Prototype(WIDE_KIND, (WORD_KIND,), ("",))}
 
 
 @dataclass(frozen=True)

@@ -104,8 +104,10 @@ def _line(report: dict[str, Any]) -> str:
     unread = report.get("unread")
     if unread:
         told += f" {len(unread)} registers {'cleared' if report['verdict'] == EQUAL else 'not read so far'}: {', '.join(unread)}"
+    kinds = [kind for kind in ("undefined", "endless") if report.get(kind)]
+    only = [f"    {kind} {len(report[kind])}, never compared further: {', '.join(report[kind])}" for kind in kinds]
     held = " (held)" if report.get("held") else ""
-    return "\n".join([f"{head} {told}{held}", *(f"    {reason}" for reason in report["reasons"])])
+    return "\n".join([f"{head} {told}{held}", *(f"    {reason}" for reason in report["reasons"]), *only])
 
 
 def _reported(reports: Iterable[dict[str, Any]], as_document: bool) -> int:

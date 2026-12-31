@@ -10,7 +10,7 @@ from bench.errors import Refused
 TOKEN = re.compile(
     r"(?P<skip>\s+|//[^\n]*|/\*.*?\*/|^[ \t]*\#(?:\\\n|[^\n])*)"
     r"|(?P<text>\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*')"
-    r"|(?P<number>0[xX][0-9a-fA-F]+[uUlL]*|0[bB][01]+[uUlL]*|\d+[uUlL]*)"
+    r"|(?P<number>0[xX][0-9a-fA-F]+[uUlL]*|0[bB][01]+[uUlL]*|\d+\.\d+[fF]?|\d+[uUlL]*)"
     r"|(?P<name>[A-Za-z_]\w*)"
     r"|(?P<mark><<=|>>=|\.\.\.|->|\+\+|--|<<|>>|<=|>=|==|!=|&&|\|\||[-+*/%&|^]=|[^\s\w])",
     re.DOTALL | re.MULTILINE,
@@ -95,7 +95,21 @@ def number_of(text: str) -> int:
     return int(digits, 8 if digits[0] == "0" and not set(digits) & set("89") else 10)
 
 
+def _decimal(text: str) -> Iterator[str]:
+    whole, _, rest = text.partition(".")
+    fraction = rest.rstrip("fF")
+    places = len(fraction) if int(fraction) else 0
+    value, tail = int(whole + fraction[:places]), rest[len(fraction) :]
+    for changed in (value + 1, value - 1)[: 2 if value else 1]:
+        digits = str(changed).zfill(places + 1)
+        cut = len(digits) - places
+        yield f"{digits[:cut]}.{digits[cut:] or fraction}{tail}"
+
+
 def _number(text: str) -> Iterator[str]:
+    if "." in text:
+        yield from _decimal(text)
+        return
     value, tail = number_of(text), text[len(text.rstrip("uUlL")) :]
     yield f"{value + 1}{tail}"
     if value:

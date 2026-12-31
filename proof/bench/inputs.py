@@ -7,8 +7,8 @@ from dataclasses import replace
 
 from capstone import arm
 
-from bench.case import ANSWERS, DEVICES, FILL, FILLS, Case, Cell
-from bench.decode import Instruction
+from bench.case import ANSWERS, DEVICES, FILL, FILLS, Call, Case, Cell, with_answer
+from bench.decode import CALLS, Instruction
 from bench.gamemap import Function
 from bench.layout import REGISTERS
 from bench.objects import POINTERS
@@ -27,11 +27,14 @@ UNTELLING = frozenset((arm.ARM_REG_SP, arm.ARM_REG_PC))
 LARGEST_CONSTANT = 70_000
 MOST_CELLS = 64
 MOST_TABLE = 256
+WIDENED, REPEATED, BROKEN = 0.08, 0.08, 0.75
 SPARE = 4
 WORD = (1 << 32) - 1
 HALVES = frozenset((1, 2))
 MEMORY, MEMORY_END = 0x02000000, 0x02400000
 MOST_ALIKE = 60
+WIDE = (1 << 64) - 1
+SIGN = 1 << 63
 
 
 def _told_by(instructions: Iterable[Instruction]) -> set[int]:
@@ -55,12 +58,20 @@ def constants_of(subject: Subject) -> tuple[int, ...]:
     return tuple(sorted(found | _told_by(subject.mine.instructions.values()) | subject.mine.values.constants))
 
 
+def wides_of(subject: Subject) -> tuple[int, ...]:
+    found = subject.wides | subject.mine.values.wides
+    return tuple(sorted({each & WIDE for value in found for each in (value - 1, value, value + 1, value ^ SIGN)}))
+
+
 class Inputs:
     def __init__(self, subject: Subject, rng: random.Random) -> None:
         self.subject, self.rng = subject, rng
-        self.constants, self.written = constants_of(subject), tuple(sorted(subject.written))
+        self.constants, self.wides = constants_of(subject), wides_of(subject)
+        self.written = tuple(sorted(subject.written))
         self.words = subject.layout.words
         self.admits_null: set[int] = set()
+        sites = sum(each.raw.id in CALLS for each in subject.code.instructions.values())
+        self.asked = sites if sites > ANSWERS else 0
         game, module = subject.bench.game, subject.function.module
         self.images = [
             (extent.start, extent.start + extent.size) for name in {"arm9", module} for extent in (game.module(name).extent,)
@@ -136,7 +147,44 @@ class Inputs:
             case = self._mutated_once(case, fresh if fresh and self.rng.random() < 0.5 else cells)
         return case
 
+    def _widened(self, case: Case, cells: list[tuple[int, int]]) -> Case:
+        rng, value = self.rng, self.rng.choice(self.wides)
+        halves = value & WORD, value >> 32
+        words = [rank for rank, kind in enumerate(self.words) if kind.form == "low half"]
+        known = {address for address, size in cells if size == 4 and not self.is_fixed(address)}
+        starts = sorted(address for address in known if address + 4 in known)
+        place = rng.choice(("answers", "fill", *(("words",) if words else ()), *(("cells",) if starts else ())))
+        if place == "words":
+            whole, at = (*case.registers, *case.stack), rng.choice(words)
+            whole = (*whole[:at], *halves, *whole[at + 2 :])
+            return replace(case, registers=whole[:REGISTERS], stack=whole[REGISTERS:])
+        if place == "cells":
+            at = rng.choice(starts)
+            return with_cell(with_cell(case, (at, halves[0], 4)), (at + 4, halves[1], 4))
+        if place == "answers":
+            at = rng.randrange(ANSWERS - 1)
+            return replace(case, answers=(*case.answers[:at], *halves, *case.answers[at + 2 :]))
+        rank, at = rng.randrange(FILLS), 8 * rng.randrange(FILL // 8)
+        fill = case.fills[rank]
+        return replace(case, fills=_with(case.fills, rank, fill[:at] + value.to_bytes(8, "little") + fill[at + 8 :]))
+
+    def note_calls(self, calls: list[Call]) -> None:
+        if len(calls) > min(ANSWERS, len({each.site for each in calls})):
+            self.asked = max(self.asked, len(calls))
+
+    def _repeated(self, case: Case) -> Case:
+        rng = self.rng
+        value = rng.choice((0, 1, rng.choice(case.answers), self.answer()))
+        answers = (value,) * ANSWERS
+        if rng.random() < BROKEN:
+            answers = with_answer(answers, rng.randrange(max(ANSWERS, self.asked)), rng.choice((0, 1, self.answer())))
+        return replace(case, answers=answers)
+
     def _mutated_once(self, case: Case, cells: list[tuple[int, int]]) -> Case:
+        if self.wides and self.rng.random() < WIDENED:
+            return self._widened(case, cells)
+        if self.asked and self.rng.random() < REPEATED:
+            return self._repeated(case)
         rng, draw = self.rng, self.rng.random()
         if draw < 0.25 and self.words:
             word = rng.randrange(len(self.words))
@@ -144,7 +192,7 @@ class Inputs:
                 return replace(case, registers=_with(case.registers, word, self.value(word)))
             return replace(case, stack=_with(case.stack, word - REGISTERS, self.value(word)))
         if draw < 0.42:
-            return replace(case, answers=_with(case.answers, rng.randrange(ANSWERS), self.answer()))
+            return replace(case, answers=with_answer(case.answers, rng.randrange(max(ANSWERS, self.asked)), self.answer()))
         if draw < 0.45:
             return replace(case, fills=_with(case.fills, rng.randrange(FILLS), self.fill()))
         if draw < 0.47:

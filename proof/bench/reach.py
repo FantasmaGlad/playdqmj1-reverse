@@ -6,14 +6,16 @@ from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 
-from bench.case import ANSWERS, DEVICES, FILL, FILLS, Call, Case
+from bench.case import ANSWERS, DEVICES, FILL, FILLS, UNDEFINED, Call, Case
 from bench.errors import Refused
 from bench.files import read_json
 from bench.gamemap import LARGEST_MAP, Function, GameMap
 from bench.layout import REGISTERS, Layout, unknown
-from bench.machine import LAST_PAGE, Processor, Setting
+from bench.machine import Processor
+from bench.memory import LAST_PAGE
 from bench.objects import POINTERS
 from bench.session import Session
+from bench.setting import Setting
 from bench.states import State
 from bench.workers import each_apart
 
@@ -69,8 +71,8 @@ class Explorer:
         self.modules = state.modules
         setting = Setting(state, b"", known, self._layout, False)
         setting.most_instructions = MOST_INSTRUCTIONS
-        self.division, self.setting = game.division(), setting
-        self.processor = Processor(setting, self.division)
+        self.pure, self.setting = game.pure(), setting
+        self.processor = Processor(setting, self.pure)
 
     def _layout(self, address: int) -> Layout:
         order = sorted(self.modules, key=lambda module: module != self.module)
@@ -94,7 +96,7 @@ class Explorer:
 
     def explore(self, function: Function) -> Tally:
         rng, tally = random.Random(f"{SEED} {function.address}"), Tally(function.address)
-        inside = self.processor.inside = ((function.address, function.end), *self.division)
+        inside = self.processor.inside = ((function.address, function.end), *self.pure)
         kept: list[tuple[Case, list[tuple[int, int]]]] = []
         for _ in range(TRIES):
             case = self._case(rng, kept)
@@ -109,7 +111,7 @@ class Explorer:
                 tally.faults[outcome.fault] += 1
                 calls = (event for event in outcome.events if isinstance(event, Call))
                 gave = any(isinstance(value, tuple) for call in calls for value in call.arguments)
-                tally.is_filled = tally.is_filled or outcome.fault == "undefined" and gave
+                tally.is_filled = tally.is_filled or outcome.fault == UNDEFINED and gave
             if len(kept) < MOST_KEPT:
                 owner = self.game.module(self.module)
                 kept.append((case, [cell for cell in self.processor.reads if owner.owner(cell[0]) is None and cell[0] < LAST_PAGE]))

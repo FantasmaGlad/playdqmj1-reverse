@@ -81,7 +81,7 @@ class Written:
         if at >= len(self.tokens) or depth > DEEPEST:
             return None
         token = self.tokens[at]
-        if token.kind == "number":
+        if token.kind == "number" and "." not in token.text:
             return number_of(token.text), at + 1
         if token.kind == "text" and token.text[0] == "'":
             value = _letter(token.text)
@@ -140,9 +140,15 @@ class Written:
     def _is_followed(token: Token, known: frozenset[str]) -> bool:
         return token.kind == "name" and token.text not in KEYWORDS and token.text not in known
 
-    def values(self, functions: frozenset[str], known: frozenset[str]) -> frozenset[int]:
+    def tokens_of(self, functions: frozenset[str], known: frozenset[str]) -> Iterator[Token]:
+        return (token for part in self._parts(functions, known) for token in self.tokens[slice(*part)])
+
+    def found(self, functions: frozenset[str], known: frozenset[str]) -> set[int]:
         found: set[int] = set()
         for low, high in self._parts(functions, known):
             for at in range(low, high):
                 self._sum(at, 0, found)
-        return frozenset(signed(value + by & MASK) for value in found for by in (-1, 0, 1))
+        return found
+
+    def values(self, functions: frozenset[str], known: frozenset[str]) -> frozenset[int]:
+        return frozenset(signed(value + by & MASK) for value in self.found(functions, known) for by in (-1, 0, 1))

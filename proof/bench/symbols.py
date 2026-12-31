@@ -7,7 +7,7 @@ from pathlib import Path
 
 from bench.errors import Refused
 from bench.files import read_text
-from bench.gamemap import MODULES, GameMap, Place
+from bench.gamemap import HELPERS, MODULES, GameMap, Place
 
 FOLDER = Path("rom/eur")
 LARGEST_LIST = 16 << 20
@@ -40,6 +40,10 @@ class Symbols:
         self.names: dict[Place, str] = {}
         for module in MODULES:
             self._read(root / FOLDER / f"{module}.sym", module, game)
+        for name, address in HELPERS.items():
+            if name not in self.by_name and address in game.module("arm9").functions:
+                self.by_name[name] = Symbol(name, "arm9", address, True)
+                self.names.setdefault(("arm9", address), name)
 
     def functions(self) -> Iterator[Symbol]:
         return (symbol for symbol in self.by_name.values() if symbol.is_function)

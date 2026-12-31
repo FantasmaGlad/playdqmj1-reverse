@@ -13,7 +13,7 @@ from bench.results import MUTANTS, Results
 from bench.session import Session
 
 LARGEST_PROOF = 32 << 20
-SCHEMA = 1
+SCHEMA = 2
 NEEDED = (SIMULATED, STRICT, REAL, MUTANTS)
 
 
@@ -26,14 +26,16 @@ class Recorder:
         self.session, self.bench = session, session.bench
         self.results = Results(self.bench)
         self.missing: list[str] = []
+        self.is_older = False
         self.fingerprints: dict[str, dict[str, str]] = {}
 
     def _before(self, module: str) -> dict[str, dict[str, Any]]:
-        path = self.session.tree.root / "proof" / f"{module}.json"
+        path, self.is_older = self.session.tree.root / "proof" / f"{module}.json", False
         if not path.exists():
             return {}
         given = read_json(path, LARGEST_PROOF)
         try:
+            self.is_older = given["schema"] != SCHEMA
             return {entry["address"]: entry for entry in given["entries"]}
         except (KeyError, TypeError) as error:
             raise Refused(path, 0, f"not the evidence of a module: {error!r}") from error
@@ -67,6 +69,8 @@ class Recorder:
             "simulated": _measured(simulated),
             "real": _measured(real),
             "infeasible": simulated["infeasible"],
+            "undefined": len(simulated["undefined"]),
+            "endless": len(simulated["endless"]),
             "bounds": sum(row.startswith("domain") for row in bounds) + self._narrowed(name),
             "mutants": {each: mutants[each] for each in ("planted", "refused", "equivalent", "justified", "sites")},
             "object": printed["object"],
@@ -113,7 +117,10 @@ class Recorder:
             fresh = {entry["address"] for entry in entries}
             alive = {f"{self.bench.symbols.by_name[name].address:#010x}" for name in self.bench.program.functions(module)}
             asked = {f"{self.bench.symbols.by_name[name].address:#010x}" for name in names}
-            entries += [entry for address, entry in before.items() if address in alive - asked and address not in fresh]
+            kept = [entry for address, entry in before.items() if address in alive - asked and address not in fresh]
+            if self.is_older:
+                self.missing += [f"{entry['name']}: its evidence is of another schema, record it again" for entry in kept]
+            entries += [] if self.is_older else kept
             entries.sort(key=lambda entry: entry["address"])
             path = self.session.tree.root / "proof" / f"{module}.json"
             write_whole(path, as_json({"schema": SCHEMA, "module": module, "entries": entries}))

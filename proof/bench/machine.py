@@ -5,44 +5,32 @@ from collections import Counter
 from collections.abc import Callable
 
 from unicorn import (
-    UC_ARCH_ARM,
     UC_HOOK_BLOCK,
     UC_HOOK_MEM_READ,
     UC_HOOK_MEM_UNMAPPED,
     UC_HOOK_MEM_WRITE,
     UC_MEM_FETCH_UNMAPPED,
-    UC_MODE_ARM,
-    UC_PROT_ALL,
-    UC_PROT_READ,
-    UC_PROT_WRITE,
     Uc,
     UcError,
 )
 from unicorn import arm_const as names
 
-from bench.case import Access, Call, Case, Outcome
+from bench.aimed import Aim, Stored, aims_of, told_by
+from bench.case import ENDLESS, UNDEFINED, Access, Call, Case, Outcome, Told
 from bench.layout import REGISTERS, Layout
+from bench.memory import DISPLAY, DISPLAY_END, STOP, Memory
 from bench.objects import content_for, end_of, given_by
-from bench.program import LARGEST_PROGRAM, OURS
-from bench.states import PAGE, State, lazy_page
+from bench.setting import Setting, is_device
 from bench.types import Kind
 
-STOP = 0x027FF000
 TOP = 0x027E3C00
 DEPTH = 0x3000
-FRAME = 0x400
+FRAME, ROOM = 0x400, 0x100
 FLOOR = TOP - DEPTH
 CEILING = TOP + FRAME
-DEVICES = ((0x04000000, 0x04002000), (0x04100000, 0x04100020))
-DISPLAY, DISPLAY_END = 0x05000000, 0x08000000
-MOST_PAGES = 400
-TRANSLATED = 32 << 20
-LAST_PAGE = 0xFFFFF000
-MOST_INSTRUCTIONS = 200_000
 MOST_WRITTEN = 1 << 17
 MOST_WRITERS = 1024
-MOST_CALLS = 32
-TOO_MANY_CALLS, ENDLESS = "too many calls", "endless"
+TOO_MANY_CALLS = "too many calls"
 USER_MODE, THUMB_BIT = 0x1F, 0x20
 SAVED = 0x5AFE0000
 ARGUMENTS = tuple(names.UC_ARM_REG_R0 + rank for rank in range(REGISTERS))
@@ -51,45 +39,20 @@ LEFT = tuple(zip((*ARGUMENTS[1:], names.UC_ARM_REG_R12), (0xBAD10001, 0xBAD10002
 WORD = (1 << 32) - 1
 
 
-def is_device(address: int) -> bool:
-    return any(low <= address < high for low, high in DEVICES)
-
-
-class Setting:
-    def __init__(self, state: State, program: bytes, known: frozenset[int], layouts: Callable[[int], Layout], through: bool) -> None:
-        self.state, self.program, self.known, self.layouts, self.through = state, program, known, layouts, through
-        self.cuts: frozenset[int] = frozenset()
-        self.most_instructions = MOST_INSTRUCTIONS
-        self.has_buffers = False
-        self.most_calls = MOST_CALLS
-        self.runnable: tuple[tuple[int, int], ...] = ()
-
-
-class Processor:
+class Processor(Memory):
     def __init__(self, setting: Setting, inside: tuple[tuple[int, int], ...]) -> None:
-        self.setting, self.inside = setting, inside
-        self.uc = Uc(UC_ARCH_ARM, UC_MODE_ARM)
-        self.uc.ctl_set_tcg_buffer_size(TRANSLATED)
-        self.uc.ctl_set_cpu_model(names.UC_CPU_ARM_946)
-        for address, content in setting.state.parts:
-            self.uc.mem_map(address, len(content))
-            self.uc.mem_write(address, content)
-        self._forbid(setting.runnable)
-        self.uc.mem_map(OURS, LARGEST_PROGRAM)
-        self.uc.mem_write(OURS, setting.program)
-        self.uc.mem_map(STOP, PAGE)
-        for low, high in DEVICES:
-            self.uc.mem_map(low, high - low + PAGE - 1 & -PAGE)
-        self.pages: set[int] = set()
-        self.before: dict[int, int] = {}
+        super().__init__(setting)
+        self.inside = inside
         self.frame = self.read(TOP, FRAME)
         self.blocks: set[tuple[int, int]] = set()
+        self.block, self.is_first_time = (0, 0), False
         self.work = 0
+        self.halts_on: frozenset[bool] = frozenset()
+        self.shift = 0
         self.saved_slots: frozenset[int] | None = None
         self.on_load: Callable[[int], None] | None = None
         self.on_store: Callable[[int, int, int], None] | None = None
         self.handles: list[int] = []
-        self.is_broken = False
         self._clear(None)
         self.hook(UC_HOOK_MEM_WRITE, self._on_write)
         self.hook(UC_HOOK_MEM_READ, self._on_read)
@@ -102,16 +65,8 @@ class Processor:
         else:
             self.hook(UC_HOOK_BLOCK, self._on_block)
 
-    def _forbid(self, runnable: tuple[tuple[int, int], ...]) -> None:
-        if not runnable:
-            return
-        for start, content in self.setting.state.parts:
-            self.uc.mem_protect(start, len(content), UC_PROT_READ | UC_PROT_WRITE)
-        for low, high in runnable:
-            self.uc.mem_protect(low & -PAGE, (high + PAGE - 1 & -PAGE) - (low & -PAGE), UC_PROT_ALL)
-
     def _clear(self, case: Case | None) -> None:
-        self.base: dict[int, int] = {}
+        self.forget()
         self.now: dict[int, int] = {}
         self.since: dict[int, int] = {}
         self.written = bytearray(DEPTH + FRAME)
@@ -121,12 +76,16 @@ class Processor:
         self.writes: dict[tuple[int, int], None] = {}
         self.events: list[Call | Access] = []
         self.turns: dict[int, int] = {}
-        self.fault: str | None = None
-        self.is_wild = False
         self.called: int | None = None
         self.salt: int | None = None
         self.escaped = False
         self.writers: dict[int, int] = {}
+        self.aimed: dict[int, Stored] = {}
+        self.log: list[tuple[int, int, int, Told]] = []
+        self.entry, self.depth, self.is_entering = 0, FLOOR, False
+        self.first_entry: tuple[int, int] | None = None
+        self.handed = WORD
+        self.is_halted = False
         self.case = case
         self.top = TOP
         self.declared = self.ceiling = CEILING
@@ -134,53 +93,13 @@ class Processor:
     def _on_unmapped(self, uc: Uc, access: int, address: int, size: int, _value: int, _data: object) -> bool:
         if access == UC_MEM_FETCH_UNMAPPED:
             return False
-        return self._map(address, size)
-
-    def _map(self, address: int, size: int) -> bool:
-        self.is_wild = self.is_wild or not DISPLAY <= address < DISPLAY_END
-        if address + size > LAST_PAGE:
-            self.fault = self.fault or "end of the memory"
-            return False
-        if len(self.pages) >= MOST_PAGES:
-            self.fault = "too many pages"
-            return False
-        for page in {address & -PAGE, address + size - 1 & -PAGE}:
-            if page not in self.pages:
-                self.uc.mem_map(page, PAGE)
-                self.uc.mem_write(page, lazy_page(page))
-                self.pages.add(page)
-        return True
-
-    def read(self, address: int, size: int) -> bytes:
-        try:
-            return bytes(self.uc.mem_read(address, size))
-        except UcError:
-            return b"".join(lazy_page(at & -PAGE)[at % PAGE : at % PAGE + 1] for at in range(address, address + size))
-
-    def pristine(self, address: int, size: int) -> int:
-        content = enumerate(self.read(address, size), address)
-        return int.from_bytes(bytes(self.before.get(at, byte) for at, byte in content), "little")
-
-    def given(self, address: int, size: int) -> int:
-        content = enumerate(self.read(address, size), address)
-        return int.from_bytes(bytes(self.base.get(at, byte) for at, byte in content), "little")
-
-    def _remember(self, address: int, size: int) -> bool:
-        try:
-            content = self.uc.mem_read(address, size)
-        except UcError:
-            if not self._map(address, size):
-                return False
-            content = self.uc.mem_read(address, size)
-        for at, byte in enumerate(content, address):
-            if at not in self.base:
-                self.base[at] = byte
-                self.before.setdefault(at, byte)
-        return True
+        return self.map_page(address, size)
 
     def _on_write(self, _uc: Uc, _access: int, address: int, size: int, value: int, _data: object) -> None:
         value &= (1 << 8 * size) - 1
         self.work += 1
+        if self.is_entering and not self._is_own():
+            self._enter()
         if self.on_store is not None:
             self.on_store(address, size, value)
         if address % size:
@@ -191,10 +110,11 @@ class Processor:
                 at = self.uc.reg_read(names.UC_ARM_REG_PC)
                 self.writers.update((place, at) for place in range(address, address + size))
             return
-        if size == 4 and self._points_home(value) and self._is_own():
-            self.escaped = True
+        if size == 4 and self.owns(value):
+            self.aimed[address] = Stored(value, self.entry, self.depth)
+            self.escaped = self.escaped or self._points_home(value) and self._is_own()
         if address >> 24 == 4 and is_device(address):
-            self.events.append(Access("write", address, size, value, self._newly_changed()))
+            self.events.append(Access("write", address, size, value, self._newly_changed(), self._aims()))
             return
         if DISPLAY <= address < DISPLAY_END:
             self.events.append(Access("write", address, size, value))
@@ -203,6 +123,20 @@ class Processor:
         if len(self.base) > MOST_WRITTEN:
             self.fault = self.fault or "too many writes"
             self.uc.emu_stop()
+
+    def _enter(self) -> None:
+        self.is_entering = False
+        self.entry, self.depth = (self.uc.reg_read(each) for each in (names.UC_ARM_REG_PC, names.UC_ARM_REG_SP))
+        self.first_entry = self.first_entry or (self.entry, self.top - self.depth)
+
+    def _aims(self) -> dict[int, Aim]:
+        return aims_of(self.aimed, self.now, self._shown_at) if self.aimed else {}
+
+    def _shown_at(self, address: int) -> tuple[int | None, ...]:
+        content, written = self.read(address, 4), self.written[address - FLOOR : address - FLOOR + 4]
+        if len(written) == 4 and all(written) and self.owns(int.from_bytes(content, "little")):
+            return (None,)
+        return tuple(byte if mark else None for byte, mark in zip(content, written, strict=False))
 
     def owns(self, address: int) -> bool:
         return FLOOR <= address < self.ceiling
@@ -223,8 +157,9 @@ class Processor:
         return {at: byte for at, byte in self.now.items() if byte != self.base[at]}
 
     def _note(self, address: int, size: int, value: int) -> None:
+        self.log.append((len(self.events), address, size, told_by(self.aimed.get(address), value)))
         for at in range(address, address + size):
-            if at not in self.base and not self._remember(address, size):
+            if at not in self.base and not self.remember(address, size):
                 return
             self.since.setdefault(at, self.now.get(at, self.base[at]))
             self.now[at] = value & 255
@@ -239,7 +174,7 @@ class Processor:
                 if address >= self.declared:
                     self.fault = self.fault or "undeclared argument"
             elif not self.written[address - FLOOR]:
-                self.fault = self.fault or "undefined"
+                self._read_undefined(address)
         elif address >> 24 == 4 and is_device(address):
             turn = self.turns.get(address, 0)
             self.turns[address] = turn + 1
@@ -255,13 +190,30 @@ class Processor:
                 turns = self.late.setdefault((address, size), Counter())
                 turns[len(self.sites)] += 1
 
+    def _read_undefined(self, address: int) -> None:
+        self.fault = self.fault or UNDEFINED
+        if self.is_halted or (self.escaped or address >= self.handed) not in self.halts_on:
+            return
+        self.is_halted = True
+        (start, size), at = self.block, self.uc.reg_read(names.UC_ARM_REG_PC)
+        if self.is_first_time and start <= at < start + size:
+            self.blocks.discard(self.block)
+            self.blocks.add((start, at - start))
+        self.uc.emu_stop()
+
     def _mixed(self, address: int) -> int:
         if self.salt is None:
             self.salt = zlib.crc32(repr(self.case.devices).encode())
         return (address ^ self.salt) * 0x9E3779B1 >> 16
 
     def _on_own_block(self, _uc: Uc, address: int, size: int, _data: object) -> None:
-        self.blocks.add((address, size))
+        self.is_entering = True
+        self._note_block(address, size)
+
+    def _note_block(self, address: int, size: int) -> None:
+        self.block = address, size
+        self.is_first_time = self.block not in self.blocks
+        self.blocks.add(self.block)
 
     def _on_cut(self, uc: Uc, address: int, _size: int, _data: object) -> None:
         if address != self.start:
@@ -271,7 +223,7 @@ class Processor:
     def _on_block(self, uc: Uc, address: int, size: int, _data: object) -> None:
         for low, high in self.inside:
             if low <= address < high:
-                self.blocks.add((address, size))
+                self._note_block(address, size)
                 return
         if address != STOP:
             self.called = address
@@ -285,30 +237,22 @@ class Processor:
             self.uc.hook_del(handle)
         del self.uc
 
-    @property
-    def is_worn(self) -> bool:
-        return self.is_broken or len(self.pages) > MOST_PAGES // 2
-
-    def _undo(self) -> None:
-        for address, byte in self.before.items():
-            self.uc.mem_write(address, bytes((byte,)))
-        self.before.clear()
-
     def _prepare(self, start: int, is_thumb: bool, case: Case) -> bool:
-        self._undo()
+        self.undo()
         self._clear(case)
         self.start = start
         for address, value, size in case.memory:
-            if not self._remember(address, size):
+            if not self.remember(address, size):
                 return False
             content = (value & (1 << 8 * size) - 1).to_bytes(size, "little")
             self.uc.mem_write(address, content)
             self.base.update(enumerate(content, address))
-        self.top = TOP - 4 * case.is_lowered
+        self.top = TOP - 4 * case.is_lowered + self.shift
         self.uc.mem_write(FLOOR, bytes((case.poison,)) * DEPTH + self.frame)
         self.uc.mem_write(self.top, b"".join((word & WORD).to_bytes(4, "little") for word in case.stack))
-        self.ceiling = self.top + 4 * len(case.stack)
-        self.written[self.top - FLOOR : self.ceiling - FLOOR] = b"\1" * 4 * len(case.stack)
+        self.ceiling = self.top - self.shift + 4 * len(case.stack) + ROOM * self.setting.through
+        self.written[self.top - FLOOR : self.top + 4 * len(case.stack) - FLOOR] = b"\1" * 4 * len(case.stack)
+        self.uc.context_restore(self.untouched)
         write = self.uc.reg_write
         write(names.UC_ARM_REG_CPSR, USER_MODE | THUMB_BIT * is_thumb)
         for register, value in zip(ARGUMENTS, case.registers, strict=True):
@@ -360,15 +304,16 @@ class Processor:
                 value = self.uc.reg_read(ARGUMENTS[word])
             else:
                 value = int.from_bytes(self.read(stack + 4 * (word - REGISTERS), 4), "little")
+            self.handed = min(self.handed, value) if self.owns(value) else self.handed
             arguments.append(self._token(value, kind, callee, word) if self.owns(value) else value)
             if self.owns(value) and kind.form == "pointer" and kind.size and not kind.is_constant:
                 filled.append((word, value, min(kind.size, CEILING - value)))
         site = self.uc.reg_read(names.UC_ARM_REG_LR)
         self.sites.append(site)
-        self.events.append(Call(callee, site, tuple(arguments), self._newly_changed()))
+        self.events.append(Call(callee, site, tuple(arguments), self._newly_changed(), self._aims()))
         self._return(layout, case.answers, rank)
         for address, value, size in case.storm.get(rank, ()):
-            if self._remember(address, size):
+            if self.remember(address, size):
                 self._note(address, size, value)
                 self.uc.mem_write(address, (value & (1 << 8 * size) - 1).to_bytes(size, "little"))
         for word, address, size in filled:
@@ -397,4 +342,7 @@ class Processor:
     def _outcome(self) -> Outcome:
         read = self.uc.reg_read
         is_saved = read(names.UC_ARM_REG_SP) == self.top and all(read(register) == SAVED + rank for rank, register in enumerate(KEPT))
-        return Outcome(read(ARGUMENTS[0]), read(ARGUMENTS[1]), is_saved, self._changed(), self.events, self.fault, self.is_wild, self.escaped)
+        return Outcome(
+            read(ARGUMENTS[0]), read(ARGUMENTS[1]), is_saved, self._changed(), self.events, self.fault, self.is_wild, self.escaped,
+            self.is_halted, self._aims(), self.log, self.base,
+        )

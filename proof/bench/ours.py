@@ -7,19 +7,21 @@ from dataclasses import dataclass, field, replace
 import capstone
 from capstone import arm
 
-from bench.decode import CALLS, PC, STRANGE, Edge, Instruction
+from bench.decode import CALLS, PC, STRANGE, Edge, Instruction, Words
 from bench.flags import CARRY, CHAINED, DIFFERENCES, NEGATIVE, OVERFLOW, ZERO, Operand, Setter, holds, setter_of
 from bench.held import Guard
+from bench.levels import LEVEL, by_feeder, is_on_zero, levels_of, without_reader
 from bench.program import LARGEST_PROGRAM, OURS, Placed
-from bench.values import Values
+from bench.turns import BIT, REFINED, SAME, Test
+from bench.values import BELOW, UNDER, Values
 
 ANY = frozenset(flags << 28 for flags in range(16) if flags << 28 & (NEGATIVE | ZERO) != NEGATIVE | ZERO)
 APART = frozenset(each for each in ANY if not each & ZERO or each & CARRY and not each & OVERFLOW)
 FROM_NOUGHT = frozenset(each for each in ANY if each & CARRY and not each & OVERFLOW)
 TAKEN, PASSED, CARRIED, KEPT = "taken", "passed", "carry", "no-carry"
 NOUGHT, OTHER, NEGATIVE_SIDE, POSITIVE_SIDE = "zero", "not-zero", "negative", "positive"
-ENTRY, BYTE, ON_STACK = "entry-", "byte-", "stack-index"
-GROUPED = (ENTRY, BYTE)
+ENTRY, BYTE, ON_STACK, BYTES = "entry-", "byte-", "stack-index", "ours byte"
+GROUPED = (ENTRY, BYTE, *REFINED)
 MOST_PLAYED = 256
 SIGN_BIT = 31
 IDLE = frozenset((arm.ARM_INS_NOP,))
@@ -90,17 +92,37 @@ class Ours:
         self.instructions = {each.address: each for low, high, is_thumb in placed.code for each in self._read(low, high, is_thumb)}
         self.starts = [low for low, _, _ in placed.labels]
         end = OURS + len(placed.content)
-        self.values = Values(self.instructions, _Words(placed), placed.relocated, end, placed.objects, self.starts)
+        self.values = Values(self.instructions, Words(placed.content, OURS), placed.relocated, end, placed.objects, self.starts)
         self.probes = {address: probe for address, each in self.instructions.items() if (probe := probe_of(each.raw)) is not None}
+        self.fine, self.levels = {}, frozenset()
         self._draw()
         rough = self.walk(frozenset())
         self.values.settle({address: self._count(address, rough) for address in list(self.values.tables)})
         self._draw()
+        self._refine(rough)
         self.loose = tuple(self._loose())
         for each in self.loose:
             self.values.constants |= set(range(min(each.high - each.base, MOST_PLAYED)))
+        if self.values.stacked:
+            self.values.constants |= set(range(MOST_PLAYED))
         self.whole = self.walk(frozenset())
         self.puzzles = self.values.puzzles | self._unfollowed()
+
+    def _refine(self, rough: Walk) -> None:
+        readers = by_feeder(rough.feeds)
+        self.fine, drawn = self.values.turns.fine(
+            lambda at, test, limit: self._highest(at, test, limit, rough), lambda at: at in self.probes or is_on_zero(self.instructions, readers.get(at, ()))
+        )
+        self.levels = levels_of(self.instructions, readers) - self.values.ending()
+        self.values.constants |= drawn
+
+    def _highest(self, address: int, test: int, limit: Test, rough: Walk) -> list[int]:
+        sides = (False, UNDER), (True, BELOW)
+        return [limit.highest(is_strict) for is_strict, each in sides if self._is_behind(address, Guard(test, 0, *each), rough)]
+
+    @staticmethod
+    def is_folded(goal: Goal) -> bool:
+        return goal[2] == LEVEL or goal[2].startswith((BIT, SAME))
 
     def _draw(self) -> None:
         for address, found in self.instructions.items():
@@ -161,10 +183,11 @@ class Ours:
             path.seen.add(state)
             self._pass(path, state, excused)
         feeds = {reader: frozenset(lasts) for reader, lasts in path.feeds.items()}
+        path.goals -= set(without_reader(path.goals, self.instructions, by_feeder(feeds), excused))
         return Walk(frozenset(path.goals), feeds, frozenset(state.address for state in path.seen))
 
     def _aimed_at(self) -> set[int]:
-        words = _Words(self.placed)
+        words = Words(self.placed.content, OURS)
         return {words[at] & ~1 for at in self.placed.relocated}
 
     def _pass(self, path: Path, state: State, excused: frozenset[Goal]) -> None:
@@ -218,6 +241,10 @@ class Ours:
         if address in self.probes:
             names = (NEGATIVE_SIDE, POSITIVE_SIDE) if self.probes[address][1] else (NOUGHT, OTHER)
             yield from (("ours", address, name, 0) for name in names)
+        if address in self.levels:
+            yield "ours", address, LEVEL, 0
+        if address in self.fine:
+            yield from (("ours", address, name, 0) for name in self.fine[address].wanted.values())
         table = self.values.tables.get(address)
         if table is not None:
             yield from (("ours", address, f"{ENTRY}{rank}", 0) for rank in range(table.count))
@@ -239,6 +266,11 @@ class Ours:
                     yield Loose(at, min(start, high), low, bool(tables))
                 at = max(at, end)
 
+    def unread(self, seen: Collection[tuple]) -> frozenset[Goal]:
+        held = {each.goal(at): (BYTES, at) in seen for each in self.loose for at in range(each.low, each.high)}
+        touched = {goal[1] for goal, is_read in held.items() if is_read} | {each.base for each in self.loose if each.has_table}
+        return frozenset(goal for goal, is_read in held.items() if not is_read and goal[1] in touched)
+
     def place(self, address: int) -> str:
         named = next((name for low, _, name in self.placed.objects if low == address), None)
         if named is not None:
@@ -252,9 +284,8 @@ class Ours:
         return self.place(address), f"{outcome}:{self.place(last)}" if is_shared else outcome
 
     def beside(self, goal: Goal, missing: Collection[Goal]) -> frozenset[Goal]:
-        if not goal[2].startswith(ENTRY):
-            return frozenset((goal,))
-        return frozenset(each for each in missing if each[1] == goal[1] and each[2].startswith(ENTRY))
+        kind = next((each for each in GROUPED if goal[2].startswith(each)), None)
+        return frozenset((goal,)) if kind is None else frozenset(each for each in missing if each[1] == goal[1] and each[2].startswith(kind))
 
     def told_together(self, goals: frozenset[Goal]) -> tuple[str, str]:
         first = min(goals)
@@ -273,6 +304,8 @@ class Ours:
                 outcomes = [f"{kind}{rank}" for rank in _from_ranges(outcome.removeprefix(kind))]
             if kind == BYTE and not known.keys() & {(place, each) for each in outcomes}:
                 known |= {self.told(goal): goal for each in self.loose for goal in map(each.goal, range(each.low, each.high))}
+            if outcome == ON_STACK:
+                known |= {(self.place(at), ON_STACK): ("ours", at, ON_STACK, 0) for at in self.values.unsure}
             if outcomes and all((place, each) in known for each in outcomes):
                 found[place, outcome] = frozenset(known[place, each] for each in outcomes)
         return found
@@ -294,14 +327,3 @@ def _from_ranges(text: str) -> list[int]:
         low, _, high = run.partition("-")
         found += range(int(low), min(int(high or low), LARGEST_PROGRAM) + 1)
     return found
-
-
-class _Words:
-    def __init__(self, placed: Placed) -> None:
-        self.content = placed.content
-
-    def __contains__(self, address: object) -> bool:
-        return isinstance(address, int) and OURS <= address <= OURS + len(self.content) - 4
-
-    def __getitem__(self, address: int) -> int:
-        return int.from_bytes(self.content[address - OURS : address - OURS + 4], "little")

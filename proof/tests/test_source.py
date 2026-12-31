@@ -27,6 +27,13 @@ class Faults(unittest.TestCase):
     def faults(self, *names: str) -> list[str]:
         return sorted(each.shown for each in faults_in(SOURCE, frozenset(names), random.Random(1)))
 
+    def test_a_decimal_constant_changes_by_its_last_digit(self) -> None:
+        source = "double f(int a)\n{\n\treturn a * 0.08f + 400.0 - 0.9;\n}\n"
+        changes = {each.shown for each in faults_in(source, frozenset(("f",)), random.Random(1)) if "." in each.shown}
+        self.assertEqual(changes, {
+            "0.08f becomes 0.09f", "0.08f becomes 0.07f", "400.0 becomes 401.0", "400.0 becomes 399.0", "0.9 becomes 1.0", "0.9 becomes 0.8",
+        })
+
     def test_bodies_are_found_and_macros_are_not(self) -> None:
         self.assertEqual(list(bodies_of(tokens_of(SOURCE))), ["helper", "outer"])
 

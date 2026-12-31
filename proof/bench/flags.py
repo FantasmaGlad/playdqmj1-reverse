@@ -95,7 +95,7 @@ class Setter:
         return signed(left + right + (self.is_chained and bool(flags & CARRY)) & MASK)
 
 
-def _operand(raw: arm.ArmOp) -> Operand | None:
+def operand_of(raw: arm.ArmOp) -> Operand | None:
     if raw.type == arm.ARM_OP_IMM:
         return Operand(None, raw.imm)
     if raw.type != arm.ARM_OP_REG or raw.shift.type == arm.ARM_SFT_RRX:
@@ -107,7 +107,7 @@ def setter_of(found: Instruction) -> Setter | None:
     raw = found.raw
     if raw.id not in DIFFERENCES | SUMS:
         return None
-    operands = [_operand(each) for each in raw.operands]
+    operands = [operand_of(each) for each in raw.operands]
     if len(operands) == 3:
         operands = operands[1:]
     if len(operands) != 2 or None in operands:

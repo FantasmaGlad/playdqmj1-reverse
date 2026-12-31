@@ -7,16 +7,18 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 
 from bench.aim import Aim, sides_of
-from bench.case import Call, Case, Verdict
+from bench.broken import Broken
+from bench.case import ENDLESS, Call, Case, Verdict
 from bench.inputs import Inputs
 from bench.received import Received
 from bench.storm import Reach, stormy
-from bench.subject import Subject
+from bench.subject import EVERY, Subject
 
 MOST_DIFFERENCES = 3
 TRIES_PER_CASE = 50
 WALKING = 0.4
-LIGHT = 12
+LIGHT, HEAVY = 12, 1_000
+OFTEN, RARELY = 0.1, 0.01
 MOST_CELLS = 1_000
 UNSTABLE = "unstable"
 AIMED_AT = (0.25, 0.6, 0.95)
@@ -37,6 +39,7 @@ class Kept:
     cells: list[tuple[int, int]]
     fresh: list[tuple[int, int]] = field(default_factory=list)
     weight: int = 0
+    is_guide: bool = False
 
 
 @dataclass
@@ -57,11 +60,13 @@ class Search:
         self.subject = subject
         self.rng = random.Random(seed)
         self.inputs = Inputs(subject, self.rng)
-        self.reach = Reach(subject)
+        self.reach, self.broken = Reach(subject), Broken(subject)
         self.found = Findings()
         self.given_up: set[tuple] = set()
         self.last: Kept | None = None
         self.end = float("inf")
+        self.fresh_share = OFTEN
+        self.guided: set[tuple] = set()
         self.most = 1 if stop_at_first else MOST_DIFFERENCES
 
     @property
@@ -70,7 +75,8 @@ class Search:
 
     @property
     def is_lacking(self) -> bool:
-        return not self.subject.goals.outcomes | self.subject.sought <= self.subject.coverage.seen
+        subject, seen = self.subject, self.subject.coverage.seen | self.subject.glimpsed.seen
+        return not subject.goals.outcomes | subject.sought <= seen or not subject.mine.unread(seen) <= subject.left_out
 
     @property
     def is_late(self) -> bool:
@@ -107,13 +113,17 @@ class Search:
 
     def step(self) -> None:
         pool, rng, draw = self.found.pool, self.rng, self.rng.random()
-        if not pool or draw < 0.1:
+        if not pool or draw < self.fresh_share:
             kept, case = None, self.inputs.fresh()
         else:
             kept = self.last if draw < WALKING and self.last and self.last.weight <= LIGHT else self._picked()
             case = self.inputs.mutated(kept.case, kept.cells, kept.fresh)
         verdict = self.judge(case, kept)
+        if kept is None:
+            self.fresh_share = RARELY if verdict.original.fault == ENDLESS else OFTEN
         calls = [event for event in verdict.original.events if isinstance(event, Call)]
+        if not verdict.case.is_long:
+            self.inputs.note_calls(calls)
         if verdict.discarded or verdict.difference or not calls or rng.random() >= 0.3:
             return
         storm = stormy(self.reach, self.inputs, calls, verdict.cells)
@@ -133,9 +143,13 @@ class Search:
         verdict = self.subject.compare(case)
         case = verdict.case
         found.tried += 1
-        found.broken |= self.subject.broken_bounds(verdict.original)
+        found.broken |= self.broken.told(verdict.original)
         if verdict.discarded:
             found.counts[f"discarded: {verdict.discarded}"] += 1
+            if verdict.is_partial:
+                self._keep_partly(verdict, case)
+            elif verdict.discarded == ENDLESS and self._guides():
+                found.pool.append(Kept(case, self._given(verdict), [], HEAVY, True))
             return verdict
         found.valid += 1
         found.counts["wild"] += verdict.original.is_wild
@@ -149,6 +163,21 @@ class Search:
         if verdict.difference:
             self._blame(case)
         return verdict
+
+    def _guides(self) -> bool:
+        now = self.subject.watch.now
+        is_new = not now <= self.subject.coverage.seen | self.subject.glimpsed.seen | self.guided
+        self.guided |= now
+        return is_new
+
+    def _given(self, verdict: Verdict) -> list[tuple[int, int]]:
+        return [cell for cell in verdict.cells if cell in self.subject.original.reads][:MOST_CELLS]
+
+    def _keep_partly(self, verdict: Verdict, case: Case) -> None:
+        self._note(verdict, case)
+        if self.subject.glimpse(verdict, self.subject.glimpsed) and not case.is_long:
+            weight = HEAVY if verdict.original.fault == ENDLESS else len(verdict.original.events)
+            self.found.pool.append(Kept(case, self._given(verdict), [], weight))
 
     def _note(self, verdict: Verdict, case: Case) -> None:
         for event in verdict.original.events:
@@ -168,6 +197,7 @@ class Search:
             self.found.differences.append((difference, case))
 
     def confirm(self) -> None:
+        self.subject.is_patient = True
         with_new_processors(self.subject, self._replay)
 
     def _replay(self) -> None:
@@ -179,10 +209,13 @@ class Search:
                 self.subject.undeclared |= received.undeclared()
 
     def _replay_all(self, received: Received | None) -> None:
-        for kept in self.found.pool:
+        for kept in (each for each in self.found.pool if not each.is_guide):
             if received is not None:
                 received.begin()
             verdict = self.subject.compare(kept.case)
+            if verdict.is_partial:
+                self.subject.glimpse(verdict, self.subject.glimpsed_for_good)
+                continue
             if verdict.discarded:
                 self.found.counts[UNSTABLE] += 1
                 continue
@@ -193,14 +226,16 @@ class Search:
 
 
 def with_new_processors[Answer](subject: Subject, act: Callable[[], Answer]) -> Answer:
-    held, subject.pair = (subject.pair, subject.watch, subject.follow, subject.early, subject.counted), ()
-    subject.counted = subject.confirmed
+    held, subject.pair = (subject.pair, subject.setting, subject.watch, subject.follow, subject.early, subject.counted), ()
+    subject.counted, left = subject.confirmed, (subject.endless_left, subject.alike_left, subject.is_patient)
+    subject.endless_left, subject.alike_left, subject.is_patient = EVERY, EVERY, True
     subject.renew()
     try:
         return act()
     finally:
         subject.retire()
-        subject.pair, subject.watch, subject.follow, subject.early, subject.counted = held
+        subject.endless_left, subject.alike_left, subject.is_patient = left
+        subject.pair, subject.setting, subject.watch, subject.follow, subject.early, subject.counted = held
         subject.original, subject.ours = subject.pair
 
 

@@ -57,6 +57,7 @@ def compared(
         return told
     return told | {
         "built": built.cartridge.sha256, "set_aside": rules.set_aside(),
+        "sound_written": rules.written,
         "exclusions": [
             {"name": one.name, "bytes": one.span.size, "proof": one.proof,
              **asdict(rules.used[one.name])}
@@ -163,6 +164,8 @@ def lines(told: dict[str, object]) -> list[str]:
                f"counters={aside['counters']} bytes, "
                f"pointers to moved code={aside['pointers']}")
     out += [_exclusion_line(one) for one in told["exclusions"] if one["checkpoints"]]
+    if told["sound_written"]:
+        out.append(f"  sound compared after all: {told['sound_written']}")
     idle = [one["name"] for one in told["exclusions"] if not one["checkpoints"]]
     out += [f"  exclusions without use here: {', '.join(idle)}"] if idle else []
     return out + _function_lines(told)

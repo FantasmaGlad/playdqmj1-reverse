@@ -12,6 +12,7 @@ from player.scene import Scene
 from player.session import EPILOGUE, walk
 
 LONGEST_WATCH = 1 << 16
+ARM7 = "arm7"
 HEAD = re.compile(r"count=(\d+) dropped=(\d+)")
 WORD = "([0-9a-f]{8})"
 WRITE = re.compile(rf"(arm9|dma9|arm7):(\d+):{WORD}:([124]):{WORD}:{WORD}:{WORD}")
@@ -28,7 +29,8 @@ class Write:
     value: str
 
 
-def _parsed(emulator: Emulator, reply: str) -> tuple[list[Write], int]:
+def told_writes(emulator: Emulator) -> tuple[list[Write], int]:
+    reply = emulator.ask("writes")
     head, *items = re.split(r" (?=arm9:|dma9:|arm7:)", reply)
     counts, found = HEAD.fullmatch(head), [WRITE.fullmatch(item) for item in items]
     if not counts or not all(found) or int(counts[1]) != len(found):
@@ -41,13 +43,25 @@ def _parsed(emulator: Emulator, reply: str) -> tuple[list[Write], int]:
     return writes, int(counts[2])
 
 
+def watch(emulator: Emulator, address: int, count: int) -> None:
+    region_at(address, count)
+    emulator.ask(f"trace {address:08x} {count}")
+
+
+def written_by_arm9(emulator: Emulator) -> str | None:
+    writes, dropped = told_writes(emulator)
+    for one in writes:
+        if one.source != ARM7:
+            return f"the {one.source} wrote {one.address} at picture {one.frame}, from {one.pc}"
+    return f"{dropped} writes were lost, by picture {emulator.frame}" if dropped else None
+
+
 def trace(
     scene: Scene, emulator: Emulator, cartridge: Cartridge, address: int, count: int
 ) -> Iterator[tuple[list[Write], int]]:
-    region_at(address, count)
-    emulator.ask(f"trace {address:08x} {count}")
+    watch(emulator, address, count)
     for _ in walk(scene, [emulator], [cartridge], (*scene.steps, EPILOGUE)):
-        yield _parsed(emulator, emulator.ask("writes"))
+        yield told_writes(emulator)
 
 
 def shown(write: Write, values: bool) -> dict[str, object]:

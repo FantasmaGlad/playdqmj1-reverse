@@ -49,7 +49,7 @@ class ReconcileTest(unittest.TestCase):
             self.assertEqual(self.kept(TAIL, words(counts[0], 5, 6), other), other)
 
 
-class MemoryTest(Bench):
+class MemoryBench(Bench):
     def setUp(self):
         super().setUp()
         self.original = identify(self.bench.rom, fabric.digest(fabric.rom()))
@@ -76,6 +76,8 @@ class MemoryTest(Bench):
     def placed(self, address, data):
         return Written(Span("overlay1", address, len(data)), data)
 
+
+class MemoryTest(MemoryBench):
     def test_placed_code_is_set_aside_and_its_neighbour_is_not(self):
         at = fabric.OVERLAY_FUNCTION - 0x02000000
 

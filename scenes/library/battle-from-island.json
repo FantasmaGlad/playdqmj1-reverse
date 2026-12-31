@@ -191,7 +191,10 @@
   "exclusions": [
     "drawing-commands",
     "main-stack",
-    "interrupt-stack"
+    "interrupt-stack",
+    "sound-progress",
+    "sound-driver-copy",
+    "sound-driver-second-copy"
   ],
   "expected": [
     "576941ac181b411ee5ff3e666488b28418ac86ba762545d828ab4ca7f8fdb876",

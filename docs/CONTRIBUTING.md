@@ -84,6 +84,8 @@ wait
 8. The margin is the time left before the refresh that the loop waits for, once the work of the turn is done. It is negative without a loss when the work waits for a refresh itself, as on the island. A fall of the margin is told and refuses nothing: look at the turn that `compare` names.
 9. The pictures lost and the margin are those of the emulator, and the counters of the functions take their share of the time.
 10. A written function with a new entry has a counter. A fault of the C or of its linking that has no visible effect in the scene is not found.
+11. The rule `sound` sets aside what the ARM7 alone writes, because it follows the cycles spent. With `watched`, the driver tells who writes there during the scene: one write of the ARM9 or of its DMA, on either ROM, or one write lost, and the place is compared until the end of the scene. An emulator watches one place at a time and keeps 4,096 writes. The two copies of the state of the sound driver receive more than that in four pictures: they are not watched, and a fault of the C that writes there is not seen. The orders that the game gives to the sound, from `0x02078b60`, are compared.
+12. The rule `frame` sets a word aside when both ROMs keep there an address of the main stack. Any other value is a difference. The text that it aims at is not compared: the function that held it has returned, and the characters drawn are in the pictures.
 
 ## Map
 

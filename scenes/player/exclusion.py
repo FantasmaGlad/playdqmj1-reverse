@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from player.document import Node, distinct, open_document
@@ -10,9 +10,13 @@ SCHEMA = 1
 LARGEST_FILE = 64 << 10
 MOST_EXCLUSIONS = 64
 FILES, ROM, STACK, TAIL = "files", "rom", "stack", "tail"
-SIZES = {FILES: (4, 64 << 10), ROM: (1, 512), STACK: (4, 16 << 10), TAIL: (8, 1 << 10)}
-WHOLE_WORDS = (FILES, STACK, TAIL)
-PARAMETERS = {ROM: "offset", STACK: "pointer"}
+SOUND, FRAME = "sound", "frame"
+SIZES = {
+    FILES: (4, 64 << 10), ROM: (1, 512), STACK: (4, 16 << 10), TAIL: (8, 1 << 10),
+    SOUND: (4, 8 << 10), FRAME: (4, 4),
+}
+WHOLE_WORDS = (FILES, STACK, TAIL, SOUND, FRAME)
+PARAMETERS = {ROM: "offset", STACK: "pointer", SOUND: "watched", FRAME: "stack"}
 INTERRUPTS = "interrupts"
 HEADER_SIZE = 0x200
 
@@ -24,6 +28,11 @@ class Exclusion:
     rule: str
     proof: str
     parameter: int | None = None
+    watched: bool = False
+    stack: Span | None = None
+
+    def holds(self, address: int) -> bool:
+        return self.stack.address <= address < self.stack.address + self.stack.size
 
 
 @dataclass(frozen=True)
@@ -57,9 +66,18 @@ def _exclusion(node: Node) -> Exclusion:
     if rule == STACK and place.module != DTCM:
         raise node.refuse(f"the rule {rule} covers the fast data")
     parameter = None
-    if rule in PARAMETERS:
+    if rule in (ROM, STACK):
         parameter = _parameter(rule, fields[PARAMETERS[rule]], size)
-    return Exclusion(fields["name"].name(), place, rule, fields["proof"].text(), parameter)
+    watched = rule == SOUND and fields["watched"].boolean()
+    return Exclusion(fields["name"].name(), place, rule, fields["proof"].text(), parameter, watched)
+
+
+def _framed(node: Node, one: Exclusion, found: list[Exclusion]) -> Exclusion:
+    if one.rule != FRAME:
+        return one
+    name = node.holding({"stack"})["stack"]
+    stacks = {each.name: each.span for each in found if each.rule == STACK}
+    return replace(one, stack=stacks[name.one_of(tuple(stacks))])
 
 
 def _exclusions(node: Node) -> dict[str, Exclusion]:
@@ -68,6 +86,10 @@ def _exclusions(node: Node) -> dict[str, Exclusion]:
     entries = fields["exclusions"]
     found = [_exclusion(one) for one in entries.items(0, MOST_EXCLUSIONS)]
     distinct(entries, [one.name for one in found])
+    if sum(one.watched for one in found) > 1:
+        raise entries.refuse("an emulator watches one place at a time")
+    pairs = zip(entries.items(0, MOST_EXCLUSIONS), found)
+    found = [_framed(each, one, found) for each, one in pairs]
     for overlay in {one.span.module for one in found} | {"arm9"}:
         places = sorted(
             (one.span.region.name, one.span.start, one.span.end)
@@ -101,8 +123,10 @@ def _counted(one: Exclusion, mine: Side, other: Side) -> bytes:
 
 
 def _explained(one: Exclusion, mine: Side, other: Side) -> bool:
-    if one.rule == STACK:
+    if one.rule in (STACK, SOUND):
         return True
+    if one.rule == FRAME:
+        return one.holds(word(mine.data, 0)) and one.holds(word(other.data, 0))
     ends = slice(one.parameter, one.parameter + one.span.size)
     return (mine.data, other.data) == (mine.header[ends], other.header[ends])
 

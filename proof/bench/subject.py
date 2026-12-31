@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import functools
 import gc
-from collections import Counter
 from collections.abc import Iterator
 
 from bench.above import ABOVE
@@ -12,18 +11,22 @@ from bench.decode import CALLS, Code, strangers_in
 from bench.early import Early
 from bench.errors import Refused
 from bench.flags import flags_of
+from bench.final import TURNED, Final
 from bench.flowing import Known
 from bench.follow import Follow
 from bench.gamemap import OVERLAYS, Function
 from bench.layout import REGISTERS, Layout, rank_of, unknown
 from bench.height import Climb, is_lent, owed_in
-from bench.levels import above_the_original, fine_of, turns_of
+from bench.late import read_after_calls
+from bench.levels import above_the_original, by_feeder, fine_of, turns_of
+from bench.loops import Lasts, graph_of
 from bench.machine import FRAME, ROOM, Processor
 from bench.memory import LAST_PAGE
 from bench.ours import BYTES, ON_STACK, Goal, Ours
 from bench.partly import Glimpses
 from bench.program import LARGEST_PROGRAM, OURS, Placed, Unit
 from bench.repairs import Repairs
+from bench.rows import Rows, Tables, left_in
 from bench.setting import MOST_CALLS, MOST_INSTRUCTIONS, Setting
 from bench.spans import ANY, Span, span_within
 from bench.states import State
@@ -38,14 +41,6 @@ MARK = 16
 ENDLESS_CASES, ALIKE, FEW_INSTRUCTIONS, EVERY = 8, 3, 2_000, 1_000
 
 type Reached = tuple[set[tuple], set[tuple[int, int]], tuple[set[tuple], ...]]
-
-
-def _by_byte(late: dict[tuple[int, int], Counter[int]]) -> dict[int, Counter[int]]:
-    found: dict[int, Counter[int]] = {}
-    for (address, size), turns in late.items():
-        for at in range(address, address + size):
-            found[at] = found[at] + turns if at in found else turns
-    return found
 
 
 def likely_words(function: Function) -> int:
@@ -85,6 +80,13 @@ class Subject:
         self.above = above_the_original(self.code, self.flags, turns, known)
         self.goals = goals_of(self.code, self.flags, self.infeasible, self.fine, self.above)
         self.mine = Ours(self.placed, known)
+        graph = graph_of(self.code.instructions)
+        feeds = by_feeder(self.flags.feeds)
+        self.lasts = Lasts(self.code.instructions, graph, sorted(self.code.starts()), feeds)
+        self.tables = Tables(self.code.instructions, graph, self.flags.feeds.keys())
+        self.drawn: set[int] = set()
+        self.pending: dict[Seen, int | None] = {}
+        self.idle: tuple[set[int], set[int]] = set(), set()
         self.lines = bench.bounds.ours.get(name, frozenset())
         self.excused = self.mine.excused((place, outcome) for mark, place, outcome in sorted(self.lines) if mark == self.mark)
         self.left_out = frozenset().union(*self.excused.values())
@@ -109,6 +111,8 @@ class Subject:
         self.follow: Follow | None = None
         self.early: Early | None = None
         self.climbs: tuple[Climb, ...] = ()
+        self.finals: tuple[Final, ...] = ()
+        self.rows: tuple[Rows, ...] = ()
         self.lending: set[bool] = set()
         self.is_arming = False
         self.early_reads: dict[str, tuple[int, Case]] = {}
@@ -124,7 +128,11 @@ class Subject:
         return frozenset(sought) - coverage.seen
 
     def owed(self, seen: set[Seen]) -> frozenset[Seen]:
-        left = owed_in(seen) - seen - self.left_out
+        left = owed_in(seen)
+        for is_ours, lasts in ((False, self.lasts), (True, self.mine.lasts)):
+            names = lasts.owed((each[2], each[3]) for each in seen if each[0] == TURNED and each[1] == is_ours) | left_in(seen, is_ours)
+            left |= {("ours", at, name, 0) if is_ours else ("above", at, name) for at, name in names}
+        left = left - seen - self.left_out
         return frozenset(each for each in left if each[0] == "ours" or each[1:] not in self.infeasible)
 
     def limit_of(self, address: int, size: int) -> Span | None:
@@ -156,6 +164,7 @@ class Subject:
         function, closest = self.function, self.watch.closest if self.watch is not None else {}
         nearest = self.follow.closest if self.follow is not None else {}
         farthest = [each.closest for each in self.climbs] or [{}, {}]
+        latest = [each.closest for each in self.finals] or [{}, {}]
         pure = self.bench.game.pure()
         theirs = ((function.address, function.end), *(() if self.through else pure))
         ours = (*self.placed.functions, *(() if self.through else pure))
@@ -174,12 +183,31 @@ class Subject:
             self.follow = Follow(self.ours, self.mine, missing, self.left_out - self.counted.seen)
             self.follow.closest = nearest
         self._climb(farthest)
+        if not self.through:
+            self._finish(latest)
 
     def _climb(self, closest: list[dict[int, Closest]]) -> None:
         sides = (self.original, self.code.instructions, self.above), (self.ours, self.mine.instructions, self.mine.above)
         self.climbs = tuple(Climb(*side, bool(rank), bool(rank) in self.lending) for rank, side in enumerate(sides))
         for climb, kept in zip(self.climbs, closest, strict=True):
             climb.closest = kept
+
+    def _finish(self, closest: list[dict[int, Closest]]) -> None:
+        self.finals = tuple(
+            Final(side, each, lasts, bool(rank), self.counted.seen)
+            for rank, (side, each, lasts) in enumerate(((self.original, self.code.instructions, self.lasts), (self.ours, self.mine.instructions, self.mine.lasts)))
+        )
+        for final, kept in zip(self.finals, closest, strict=True):
+            final.closest = kept
+        constant = self.bench.game.is_constant(self.function.module), self.mine.is_constant
+        tables = self.tables, self.mine.tables
+        self.rows = tuple(Rows(side, each, bool(rank), constant[rank], self.drawn, self.idle[rank], self.pending) for rank, (side, each) in enumerate(zip(self.pair, tables, strict=True)))
+
+    def _beside(self, rank: int) -> tuple[Gauge, ...]:
+        return (self.climbs[rank], *(each[rank] for each in (self.finals, self.rows) if each))
+
+    def _now_beside(self, rank: int) -> set[tuple]:
+        return set().union(*(each.now for each in self._beside(rank)))
 
     def _settle(self) -> None:
         reads = self.original.reads, self.ours.reads
@@ -188,16 +216,19 @@ class Subject:
                 self.lending.add(climb.is_ours)
                 self.is_arming = True
             climb.settle(others)
-        self.watch.now |= self.climbs[0].now
+        self.watch.now |= self._now_beside(0)
         if self.follow is not None:
-            self.follow.now |= self.climbs[1].now
+            self.follow.now |= self._now_beside(1)
 
     @property
     def nulls(self) -> set[int]:
         return self.watch.nulls if self.follow is None else self.watch.nulls | self.follow.nulls
 
     def lighten(self) -> None:
-        if self.follow is not None and self.follow.missing & self.counted.seen:
+        fallow = [rows.others - rows.kept - idle for rows, idle in zip(self.rows, self.idle, strict=False)]
+        for idle, more in zip(self.idle, fallow, strict=False):
+            idle |= more
+        if any(fallow) or self.rows or self.follow is not None and self.follow.missing & self.counted.seen:
             self.renew()
 
     def keep(self) -> bool:
@@ -208,7 +239,7 @@ class Subject:
 
     def _now(self) -> set[tuple]:
         read = [(address, size) for address, size in self.ours.reads if any(each.low < address + size and address < each.high for each in self.loose)]
-        now = {(BYTES, at) for address, size in read for at in range(address, address + size)} | self.climbs[1].now
+        now = {(BYTES, at) for address, size in read for at in range(address, address + size)} | self._now_beside(1)
         return now if self.follow is None else now | self.follow.now | self.follow.deeper.now()
 
     def confirm(self) -> None:
@@ -226,7 +257,7 @@ class Subject:
         return self.watch.now, set(self.original.blocks), tuple(each.now for each in self._of_ours())
 
     def _of_ours(self) -> tuple[Gauge, ...]:
-        return (self.climbs[1], *(() if self.follow is None else (self.follow,)))
+        return (*self._beside(1), *(() if self.follow is None else (self.follow,)))
 
     def reached_with_ours(self, before: Reached) -> Reached:
         return *before[:2], self.reached()[2]
@@ -282,6 +313,7 @@ class Subject:
     def retire(self) -> None:
         self.watch = self.follow = self.early = None
         self.climbs = ()
+        self.finals = self.rows = ()
         for processor in self.pair:
             self.spent += processor.work
             processor.close()
@@ -300,7 +332,8 @@ class Subject:
     def play(self, case: Case, times: int = 0) -> Outcome:
         self.refresh()
         self.watch.begin(case)
-        self.climbs[0].begin(case)
+        for each in self._beside(0):
+            each.begin(case)
         if self.early is not None:
             self.early.begin()
         self.original.blocks.clear()
@@ -318,7 +351,8 @@ class Subject:
     def play_ours(self, case: Case, times: int = PATIENCE) -> Outcome:
         if self.follow is not None:
             self.follow.begin(case)
-        self.climbs[1].begin(case)
+        for each in self._beside(1):
+            each.begin(case)
         ours = self.ours.run(self.placed.start, self.placed.is_thumb, case)
         if self._is_shifted():
             ours = self.ours.run(self.placed.start, self.placed.is_thumb, case)
@@ -350,16 +384,7 @@ class Subject:
         return address < LAST_PAGE and not is_ours and not self.is_code(address)
 
     def read_after_calls(self) -> Iterator[tuple[tuple[int, int], int, bool]]:
-        theirs, ours = _by_byte(self.original.late), _by_byte(self.ours.late)
-        nothing: Counter[int] = Counter()
-        for address, size in {**self.original.late, **self.ours.late}:
-            if not self.is_cell(address):
-                continue
-            pairs = [(theirs.get(at, nothing), ours.get(at, nothing)) for at in range(address, address + size)]
-            last = max(max(turns, default=0) for pair in pairs for turns in pair)
-            apart = max((turn for first, second in pairs if first != second for turn in first.keys() | second.keys() if first[turn] != second[turn]), default=0)
-            for call in range(last):
-                yield (address, size), call, call < apart
+        return read_after_calls(self.original.late, self.ours.late, self.is_cell)
 
     @functools.cached_property
     def _code_cells(self) -> dict[int, bool]:

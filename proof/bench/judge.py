@@ -10,10 +10,12 @@ from bench.decode import EQUAL as NEVER_EQUAL
 from bench.decode import TAKEN
 from bench.deeper import moving
 from bench.layout import rank_of
+from bench.loops import LAST
 from bench.machine import WORD
 from bench.objects import CROSSED, FOLLOWED, UNMEASURED
 from bench.ours import BYTES, ON_STACK, Goal
 from bench.partly import Glimpses, seen_only_there
+from bench.rows import ROW, ranks_of, told_rows
 from bench.search import UNSTABLE, Budget, Findings, Kept, Search, again
 from bench.storm import MOST_SECONDS, Strict
 from bench.subject import ALIGNMENT, Subject
@@ -245,10 +247,16 @@ def holes_of(subject: Subject, mode: str, findings: list[Findings]) -> list[str]
     if mode == REAL:
         return reasons
     reasons += _doubtful_arguments(subject)
-    owed = frozenset(each for each in subject.owed(seen) if each[0] == HIGHER)
+    due = frozenset(each for each in subject.owed(seen) if each[0] == HIGHER)
+    rows = frozenset(each for each in due if each[2].startswith(ROW))
+    owed = due - rows
     for _, address, side in sorted(goals.outcomes - seen | owed)[:MOST_SHOWN]:
         told = side if isinstance(side, str) else "taken" if side is True else "passed" if side is False else f"case {side}"
         reasons.append(f"never seen: {address:#010x} {told}")
+    left: dict[int, list[int]] = {}
+    for _, address, name in rows:
+        left.setdefault(address, []).append(int(name.removeprefix(ROW)))
+    reasons += told_rows(left)
     reasons += _holes_in_ours(subject)
     if mode == STRICT:
         return reasons
@@ -350,7 +358,9 @@ def is_reached(subject: Subject, address: int, outcome: str) -> bool:
     seen = subject.confirmed.seen
     if outcome == NEVER_EQUAL:
         return ("near", address, 0) in seen
-    if outcome.startswith((BIT, ABOVE)):
+    if outcome.startswith(ROW):
+        return any((site, f"{ROW}{rank}", is_met) == (address, outcome, True) for site, rank, is_met in ranks_of(seen, False))
+    if outcome.startswith((BIT, ABOVE, LAST)):
         return ("fine", address, outcome) in seen or (HIGHER, address, outcome) in seen
     if ("outcome", address, outcome == TAKEN) in seen:
         return True
@@ -367,6 +377,10 @@ def is_meaningful(subject: Subject, address: int, outcome: str) -> bool:
         return address in subject.fine
     if outcome.startswith(ABOVE):
         return address in subject.above and outcome in {name for name, _, _ in subject.above[address].names}
+    if outcome.startswith(LAST):
+        return (address, outcome) in subject.lasts.names()
+    if outcome.startswith(ROW):
+        return address in subject.tables.sites
     return found.is_conditional or outcome == TAKEN and bool(_case_at(subject, address))
 
 

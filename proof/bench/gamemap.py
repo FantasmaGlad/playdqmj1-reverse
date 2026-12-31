@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import bisect
 import hashlib
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
@@ -173,6 +174,17 @@ class GameMap:
 
     def function(self, place: Place) -> Function | None:
         return self.module(place[0]).functions.get(place[1])
+
+    def is_constant(self, module: str) -> Callable[[int, int], bool]:
+        modules = [self.module(name) for name in dict.fromkeys(("arm9", module))]
+        extents = [(each.extent.start, each.extent.start + each.extent.size) for each in modules]
+        written = frozenset().union(*(function.writes for each in modules for function in each.functions.values()))
+
+        def holds(address: int, size: int) -> bool:
+            is_read = any(low <= address and address + size <= high for low, high in extents)
+            return is_read and not any(at in written for at in range(address - 3, address + size))
+
+        return holds
 
     def pure(self) -> tuple[tuple[int, int], ...]:
         todo: list[Place] = list(PURE)

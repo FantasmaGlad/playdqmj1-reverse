@@ -13,7 +13,9 @@ from bench.flags import CARRY, CHAINED, DIFFERENCES, NEGATIVE, OVERFLOW, ZERO, O
 from bench.flowing import Flowing, Known
 from bench.held import Guard
 from bench.levels import LEVEL, NOUGHT, all_on_zero, by_feeder, gathered, is_on_zero, levels_of, sides_of, without_reader
+from bench.loops import LAST, Lasts, graph_of
 from bench.program import LARGEST_PROGRAM, OURS, Placed
+from bench.rows import ROW, Tables
 from bench.turns import BIT, REFINED, SAME, Test
 from bench.values import BELOW, UNDER, Values
 
@@ -24,7 +26,7 @@ TAKEN, PASSED, CARRIED, KEPT = "taken", "passed", "carry", "no-carry"
 OTHER, NEGATIVE_SIDE, POSITIVE_SIDE = "not-zero", "negative", "positive"
 ENTRY, BYTE, ON_STACK, BYTES = "entry-", "byte-", "stack-index", "ours byte"
 NOTHING = Known()
-GROUPED = (ENTRY, BYTE, ABOVE, *REFINED)
+GROUPED = (ENTRY, BYTE, ABOVE, LAST, ROW, *REFINED)
 MOST_PLAYED = 256
 SIGN_BIT = 31
 IDLE = frozenset((arm.ARM_INS_NOP,))
@@ -112,6 +114,9 @@ class Ours:
             self.values.constants |= set(range(MOST_PLAYED))
         self.whole = self.walk(frozenset())
         self.puzzles = self.values.puzzles | self._unfollowed()
+        graph = graph_of(self.instructions)
+        self.lasts = Lasts(self.instructions, graph, sorted({self.placed.start, *self.starts}), self.whole.feeds)
+        self.tables = Tables(self.instructions, graph, set().union(*self.whole.feeds.values()))
 
     def _refine(self, rough: Walk) -> None:
         readers = by_feeder(rough.feeds)
@@ -121,9 +126,9 @@ class Ours:
         self.levels = levels_of(self.instructions, readers) - self.values.ending()
         self.values.constants |= drawn
         entries = {low: () for low in self._aimed_at() if low in self.starts} | {self.placed.start: self.known.words}
-        flowing = Flowing(self.instructions, self.values.following, Words(self.placed.content, OURS), entries, self.known)
+        self.flowing = Flowing(self.instructions, self.values.following, Words(self.placed.content, OURS), entries, self.known)
         tables = self.values.tables.keys() | self.values.jumps.keys()
-        self.above = heights_of(self.instructions, flowing, all_on_zero(self.instructions, readers), gathered(self.instructions, readers), tables, self.values.turns)
+        self.above = heights_of(self.instructions, self.flowing, all_on_zero(self.instructions, readers), gathered(self.instructions, readers), tables, self.values.turns)
 
     def _highest(self, address: int, test: int, limit: Test, rough: Walk) -> list[int]:
         sides = (False, UNDER), (True, BELOW)
@@ -262,7 +267,11 @@ class Ours:
 
     def lent(self) -> frozenset[Goal]:
         rises = ((each, reach, name) for each in self.above.values() for name, reach, _ in each.names)
-        return frozenset(("ours", each.at, name, 0) for each, reach, name in rises if reach.cut.is_lent)
+        lent = {("ours", each.at, name, 0) for each, reach, name in rises if reach.cut.is_lent}
+        return frozenset(lent | {("ours", at, name, 0) for at, name in self.lasts.names()})
+
+    def is_constant(self, address: int, size: int) -> bool:
+        return any(low <= address and address + size <= high for low, high, _ in self.placed.objects)
 
     def _leaving(self, found: Instruction, excused: frozenset[Goal]) -> set[int]:
         if found.address not in self.values.jumps:
@@ -327,6 +336,8 @@ class Ours:
                 outcomes = [f"{kind}{rank}" for rank in _from_ranges(outcome.removeprefix(kind))]
             if kind == BYTE and not known.keys() & {(place, each) for each in outcomes}:
                 known |= {self.told(goal): goal for each in self.loose for goal in map(each.goal, range(each.low, each.high))}
+            if kind == ROW:
+                known |= {self.told(goal): goal for at in self.tables.sites for each in outcomes for goal in (("ours", at, each, 0),)}
             if outcome == ON_STACK:
                 known |= {(self.place(at), ON_STACK): ("ours", at, ON_STACK, 0) for at in self.values.unsure}
             if outcomes and all((place, each) in known for each in outcomes):

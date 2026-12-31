@@ -39,18 +39,21 @@ class Code:
     def reads(self, address: int) -> int | None:
         raise NotImplementedError
 
-    def read(self) -> Course:
-        waiting, seen = [self.start], set()
+    def walk(self, first: int) -> set[int]:
+        waiting, seen = [first], set()
         while waiting:
             address = waiting.pop()
             if address not in seen and self.start <= address <= self.end - self.step:
                 seen.add(address)
                 waiting += self.after(address)
-            elif address == self.end:
-                seen.add(address)
-        read = {self.reads(address) for address in seen - {self.end}} - {None}
+        return seen
+
+    def read(self) -> Course:
+        seen = self.walk(self.start)
+        falls = any(self.end in self.after(address) for address in seen)
+        read = {self.reads(address) for address in seen} - {None}
         beside = tuple(sorted(one for one in read if not self.holds(one)))
-        return Course(self.end in seen, beside)
+        return Course(falls, beside)
 
 
 class Arm(Code):

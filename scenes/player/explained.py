@@ -12,6 +12,7 @@ from player.entry import THUMB_NOTHING, destination, home, way
 from player.errors import Refused
 from player.memory import ARM9, ITCM, MAIN, PLACES, Span
 from player.moved import BRANCH, Moves
+from player.reach import reached_from_fast_code, starts
 
 TRAP = 0xE7FFDEFF
 GROWN = (MAIN.base + AUTOLOAD_POINTERS, MAIN.base + AUTOLOAD_POINTERS + 4)
@@ -181,9 +182,27 @@ class Words:
     def _check_given_up(self) -> None:
         changed = [one for one in self.stretches if one.odd is not None]
         named = sorted(set().union(*(one.names() for one in changed)))
+        fast = self._named_by_fast_code(changed)
         for one in changed:
             index = bisect_left(named, one.first)
             called = index < len(named) and named[index] < one.end
             holds = any((one.module, at) in self.written for at in range(one.first, one.end, 4))
-            if not called and not holds:
+            if not called and not holds and one.first not in fast[one.module]:
                 raise self._refuse(one.module, one.odd, UNEXPLAINED)
+
+    def _named_by_fast_code(self, changed: list[Stretch]) -> dict[str, set[int]]:
+        reached = reached_from_fast_code(self.original, self.built, self.moves.functions)
+        arrivals = {place & ~1 for one in self.moves.functions for place in (one.entry, one.placed)}
+        named: dict[str, set[int]] = {module: set() for module in PLACES}
+        for one in changed:
+            inside = [
+                each for each in reached
+                if each.names(one.module) and one.first <= each.target < one.end
+            ]
+            begins = arrivals | starts(one.first, one.words, TRAP) if inside else set()
+            for each in inside:
+                if each.target in begins:
+                    named[one.module].add(one.first)
+                elif each.called:
+                    raise self._refuse(ITCM, each.at, ASTRAY)
+        return named

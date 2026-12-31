@@ -30,7 +30,7 @@ def written(address, placed=None, module="overlay1"):
     return Function(module, address, "written", placed, address, None, True)
 
 
-class ExplainedTest(Bench):
+class ExplainedBench(Bench):
     def setUp(self):
         super().setUp()
         self.original = identify(self.bench.rom, fabric.digest(fabric.rom()))
@@ -84,6 +84,8 @@ class ExplainedTest(Bench):
         self.refused(module, address, reason)
         self.after[module][:] = kept
 
+
+class ExplainedTest(ExplainedBench):
     def test_what_follows_two_moved_functions_is_admitted(self):
         self.move()
         self.assertEqual(self.check(), [])

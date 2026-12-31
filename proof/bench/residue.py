@@ -1,15 +1,16 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import replace
 
-from capstone import arm
+from capstone import CS_AC_READ, arm
 
-from bench.decode import PC
+from bench.decode import CALLS, PC, Words
 from bench.flags import MASK
-from bench.flowing import HALVED, NARROW, SHIFTS, State
+from bench.flowing import HALVED, NARROW, SHIFTS, Flowing, State
 from bench.ours import Ours
 from bench.program import OURS, Placed
-from bench.spans import ANY, BITS, Frame, Reach, span_of
+from bench.spans import ANY, BITS, Frame, Held, Reach, span_of
 
 NARROWEST, WIDEST = 8, 16
 COMPARED = frozenset((arm.ARM_INS_CMP, arm.ARM_INS_CMN, arm.ARM_INS_TEQ, arm.ARM_INS_TST))
@@ -21,7 +22,7 @@ type Cutting = tuple[int, int]
 class Residue:
     def __init__(self, placed: Placed) -> None:
         self.placed, ours = placed, Ours(placed)
-        self.flowing, self.instructions = ours.flowing, ours.instructions
+        self.flowing, self.instructions, self.following = ours.flowing, ours.instructions, ours.values.following
 
     def cuts(self) -> set[Cutting]:
         return {each for address, state in self.flowing.states.items() if address in self.instructions for each in self._at(address, state)}
@@ -69,20 +70,43 @@ class Residue:
         if place.base != PC and not is_own and not self._is_picked(address, (1 << 8 * size) - 1):
             yield address, 8 * size
 
+    def _after(self, load: int) -> Flowing:
+        first = self.instructions[load]
+        if not first.is_conditional:
+            return self.flowing
+        aimed = {target for address, each in self.instructions.items() for target in self.following(each) if target != address + each.size}
+        together, address = {load: replace(first, condition=arm.ARM_CC_AL)}, load + first.size
+        while address in self.instructions and address not in aimed:
+            found = self.instructions[address]
+            if found.condition == first.condition:
+                together[address] = replace(found, condition=arm.ARM_CC_AL)
+            if found.raw.update_flags or found.raw.id in COMPARED | CALLS:
+                break
+            address += found.size
+        return Flowing(self.instructions | together, self.following, Words(self.placed.content, OURS), {load: ()}, self.flowing.known)
+
+    @staticmethod
+    def _read(flowing: Flowing, state: State, raw: arm.CsInsn) -> Iterator[Held]:
+        for operand in raw.operands:
+            if operand.type == arm.ARM_OP_MEM:
+                yield from (state.get(each, ANY) for each in (operand.mem.base, operand.mem.index) if each)
+            elif operand.access & CS_AC_READ or operand.type == arm.ARM_OP_IMM:
+                yield flowing.operand(state, raw, operand)
+
     def _is_picked(self, load: int, whole: int) -> bool:
-        masks = []
-        for address, state in self.flowing.states.items():
+        masks, flowing = [], self._after(load)
+        for address, state in flowing.states.items():
             raw = self.instructions[address].raw if address in self.instructions else None
             if raw is None or raw.id in SHIFTS:
                 continue
-            for operand in raw.operands:
-                held = span_of(self.flowing.operand(state, raw, operand))
+            for value in self._read(flowing, state, raw):
+                held = span_of(value)
                 by = next((-reach.shift for reach in held.reaches if reach.cut.at == load and reach.cut.is_lent), None)
                 if by is None or by < 0 or held.high < whole >> by:
                     continue
                 if raw.id not in MASKED:
                     return False
-                masks.append(self.flowing.value(state, raw).high < whole >> by)
+                masks.append(flowing.value(state, raw).high < whole >> by)
         return bool(masks) and all(masks)
 
 

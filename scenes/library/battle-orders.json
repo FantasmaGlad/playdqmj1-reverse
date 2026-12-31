@@ -164,7 +164,8 @@
     "main-stack",
     "interrupt-stack",
     "sound-progress",
-    "text-cursor-in-frame"
+    "text-cursor-in-frame",
+    "music-stream"
   ],
   "expected": [
     "dcd79292209b850a653d46bfe30336279fade739950cc9fd48d3608bf3999255",

@@ -19,6 +19,8 @@
      "proof": "Positions of the sound archive in the cartridge: the program of the built ROM is longer, so every file sits further by one same distance."},
     {"name": "position-of-sound-archive", "module": "arm9", "address": "0x0209d9a0", "bytes": 12, "rule": "files",
      "proof": "Positions of the sound archive in the cartridge: the program of the built ROM is longer, so every file sits further by one same distance."},
+    {"name": "music-stream", "module": "arm9", "address": "0x02088500", "bytes": 372, "rule": "stream",
+     "proof": "Player of the music read from the cartridge: 0x020347cc fills one block of 512 bytes for each side at each alarm of the sound, and the alarm keeps its time whatever the main thread does. The main thread of the built ROM may come to rest just before the alarm where the original rests just after. scenes/stream.json says what follows the block."},
     {"name": "text-cursor-in-frame", "module": "arm9", "address": "0x0216698c", "bytes": 4, "rule": "frame", "stack": "main-stack",
      "proof": "Next character of the text of the second window, moved by 0x02042e88. 0x02043b5c starts it on a text given by its caller, which may lie in a frame of the main stack: two compilers lay their frames in their own way. The characters drawn are in the pictures."},
     {"name": "drawing-commands-in-field", "module": "overlay0", "address": "0x022107d4", "bytes": 772, "rule": "tail",

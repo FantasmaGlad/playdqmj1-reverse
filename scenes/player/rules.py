@@ -5,10 +5,11 @@ from dataclasses import dataclass, field
 
 from player.built import Built, Written, differing
 from player.cartridge import Cartridge
-from player.exclusion import STACK, Exclusion, Side, reconciled
+from player.exclusion import STACK, STREAM, Exclusion, Side, reconciled
 from player.memory import DTCM, REGIONS, Span, region_at, word
 from player.scene import Scene
-from player.session import Checkpoint, counters
+from player.session import STATE, Checkpoint, counters
+from player.stream import Playing, judged, lag, load_stream
 
 SHOWN_WORDS = 8
 
@@ -42,6 +43,7 @@ class Rules:
     used: dict[str, Used] = field(default_factory=dict)
     pointers: int = 0
     written: str | None = None
+    apart: int | None = None
 
     def __post_init__(self) -> None:
         self.exclusions = self.scene.exclusions if self.built else ()
@@ -73,6 +75,9 @@ class Rules:
         for one in self.exclusions:
             if one.watched and self.written:
                 continue
+            if one.rule == STREAM:
+                self._follow_stream(one, left, right, theirs[one.span.region.name])
+                continue
             if one.span.module == DTCM or not self.original.overlaid(one.span, set(left.modules)):
                 self._exclude(one, left, right, theirs)
         for name, mine in left.memory.items():
@@ -89,6 +94,28 @@ class Rules:
             if moved.get(word(mine, at)) == word(other, at):
                 other[at:at + 4] = mine[at:at + 4]
                 self.pointers += 1
+
+    def _follow_stream(
+        self, one: Exclusion, left: Checkpoint, right: Checkpoint, theirs: bytearray
+    ) -> None:
+        name, player, layout = one.span.region.name, one.span.address, load_stream()
+        whole = self.scene.start.kind != STATE
+        rom = self.built.cartridge.path if whole else self.original.path
+        mine = Playing(left.memory[name], player, layout, self.original.path)
+        other = Playing(right.memory[name], player, layout, rom)
+        if not lag(mine, other):
+            return
+        lasting, self.apart = self.apart == left.index - 1, left.index
+        hidden = 0
+        for place in () if lasting else judged(mine, other) or ():
+            start = place.address - one.span.region.base
+            kept = mine.memory[start:start + place.size]
+            hidden += sum(x != y for x, y in zip(kept, theirs[start:start + place.size]))
+            theirs[start:start + place.size] = kept
+        if hidden:
+            used = self.used[one.name]
+            used.checkpoints += 1
+            used.most_bytes = max(used.most_bytes, hidden)
 
     def _exclude(
         self, one: Exclusion, left: Checkpoint, right: Checkpoint, theirs: dict[str, bytearray]

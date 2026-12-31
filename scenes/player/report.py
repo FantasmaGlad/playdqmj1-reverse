@@ -5,6 +5,7 @@ from dataclasses import asdict
 
 from player.built import Built
 from player.compare import EQUAL, Comparison
+from player.exclusion import STREAM
 from player.pace import Pace, slowest
 from player.rules import Finding, Rules
 from player.scene import Scene
@@ -59,7 +60,7 @@ def compared(
         "built": built.cartridge.sha256, "set_aside": rules.set_aside(),
         "sound_written": rules.written,
         "exclusions": [
-            {"name": one.name, "bytes": one.span.size, "proof": one.proof,
+            {"name": one.name, "rule": one.rule, "bytes": one.span.size, "proof": one.proof,
              **asdict(rules.used[one.name])}
             for one in result.scene.exclusions
         ],
@@ -120,6 +121,9 @@ def _pace_lines(told: dict[str, object]) -> list[str]:
 
 
 def _exclusion_line(one: dict[str, object]) -> str:
+    if one["rule"] == STREAM:
+        return (f"  one block of music apart: {one['name']}, at most {one['most_bytes']} bytes "
+                f"judged against the cartridge, at {one['checkpoints']} checkpoints")
     line = (f"  excluded: {one['name']}, at most {one['most_bytes']} bytes of {one['bytes']}, "
             f"at {one['checkpoints']} checkpoints")
     return line + (f", up to {one['live_words']} live words" if one["live_words"] else "")

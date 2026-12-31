@@ -5,17 +5,18 @@ from pathlib import Path
 
 from player.document import Node, distinct, open_document
 from player.memory import DTCM, PLACES, Span, region_at, span, word
+from player.stream import PLAYER_SIZE
 
 SCHEMA = 1
 LARGEST_FILE = 64 << 10
 MOST_EXCLUSIONS = 64
 FILES, ROM, STACK, TAIL = "files", "rom", "stack", "tail"
-SOUND, FRAME = "sound", "frame"
+SOUND, FRAME, STREAM = "sound", "frame", "stream"
 SIZES = {
     FILES: (4, 64 << 10), ROM: (1, 512), STACK: (4, 16 << 10), TAIL: (8, 1 << 10),
-    SOUND: (4, 8 << 10), FRAME: (4, 4),
+    SOUND: (4, 8 << 10), FRAME: (4, 4), STREAM: (PLAYER_SIZE, PLAYER_SIZE),
 }
-WHOLE_WORDS = (FILES, STACK, TAIL, SOUND, FRAME)
+WHOLE_WORDS = (FILES, STACK, TAIL, SOUND, FRAME, STREAM)
 PARAMETERS = {ROM: "offset", STACK: "pointer", SOUND: "watched", FRAME: "stack"}
 INTERRUPTS = "interrupts"
 HEADER_SIZE = 0x200

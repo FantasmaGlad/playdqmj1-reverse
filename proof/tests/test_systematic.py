@@ -193,13 +193,13 @@ class Survivors(unittest.TestCase):
         return self.reported(pair.text(text))
 
     def test_a_cut_held_in_a_structure_is_never_proved(self) -> None:
-        forms = "u16 becomes unsigned int", "u16 becomes unsigned int", "& 0xffff becomes nothing"
-        for pair, form in zip((each for each in PAIRS if each.name.startswith("held cut")), forms, strict=True):
+        wide = "u16 becomes unsigned int"
+        forms = (wide,), (wide,), ("& 0xffff becomes nothing",), (f"5: {wide}", f"12: {wide}"), (wide, "(u16) becomes nothing"), (wide,), ("u32 kind : 16 becomes unsigned int kind",)
+        for pair, named in zip((each for each in PAIRS if each.name.startswith("held cut")), forms, strict=True):
             with self.subTest(pair=pair.name):
-                right, wrong, alike = self.of_pair(pair, pair.right), self.of_pair(pair, pair.wrong), pair.right.count("u16 more")
-                self._is_named(wrong, form)
-                self.assertEqual((right["each"]["survived"], wrong["each"]["survived"]), (alike, alike + 1), right["reasons"])
-                self.assertEqual(right["verdict"], "PARTIAL" if alike else "equal", right["reasons"])
+                right, wrong = self.of_pair(pair, pair.right), self.of_pair(pair, pair.wrong)
+                self._is_named(wrong, *named)
+                self.assertEqual((right["verdict"], right["each"]["survived"], wrong["each"]["survived"]), ("equal", 0, len(named)), right["reasons"] + wrong["reasons"])
 
     def test_a_width_that_is_not_planted_forbids_equal(self) -> None:
         text = body(LOCAL % "u32")

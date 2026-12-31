@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 
 from bench.source import KEYWORDS, Token
@@ -16,7 +16,8 @@ WRITTEN = {
     (8, True): "signed char", (16, True): "signed short", (32, True): "int", (64, True): "long long",
 }
 WORD = 32
-ENDS_OF_DECLARATOR = frozenset(("=", ";", ",", "[", ")"))
+SHORTEST = 8
+ENDS_OF_DECLARATOR = frozenset(("=", ";", ",", "[", ")", ":"))
 STARTS_OF_OPERAND = frozenset(("(", "*", "-", "!", "&", "~"))
 
 
@@ -36,6 +37,9 @@ class Width:
     def widened(self) -> Width:
         return Width(WORD, self.is_signed)
 
+    def other(self) -> Width:
+        return Width(WORD, not self.is_signed)
+
 
 @dataclass(frozen=True)
 class Typed:
@@ -51,22 +55,22 @@ def _spelled(words: Sequence[str]) -> Width:
     return Width(bits, "unsigned" not in words)
 
 
-def typed_at(tokens: list[Token], rank: int) -> Typed | None:
+def typed_at(tokens: list[Token], rank: int, named: Mapping[str, tuple[int, bool]] = NAMED) -> Typed | None:
     text = tokens[rank].text
-    if text in NAMED:
-        return Typed(rank, rank + 1, Width(*NAMED[text]))
+    if text in named:
+        return Typed(rank, rank + 1, Width(*named[text]))
     if text == "enum" and tokens[rank + 1].kind == "name":
-        return Typed(rank, rank + 2, Width(WORD, False))
+        return Typed(rank, rank + 2, Width(SHORTEST, False))
     end = rank
     while end < len(tokens) and tokens[end].text in SPELLED:
         end += 1
     return Typed(rank, end, _spelled([each.text for each in tokens[rank:end]])) if end > rank else None
 
 
-def types_in(tokens: list[Token], first: int, last: int) -> Iterator[Typed]:
+def types_in(tokens: list[Token], first: int, last: int, named: Mapping[str, tuple[int, bool]] = NAMED) -> Iterator[Typed]:
     rank = first
     while rank < last:
-        found = typed_at(tokens, rank)
+        found = typed_at(tokens, rank, named)
         if found is not None:
             yield found
         rank = rank + 1 if found is None else found.last

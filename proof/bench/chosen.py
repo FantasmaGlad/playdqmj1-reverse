@@ -17,6 +17,11 @@ class Planted:
     name: str
     rank: int
     fault: Fault
+    more: tuple[Fault, ...] = ()
+
+    @property
+    def faults(self) -> tuple[Fault, ...]:
+        return self.fault, *self.more
 
 
 @dataclass
@@ -41,7 +46,7 @@ def chosen_from(faults: Sequence[Planted], sorted_out: Mapping[int, str], causes
         elif kind == OPEN:
             found.spared[ALIKE] += 1
         elif each.rank in sorted_out:
-            found.spared[sorted_out[each.rank]] += 1
+            found.spared[SAME if sorted_out[each.rank] == SAME else NOT_C] += 1
         else:
             found.crashed.append((each, causes[each.rank]))
     if len(found.planted) > MOST_EACH:

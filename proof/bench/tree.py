@@ -4,10 +4,11 @@ import functools
 import hashlib
 import json
 import os
+import re
 import shlex
 import subprocess
 import tempfile
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -22,6 +23,9 @@ OUTSIDE = frozenset(("build", "code", "scripts", "site"))
 WORKSHOP = Path("build/proof")
 TYPES = "-gdwarf-5"
 SECONDS = 240
+HEAD, AT_LINE, AT = re.compile(r"([0-9a-f]+) <([^>]+)>:$"), re.compile(r"(\S.*):(\d+)(?: \(discriminator \d+\))?$"), re.compile(r"\s+([0-9a-f]+):\t")
+
+type Line = tuple[str, int]
 
 
 @dataclass(frozen=True)
@@ -35,9 +39,21 @@ def _digest(content: bytes) -> str:
     return hashlib.sha256(content).hexdigest()
 
 
+def _lines_in(listing: str, known: Collection[str]) -> Iterator[tuple[tuple[str, int], Line]]:
+    name, start, line = "", 0, ("", 0)
+    for each in listing.splitlines():
+        if (head := HEAD.match(each)) is not None:
+            start, name, line = int(head[1], 16), head[2], ("", 0)
+        elif (at := AT_LINE.match(each)) is not None:
+            path = next((path for path in sorted(known, key=len, reverse=True) if at[1] == path or at[1].endswith(f"/{path}")), "")
+            line = path, int(at[2])
+        elif (found := AT.match(each)) is not None:
+            yield (name, int(found[1], 16) - start), line
+
+
 def _launch(command: Sequence[str], folder: Path) -> subprocess.CompletedProcess[str]:
     try:
-        return subprocess.run(command, cwd=folder, capture_output=True, text=True, timeout=SECONDS, check=False)
+        return subprocess.run(command, cwd=folder, capture_output=True, text=True, timeout=SECONDS, check=False, env=os.environ | {"LC_ALL": "C"})
     except (OSError, subprocess.TimeoutExpired) as error:
         raise Refused(folder, 0, f"{command[0]} cannot be run: {error}") from error
 
@@ -126,12 +142,23 @@ class Tree:
             raise Refused(source, 0, f"does not expand:\n{made.stderr[:4000]}")
         return made.stdout
 
-    def compile_changed(self, source: Path, path: Path, text: str, extra: Sequence[str] = ()) -> tuple[bytes, str]:
+    def compile_changed(self, source: Path, texts: Mapping[Path, str], extra: Sequence[str] = (), is_played: bool = True) -> tuple[bytes, str]:
         with tempfile.TemporaryDirectory(prefix="proof-") as name:
             copy = Path(name)
-            for each in {source, path, *self.needs(source)}:
+            for each in {source, *texts, *self.needs(source)}:
                 if each.is_absolute() or ".." in each.parts:
                     raise Refused(source, 0, f"{each} is outside the tree")
-                content = text.encode() if each == path else read_bytes(self.root / each, LARGEST_SOURCE)
+                content = texts[each].encode() if each in texts else read_bytes(self.root / each, LARGEST_SOURCE)
                 write_whole(copy / each, content)
-            return self.compile(source, extra, copy)[0], self.expanded(source, copy)
+            return self.compile(source, extra, copy)[0], self.expanded(source, copy) if is_played else ""
+
+    def lines(self, content: bytes, source: Path) -> dict[tuple[str, int], Line]:
+        known = {str(each) for each in (source, *self.needs(source))}
+        with tempfile.TemporaryDirectory(prefix="proof-") as name:
+            place = Path(name, "object")
+            place.write_bytes(content)
+            reader = _launch([self.compiler, "-print-prog-name=objdump"], self.root).stdout.strip()
+            made = _launch([reader, "--disassemble", "--line-numbers", "--no-show-raw-insn", str(place)], self.root)
+        if made.returncode:
+            raise Refused(source, 0, f"its lines cannot be read: {made.stderr[:400]}")
+        return dict(_lines_in(made.stdout, known))

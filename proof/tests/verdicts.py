@@ -16,6 +16,10 @@ VERDICTS = {
     "held cut of a nested field": (EQUAL, EQUAL, EQUAL),
     "held cut of a returned value": (EQUAL, EQUAL, EQUAL),
     "held cut by a mask": (EQUAL, EQUAL, EQUAL),
+    "held cut twice": (EQUAL, EQUAL, EQUAL),
+    "held cut and converted": (EQUAL, EQUAL, EQUAL),
+    "held cut by a helper that is given": (EQUAL, EQUAL, EQUAL),
+    "held cut by a field of bits": (EQUAL, EQUAL, EQUAL),
 }
 EACH_BIT = "each entry is seen, not each bit of each entry"
 EACH_ENTRY = "or for `stack-index` that each entry is right"
@@ -34,8 +38,13 @@ LIMITS = {
     "held cut of a nested field": ("the narrow field is written by a helper", IN_A_STRUCTURE),
     "held cut of a returned value": ("the field that receives the cut is written by a helper", IN_A_STRUCTURE),
     "held cut by a mask": ("the field that receives the cut is written by a helper", IN_A_STRUCTURE),
+    "held cut twice": ("the field that receives the cut is written by a helper", IN_A_STRUCTURE),
+    "held cut and converted": ("the field that receives the cut is written by a helper", IN_A_STRUCTURE),
+    "held cut by a helper that is given": ("the field that receives the cut is written by a helper", IN_A_STRUCTURE),
+    "held cut by a field of bits": ("the field that receives the cut is written by a helper", IN_A_STRUCTURE),
 }
 SEEN_IN_NO_MODE = (
     "table of masks of a quotient", "undefined after a branch", "undefined at an index",
     "held cut of a nested field", "held cut of a returned value", "held cut by a mask",
+    "held cut twice", "held cut and converted", "held cut by a helper that is given", "held cut by a field of bits",
 )

@@ -246,7 +246,7 @@ class SilentEqual(Followed):
         self.given(PLAIN, BODY % "\treturn p->b + 3;\n")
         tree = self.sample.bench().program.tree
         with self.assertRaisesRegex(Refused, "is outside the tree"):
-            tree.compile_changed(Path("game/ours.c"), Path("../beside.h"), "")
+            tree.compile_changed(Path("game/ours.c"), {Path("../beside.h"): ""})
 
 
 del Followed

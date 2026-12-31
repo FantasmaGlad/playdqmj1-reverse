@@ -275,6 +275,15 @@ def _held() -> Iterator[Pair]:
     yield Pair("held cut of a nested field", "held", original % "ip", *(body(test % ("in.kind", " + q.in.more"), nested % kind) for kind in ("u32", "u16")))
     yield Pair("held cut of a returned value", "held", original % "#0", *(body(test % ("kind", ""), tenth % kind) for kind in ("u32", "u16")))
     yield Pair("held cut by a mask", "held", original % "#0", *(body(test % ("kind", ""), masked % mask) for mask in ("", " & 0xffff")))
+    inline = "static inline %s tenth(u32 x)\n{\n\treturn x / 10;\n}\n"
+    kept = flat + "static void fill(struct q *q, const struct s *p)\n{\n\t%s k = %s;\n\n\tq->kind = k;\n\tq->left = p->c;\n}\n"
+    given = "static %s tenth(const struct s *p)\n{\n\treturn p->b / 10;\n}\nstatic int picked(const struct s *p, %s (*of)(const struct s *))\n{\n\treturn of(p);\n}\n"
+    bits = "struct q { u32 kind%s; u32 left; };\n" + fill % ("kind", "p->b / 10", "")
+    twice = ((inline % kind + kept % (kind, "tenth(p->b)")) for kind in ("u32", "u16"))
+    converted = (kept % each for each in (("u32", "p->b / 10"), ("u16", "(u16)(p->b / 10)")))
+    aimed = (given % (kind, kind) + flat + fill % ("kind", "picked(p, tenth)", "") for kind in ("u32", "u16"))
+    for name, texts in (("twice", twice), ("and converted", converted), ("by a helper that is given", aimed), ("by a field of bits", (bits % each for each in ("", " : 16")))):
+        yield Pair(f"held cut {name}", "held", original % "#0", *(body(test % ("kind", ""), each) for each in texts))
 
 
 def _loops() -> Iterator[Pair]:

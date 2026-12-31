@@ -57,6 +57,11 @@ class File:
             low -= 1
         return low, named
 
+    def lines_of(self, first: int, last: int) -> range:
+        ends = (self.tokens[self.head(first)[0]].start, self.tokens[last].end)
+        low, high = (self.text.count("\n", 0, at) + 1 for at in ends)
+        return range(low, high + 1)
+
     def table_before(self, rank: int) -> str:
         first = rank
         while first and self.tokens[first - 1].text not in (";", "{", "}"):

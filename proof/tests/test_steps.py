@@ -63,6 +63,18 @@ class Contracts(unittest.TestCase):
         self.assertEqual(fields_of("\tg(&q);\n", helper % "other"), NAMED)
 
 
+class Handed(unittest.TestCase):
+    def test_the_conversion_comes_back_where_a_pointer_calls(self) -> None:
+        text = AIMED % ("u16", "u16", "p->b / 10") + "int f(const struct s *p)\n{\n" + AIMS + "}\n"
+        found = Systematic([file_of("a.c", text)], ("f", "tested", "of_one"), "f", random.Random(1)).faults()
+        width = next(each for each in found if each.is_width and each.function == "tested")
+        self.assertEqual([edit[2] for _, edit in width.restored], ["(u16)(", ")"])
+        self.assertEqual({text[slice(*edit[:2])] for _, edit in width.places}, {"u16"})
+        self.assertEqual(len(width.places), 2)
+        low, high = (edit[0] for _, edit in width.restored)
+        self.assertEqual(text[low:high], "p->b / 10")
+
+
 @bench_only
 class Steps(unittest.TestCase):
     def test_a_witness_is_read_back(self) -> None:

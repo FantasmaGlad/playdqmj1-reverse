@@ -339,6 +339,19 @@ class BuiltTest(Bench):
                 self.opened(**changes)
 
 
+    def test_two_overlays_place_a_function_at_one_address(self):
+        functions, at = fabric.built()[1]["functions"], fabric.OVERLAY_BASE
+        path = self.bench.map / "overlay1/facts.json"
+        told = json.loads(path.read_text())
+        told["functions"].append({"address": f"{at:#010x}", "size": 8, "mode": "arm"})
+        fabric.store_facts(self.bench.map, told)
+        twins = [fabric.function(f"overlay{rank}", at, f"twin_{rank}", at, None, written=False) for rank in (0, 1)]
+        self.assertEqual(len(self.opened(functions=[*functions, *twins]).functions), len(functions) + 2)
+        astray = twins[1] | {"placed": functions[0]["placed"]}
+        with self.assertRaisesRegex(Refused, "a place is listed twice"):
+            self.opened(functions=[*functions, astray])
+
+
 class WholeRomTest(Bench):
     def opened(self, at=0, data=b"", sealed=True):
         original = identify(self.bench.rom, fabric.digest(fabric.rom()))

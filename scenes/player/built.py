@@ -6,7 +6,7 @@ from pathlib import Path
 
 from player.cartridge import Cartridge, identify
 from player.document import Node, open_document
-from player.entry import way
+from player.entry import home, way
 from player.errors import Refused
 from player.explained import Words
 from player.function import Function
@@ -96,8 +96,7 @@ def _listing(node: Node) -> Listing:
     functions = tuple(_function(one) for one in fields["functions"].items(1, MOST_FUNCTIONS))
     counters = [one.counter for one in functions if one.counter is not None]
     entries = [(one.module, one.address) for one in functions]
-    places = [one.placed & ~1 for one in functions]
-    for values, what in ((counters, "counter"), (entries, "function"), (places, "place")):
+    for values, what in ((counters, "counter"), (entries, "function")):
         if len(set(values)) != len(values):
             raise fields["functions"].refuse(f"a {what} is listed twice")
     writes = tuple(_written(one) for one in fields["writes"].items(1, MOST_WRITES))
@@ -143,6 +142,12 @@ def _check_entry(built: Cartridge, function: Function) -> None:
         raise Refused(f"{built.path}: {function.name} is out of {function.module}")
 
 
+def _check_places(built: Cartridge, functions: tuple[Function, ...]) -> None:
+    places = [(home(built, one.module, one.placed & ~1), one.placed & ~1) for one in functions]
+    if len(set(places)) != len(places):
+        raise Refused(f"{built.path}: a place is listed twice")
+
+
 def _check_place(original: Cartridge, function: Function) -> None:
     counter = function.counter
     if counter is None or FAST_CODE.holds(counter, 4) and counter >= original.fast_code_end:
@@ -163,6 +168,7 @@ def open_built(path: Path, original: Cartridge, atlas: Path) -> Built:
     if not same or cartridge.zeroed != original.zeroed:
         raise Refused(f"{path}: the fast data differ and no listing can say it")
     check_rest(original.path, cartridge.path)
+    _check_places(cartridge, listing.functions)
     for function in listing.functions:
         _check_entry(cartridge, function)
         _check_place(original, function)

@@ -10,10 +10,11 @@ try:
     from bench.judge import holes_of
     from bench.mutants import Mutants
     from bench.subject import Subject
+    from tests import test_systematic
     from tests.sample import VARIABLE, Sample
     from tests.test_lasts import SEARCH
     from tests.test_severed import body
-    from tests.test_systematic import HEAD, STACKED, Survivors
+    from tests.test_systematic import HEAD, STACKED
 except ModuleNotFoundError:
     VARIABLE, Sample, Mutants = 0, None, object
 
@@ -102,7 +103,7 @@ class Owed(unittest.TestCase):
 @bench_only
 class Told(unittest.TestCase):
     def setUp(self) -> None:
-        self.survivors = Survivors()
+        self.survivors = test_systematic.Survivors()
         self.survivors.setUp()
         self.addCleanup(self.survivors.doCleanups)
         self.right, self.wrong = (body(STACKED % kind) for kind in ("u32", "u16"))

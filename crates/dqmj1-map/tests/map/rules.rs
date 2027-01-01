@@ -12,13 +12,27 @@ const CORE: &str = "{\"name\":\"playdqmj1-core\",\"version\":";
 const MANIFEST: &str = "\"manifest_path\":\"";
 const KINDS: [&str; 6] = ["fn", "struct", "enum", "trait", "const", "type"];
 
-fn core() -> TestResult<PathBuf> {
-    let arguments = "metadata --format-version 1 --locked --offline";
+fn cargo(arguments: &[&str]) -> TestResult<String> {
     let output = Process::new(env!("CARGO"))
-        .args(arguments.split(' '))
+        .args(arguments)
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .output()?;
-    let metadata = String::from_utf8(output.stdout)?;
+    if !output.status.success() {
+        let cause = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("cargo {}: {cause}", arguments.join(" ")).into());
+    }
+    Ok(String::from_utf8(output.stdout)?)
+}
+
+fn core() -> TestResult<PathBuf> {
+    let version = cargo(&["-vV"])?;
+    let mut hosts = version
+        .lines()
+        .filter_map(|line| line.strip_prefix("host: "));
+    let host = hosts.next().ok_or("no host")?;
+    let options = "metadata --format-version 1 --locked --offline --filter-platform";
+    let arguments: Vec<&str> = options.split(' ').chain([host]).collect();
+    let metadata = cargo(&arguments)?;
     let (_, core) = metadata.split_once(CORE).ok_or("no core")?;
     let (_, manifest) = core.split_once(MANIFEST).ok_or("no manifest")?;
     let (manifest, _) = manifest.split_once('"').ok_or("no path")?;
@@ -35,6 +49,17 @@ fn defines(source: &str, name: &str) -> bool {
         let mut pairs = words.array_windows::<2>();
         pairs.any(|[kind, found]| KINDS.contains(kind) && *found == name)
     })
+}
+
+#[test]
+fn a_cargo_command_that_fails_gives_its_own_cause() -> TestResult {
+    let refused = cargo(&["metadata", "--manifest-path", "absent/Cargo.toml"]);
+    let cause = refused.err().ok_or("nothing is refused")?.to_string();
+    assert!(
+        cause.contains("absent/Cargo.toml` does not exist"),
+        "{cause}"
+    );
+    Ok(())
 }
 
 #[test]

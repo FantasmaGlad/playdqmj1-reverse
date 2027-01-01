@@ -52,6 +52,8 @@ updates:
     cooldown:
       default-days: 7
     open-pull-requests-limit: 1
+    ignore:
+      - dependency-name: capstone
     groups:
       pip-proof:
         patterns: ["*"]

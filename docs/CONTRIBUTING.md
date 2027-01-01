@@ -30,7 +30,7 @@ python3 -m venv ../harness-venv && . ../harness-venv/bin/activate
 pip install --require-hashes -r diff-harness/requirements.txt
 ```
 
-With a European ROM of your own, given by an absolute path, the remaining tests run too, and the harness compares [playdqmj1-core](https://github.com/FantasmaGlad/playdqmj1-core) with the code of the game:
+With a European ROM of your own, given by an absolute path, and the binutils for `arm-none-eabi`, the remaining tests run too, and the harness compares [playdqmj1-core](https://github.com/FantasmaGlad/playdqmj1-core) with the code of the game:
 
 ```bash
 export PLAYDQMJ1_ROM_EUR=/roms/game.nds
@@ -102,6 +102,8 @@ dqmj1-map check map --rom eur.nds --jpn jpn.nds
 ```
 
 `dqmj1-map accesses map <tree>` compares the structures of a decompiled tree, compiled with `-g` in `<tree>/debug`, with these accesses. `status=OK` proves nothing of the accesses that it counts as `untyped`, `unnamed` or `unfollowed`, nor of a name that is declared in no object. `skipping` counts the steps over several elements of an array: read them again, the size of the element may be false. A structure copied by words that take several fields at once is refused: excuse each of these accesses. The first form of `check` proves that the files agree with each other, the second that they agree with the ROMs: the second is required before the merge. [notes.schema.json](../schema/notes.schema.json) gives the fields of a note.
+
+`python3 crates/dqmj1-map/capstone/compare.py <dqmj1-map> eur.nds` compares each instruction that `dqmj1-map decode` reads with capstone, installed from `proof/requirements.txt`. It fails when the two differ on the code of a function, but for the registers that capstone is known to omit.
 
 1. A note gives the origin of a function, `game`, `sdk`, `library` or `unknown`, and its evidence. A doubt is `unknown`.
 2. The evidence of a function of the game is one of the sentences of [proofs.rs](../crates/dqmj1-map/src/check/proofs.rs). `check` refuses any other, and any evidence that the map contradicts.

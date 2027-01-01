@@ -24,6 +24,7 @@ SHARES: tuple[tuple[str, ...], ...] = (
         "test_wides",
         "test_branches",
         "test_decode",
+        "test_lasts",
     ),
     (
         "test_systematic.Survivors.test_a_cut_held_in_a_structure_is_never_proved",
@@ -38,6 +39,7 @@ SHARES: tuple[tuple[str, ...], ...] = (
         "test_united",
         "test_unplanted",
         "test_narrowed",
+        "test_formats",
     ),
     (
         "test_partly.LongLoops.test_ours_ends_as_the_original",
@@ -83,6 +85,7 @@ SHARES: tuple[tuple[str, ...], ...] = (
         "test_floating",
         "test_reading",
         "test_masked",
+        "test_partly.LongLoops.test_ours_never_ends_and_cells_change",
     ),
     (
         "test_corpus.Corpus",
@@ -101,10 +104,6 @@ SHARES: tuple[tuple[str, ...], ...] = (
         "test_corpus.Corpus3",
         "test_corpus.Corpus2",
         "test_renewed",
-        "test_lasts",
-        "test_partly.LongLoops.test_ours_never_ends_and_cells_change",
-        "test_corpus.LoopFasterThenAValueStrict",
-        "test_formats",
         "test_cuts.Named.test_a_mask_in_a_macro_is_a_cut",
         "test_kept.Quotients",
         "test_cuts.Named.test_two_shifts_are_a_cut",
@@ -132,6 +131,7 @@ SHARES: tuple[tuple[str, ...], ...] = (
         "test_systematic.Survivors.test_a_width_that_is_not_planted_forbids_equal",
         "test_stacked",
         "test_kept.Followed",
+        "test_corpus.LoopFasterThenAValueStrict",
     ),
     (
         "test_owed.Told.test_the_line_of_a_survivor_of_a_form_is_not_idle",

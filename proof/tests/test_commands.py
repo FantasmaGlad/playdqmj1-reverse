@@ -195,7 +195,7 @@ class Commands(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("no passing result of the whole plan for simulated, strict, real\n", out)
         self.assertEqual([(len(plan.seeds), plan.budget.cases, plan.least) for plan in PLANS.values()],
-                         [(4, 10_000, 10_000), (1, 2_000, 2_000), (1, 10_000, 500)])
+                         [(4, 10_000, 10_000), (4, 2_000, 2_000), (1, 10_000, 500)])
 
     def test_a_refused_callee_forbids_equal(self) -> None:
         flows = FLOWS | {"lonely": FLOWS["lonely"] | {"arguments": ["r0", "r1"]}}
@@ -318,8 +318,8 @@ class Commands(unittest.TestCase):
         late = json.loads(self.run_main("mutants", "--seed", "5", "--within", "0", "--json")[1])["reports"][0]
         self.assertEqual(late["verdict"], "WAITING")
 
-    def planted(self, name: str) -> dict:
-        return json.loads(self.run_main("mutants", name, "--json")[1])["reports"][0]
+    def planted(self, name: str, *arguments: str) -> dict:
+        return json.loads(self.run_main("mutants", name, "--json", *arguments)[1])["reports"][0]
 
     def test_a_fault_is_planted_in_the_functions_of_the_headers(self) -> None:
         whole = (CLAMP % ">").replace("int clamp(int v);\n", "").replace("int clamp(", "static inline int clamped(")

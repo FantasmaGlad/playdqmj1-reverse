@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from dataclasses import replace
 from typing import Any
 
 from tests.needs import bench_only
@@ -10,9 +11,9 @@ try:
     from bench.formats import TEXT, words_of
     from bench.judge import Report
     from bench.types import WORD_KIND
-    from tests.sample import BASE, Sample
+    from tests.sample import BASE, VARIABLE, Sample
 except ModuleNotFoundError:
-    BASE, Sample = 0, None
+    BASE, VARIABLE, Sample = 0, 0, None
 
 MODES = ("simulated", "strict", "real")
 FIRST, SECOND = BASE + 4, BASE + 24
@@ -58,6 +59,26 @@ f:
 GIVEN = "ldr r0, [r4, #8]\n    str r0, [sp]\n    ldr r3, [r4, #4]\n    ldr r2, [r4]\n    ldr r1, =" + hex(FIRST)
 LOOSE, LOOSE_WITH_ONE = "add r1, r4, #12", "ldr r2, [r4]\n    add r1, r4, #12"
 TEXT_GIVEN = "ldrb r0, [r4]\n    strb r0, [sp, #4]\n    mov r0, #0\n    strb r0, [sp, #5]\n    add r2, sp, #4\n    ldr r1, =" + hex(FIRST)
+UNSET_GIVEN = "ldr r3, [r4, #4]\n    ldr r2, [r4]\n    ldr r1, =" + hex(FIRST)
+KEPT = VARIABLE + 0x100
+ASKING = f""".type print_text, %function
+print_text:
+    mov r0, #0
+    bx lr
+.type f, %function
+f:
+    push {{r4, lr}}
+    ldr r3, [r0, #4]
+    ldr r2, [r0]
+    ldr r1, =kept
+    ldr r0, =variable
+    bl print_text
+    mov r0, #0
+    pop {{r4, pc}}
+    .ltorg
+.set variable, {VARIABLE:#x}
+.set kept, {KEPT:#x}"""
+ASKS = "extern int variable[];\nextern const char kept[];\nint print_text(void *to, const void *format, ...);\nint f(int *p);\nint f(int *p)\n{\n\tprint_text(variable, kept, %s);\n\treturn 0;\n}\n"
 HEAD = """struct s { int a, b, c; u8 name[16]; int out[8]; };
 extern const u8 first[], second[];
 int print_text(void *to, const void *format, ...);
@@ -130,6 +151,35 @@ class Formats(unittest.TestCase):
         self._equal(LOOSE_WITH_ONE, "p->name, p->a")
         self._refused(LOOSE_WITH_ONE, "p->name", ("simulated", "strict"))
         self._refused(LOOSE_WITH_ONE, "p->name, p->b", ("simulated", "strict"))
+
+    def _asking(self, held: bytes, ours: str, mode: str) -> Report:
+        sample = Sample(self)
+        flows = {"f": {"arguments": ["r0"]}, "print_text": {"arguments": ["r0", "r1"]}}
+        sample.original(ASKING, flows, {"variable": VARIABLE, "kept": KEPT})
+        (base, content), *others = sample.state.parts
+        memory = bytearray(content)
+        memory[KEPT - base : KEPT - base + len(held)] = held
+        sample.state = replace(sample.state, parts=((base, bytes(memory)), *others))
+        sample.ours(ASKS % ours)
+        return sample.trial("f", mode, 600).report
+
+    def test_a_format_of_the_memory_that_already_asks(self) -> None:
+        for held in (b"%d\0", b"%d-%d\0", b"%s\0", b"ab\0"):
+            for mode in MODES:
+                with self.subTest(held=held, mode=mode):
+                    report = self._asking(held, "p[0], p[1]", mode)
+                    self.assertEqual(report.verdict, "equal", (report.reasons, report.counts))
+            for wrong in ("p[0]", "p[1], p[0]", "(short)p[0], p[1]", "p[0], &p[1]"):
+                for mode in MODES[:2]:
+                    with self.subTest(held=held, wrong=wrong, mode=mode):
+                        self.assertEqual(self._asking(held, wrong, mode).verdict, "DIVERGES")
+
+    def test_a_word_of_the_stack_that_nobody_wrote_is_undefined(self) -> None:
+        for mode in MODES[:2]:
+            with self.subTest(mode=mode):
+                report = self._report(UNSET_GIVEN, "first, p->a, p->b, p->c", mode)
+                self.assertEqual(report.verdict, "SHORT", report.reasons)
+                self.assertGreater(report.counts["discarded: undefined"], 0)
 
     def test_a_word_left_beside_a_format_of_the_memory_takes_a_line(self) -> None:
         left = "ldr r2, [r4, #4]\n    str r2, [r4]\n    add r1, r4, #12"

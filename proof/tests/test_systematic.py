@@ -174,7 +174,7 @@ class Survivors(unittest.TestCase):
         for name, (_, content) in zip(("main.bin", "itcm.bin", "dtcm.bin"), sample.state.parts, strict=True):
             (self.commands.state.parent / name).write_bytes(content)
         sample.ours(text)
-        return self.commands.planted("f")
+        return self.commands.planted("f", "--within", "3000")
 
     def _is_named(self, report: dict, *forms: str) -> None:
         self.assertEqual(report["verdict"], "PARTIAL", report["reasons"])

@@ -16,15 +16,17 @@ from bench.flowing import Known
 from bench.follow import Follow
 from bench.gamemap import OVERLAYS, Function
 from bench.given import tables_in
-from bench.layout import REGISTERS, Layout, rank_of, unknown
+from bench.layout import REGISTERS, Layout, unknown
 from bench.height import Climb, is_lent, owed_in
 from bench.late import read_after_calls
 from bench.levels import above_the_original, by_feeder, fine_of, turns_of
 from bench.loops import Lasts, graph_of
 from bench.machine import FRAME, ROOM, Processor
 from bench.memory import LAST_PAGE
+from bench.moved import Moved
 from bench.ours import BYTES, ON_STACK, Goal, Ours
 from bench.partly import Glimpses
+from bench.pointed import Pointed, likely_words
 from bench.program import LARGEST_PROGRAM, OURS, Placed, Unit
 from bench.repairs import Repairs
 from bench.rows import Rows, Tables, left_in
@@ -36,21 +38,12 @@ from bench.values import Values
 from bench.watch import Closest, Coverage, Gauge, Seen, Watch, goals_of, saved_slots
 from bench.workbench import Bench
 
-ALIGNMENT = "stack slot"
 MOST_REPAIRS = 4
 LONG_CASES = 4
 MARK = 16
 ENDLESS_CASES, ALIKE, FEW_INSTRUCTIONS, EVERY = 8, 3, 2_000, 1_000
 
 type Reached = tuple[set[tuple], set[tuple[int, int]], tuple[set[tuple], ...]]
-
-
-def likely_words(function: Function) -> int:
-    ranks = [-1]
-    for argument, reason in function.flow.uncertain:
-        if reason != ALIGNMENT:
-            ranks.append(rank_of(argument))
-    return max(function.flow.words, 1 + max(ranks))
 
 
 class Subject:
@@ -63,6 +56,7 @@ class Subject:
         place = bench.symbols.by_name[name].place
         self.function = self._mapped(place)
         self.code = Code(self.function, bench.images.part(place[0], place[1], self.function.size))
+        self.pointed = Pointed(bench.game, bench.images, self.code)
         self.flags = flags_of(self.code)
         self.wides = Values(self.code.instructions, self.code.words(), frozenset(), 0, (), self.code.starts()).wides
         self.infeasible = frozenset(bench.bounds.infeasible.get(name, ()))
@@ -104,7 +98,8 @@ class Subject:
             self.renew()
 
     def _prepare_to_play(self) -> None:
-        self.coverage, self.confirmed, self.glimpsed, self.glimpsed_for_good = Coverage(), Coverage(), Glimpses(), Glimpses()
+        self.coverage, self.confirmed = Coverage(), Coverage()
+        self.glimpsed, self.glimpsed_for_good = Glimpses(), Glimpses()
         self.endless_left, self.alike_left, self.stopped, self.is_patient = ENDLESS_CASES, ALIKE, 0, False
         self.counted = self.coverage
         self.watch: Watch | None = None
@@ -117,7 +112,7 @@ class Subject:
         self.lending: set[bool] = set()
         self.early_reads: dict[str, tuple[int, Case]] = {}
         self.pair: tuple[Processor, ...] = ()
-        self.spent, self.shift, self.is_arming = 0, 0, False
+        self.spent, self.shift, self.is_arming, self.moved = 0, 0, False, Moved()
 
     @property
     def mark(self) -> str:
@@ -175,6 +170,7 @@ class Subject:
         self.is_arming = False
         self.pair = self.original, self.ours = Processor(setting, theirs), Processor(setting, ours)
         self.original.saved_slots, self.original.named = saved_slots(self.code), len(self.layout.words)
+        self.original.pointed = self.pointed.words
         self.original.halts_on, self.ours.halts_on = frozenset((False,)), frozenset((False, True))
         self.ours.shift = self.shift
         self.watch = Watch(self.original, self.code, self.flags, self.fine)
@@ -294,6 +290,8 @@ class Subject:
         if name in self.unit.types.prototypes:
             return self.bench.bounds.layout(name, self.unit.types.prototypes[name])
         function = self.callee(address)
+        if function is not None and self.pointed.is_idle(function, self.layout.result.form != "void"):
+            return unknown(0)
         return unknown(REGISTERS if function is None else likely_words(function))
 
     def callee(self, address: int) -> Function | None:
@@ -384,7 +382,7 @@ class Subject:
 
     def is_cell(self, address: int) -> bool:
         is_ours = OURS <= address < OURS + LARGEST_PROGRAM
-        return address < LAST_PAGE and not is_ours and not self.is_code(address)
+        return address < LAST_PAGE and not is_ours and not self.is_code(address) and not self.pointed.holds(address)
 
     def read_after_calls(self) -> Iterator[tuple[tuple[int, int], int, bool]]:
         return read_after_calls(self.original.late, self.ours.late, self.is_cell)

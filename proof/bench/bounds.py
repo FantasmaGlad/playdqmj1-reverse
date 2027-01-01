@@ -16,7 +16,7 @@ NUMBER = r"-?(?:0x[0-9a-f]+|\d+)"
 SEPARATOR = " : "
 REASON = re.compile(r"[\x20-\x7e]{1,300}")
 LARGEST_BUFFER = 0x3000
-WHOLE, OR = "whole", "or"
+WHOLE, OR, UNSWEPT = "whole", "or", "unswept"
 ROWS, WITHIN, OR_NULL, LARGEST_TABLE = "rows", "within", "or-null", 1 << 22
 PASSED = frozenset(("r2", "r3"))
 EXPECTED = {
@@ -136,6 +136,7 @@ class Bounds:
         self.strict: dict[str, set[tuple[str, int]]] = {}
         self.mutants: dict[str, set[str]] = {}
         self.ours: dict[str, set[tuple[str, str, str]]] = {}
+        self.unswept: dict[str, set[tuple[str, str, str]]] = {}
         self.unset: dict[str, set[str]] = {}
         for name, read in (
             ("ranges.txt", self._range),
@@ -237,7 +238,8 @@ class Bounds:
             self._add_unset(name, words[2])
             return
         if words[0] == "ours":
-            self.ours.setdefault(name, set()).add((words[2], words[3], words[4]))
+            held = self.unswept if words[4].partition(":")[0] == UNSWEPT else self.ours
+            held.setdefault(name, set()).add((words[2], words[3], words[4]))
             return
         function, at = self.game.function(self.symbols.by_name[name].place), int(words[-1], 16)
         if function is None or not function.address <= at < function.end:

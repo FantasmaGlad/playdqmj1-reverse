@@ -312,9 +312,9 @@ class Ours:
         return frozenset(goal for goal, is_read in held.items() if not is_read and goal[1] in touched)
 
     def place(self, address: int) -> str:
-        named = next((name for low, _, name in self.placed.objects if low == address), None)
+        named = next((each for each in self.placed.objects if each[0] <= address < max(each[1], each[0] + 1)), None)
         if named is not None:
-            return f"{named}+0x0"
+            return f"{named[2]}+{address - named[0]:#x}"
         low, _, name = self.placed.labels[max(0, bisect.bisect_right(self.starts, address) - 1)]
         return f"{name}+{address - low:#x}"
 

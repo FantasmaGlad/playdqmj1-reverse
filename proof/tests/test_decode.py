@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from pathlib import Path
 
 from tests.needs import bench_only
 
@@ -10,6 +11,7 @@ try:
     from bench.decode import Code
     from bench.errors import Refused
     from bench.flags import CARRY, ZERO, flags_of, holds
+    from bench.gamemap import GameMap
     from tests.sample import Sample
 except ModuleNotFoundError:
     Sample = None
@@ -97,6 +99,16 @@ class Decoding(unittest.TestCase):
             for first, second in ((arm.ARM_CC_EQ, arm.ARM_CC_NE), (arm.ARM_CC_HI, arm.ARM_CC_LS), (arm.ARM_CC_GT, arm.ARM_CC_LE)):
                 self.assertNotEqual(holds(first, flags), holds(second, flags))
         self.assertTrue(holds(arm.ARM_CC_LS, ZERO | CARRY))
+
+    def test_the_cases_of_a_jump_start_a_way(self) -> None:
+        bench = self.sample.bench()
+        function = bench.game.function(("arm9", self.sample.functions["picks"]))
+        code = Code(function, bench.images.part("arm9", function.address, function.size))
+        self.assertEqual({at - function.address for at in code.starts()}, {0, 8, 12, 16})
+
+    def test_the_kit_runs_with_the_routines_that_have_no_name(self) -> None:
+        found = GameMap(Path(__file__).resolve().parents[2] / "map").pure()
+        self.assertEqual(found, ((0x02025274, 0x02025B48), (0x02025CE4, 0x020262CC), (0x020262D4, 0x020271C0), (0x020273E8, 0x02027D34)))
 
 
 if __name__ == "__main__":

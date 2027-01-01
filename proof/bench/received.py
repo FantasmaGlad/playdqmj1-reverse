@@ -5,6 +5,7 @@ from unicorn import UC_HOOK_CODE, Uc
 from unicorn import arm_const as names
 
 from bench.decode import CALLS, Instruction
+from bench.early import ACCUMULATING
 from bench.flags import holds
 from bench.formats import asked_at
 from bench.layout import REGISTERS
@@ -15,7 +16,6 @@ from bench.watch import REGISTER
 ARGUMENTS = tuple(getattr(arm, f"ARM_REG_R{rank}") for rank in range(REGISTERS))
 CARRIED = tuple(getattr(arm, f"ARM_REG_R{rank}") for rank in range(REGISTERS, 13))
 LOST = frozenset((*ARGUMENTS, arm.ARM_REG_R12, arm.ARM_REG_LR))
-ACCUMULATING = frozenset((arm.ARM_INS_SMLAL, arm.ARM_INS_UMLAL, arm.ARM_INS_SMLALBB))
 SAVING = frozenset((arm.ARM_INS_PUSH, arm.ARM_INS_STMDB, arm.ARM_INS_STR))
 
 
@@ -60,7 +60,8 @@ class Received:
             layout = self.subject.layout_of(aim)
             asked = asked_at(self.subject.original, layout)
             more = len(asked.words) if asked.is_constant else 0
-            self._read(frozenset(ARGUMENTS[: min(REGISTERS, len(layout.words) + more)]))
+            words = self.subject.pointed.words.get(address + found.size, {}).get(aim, len(layout.words))
+            self._read(frozenset(ARGUMENTS[: min(REGISTERS, words + more)]))
             self.written |= LOST
         self.written |= writes
 

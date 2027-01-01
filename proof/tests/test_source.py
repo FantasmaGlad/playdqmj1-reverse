@@ -54,6 +54,15 @@ class Faults(unittest.TestCase):
     def test_only_the_named_functions_are_changed(self) -> None:
         self.assertEqual(self.faults("helper"), ["& becomes |", "1 becomes 0", "1 becomes 2"])
 
+    def test_a_call_through_a_table_or_a_field_can_go(self) -> None:
+        for text, can_go in (
+            ("table[rank]()", True), ("rules.table[rank](a, (b))", True), ("p->turn(a)", True), ("(*at)(a)", True), ("if (a) table[rank]()", True),
+            ("table[rank]", False), ("return table[rank]()", False), ("break", False),
+        ):
+            found = faults_in(f"void f(int a)\n{{\n\t{text};\n}}\n", frozenset(("f",)), random.Random(1))
+            with self.subTest(text=text):
+                self.assertEqual(f"{text.removeprefix('if (a) ')} becomes nothing" in {each.shown for each in found}, can_go or text == "break")
+
     def test_a_planted_fault_changes_one_place(self) -> None:
         for fault in faults_in(SOURCE, frozenset({"outer"}), random.Random(1)):
             planted = fault.planted(SOURCE)

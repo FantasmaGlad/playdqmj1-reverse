@@ -14,6 +14,7 @@ from tests.needs import bench_only
 
 try:
     from bench import trials
+    from bench.answers import parted
     from bench.case import Case
     from bench.chosen import Chosen, Planted
     from bench.cuts import Compiled, Cuts
@@ -131,16 +132,16 @@ class Seen(unittest.TestCase):
         self.assertEqual(dict(_lines_in(listing, {"game/ours.c", "ours.c"})), {("f", 4): ("game/ours.c", 7)})
 
     def test_what_only_the_real_callees_refuse_is_refused(self) -> None:
-        case = Case((1,), (), (0,), (b"",), (0,), 0)
+        case = Case((1, 0, 0, 0), (), (0,), (bytes(32),) * 4, (0,) * 8, 0)
 
         def search(subject: object, *_: object, **__: object) -> object:
-            found = SimpleNamespace(differences=[("differs", case)] if subject else [], pool=[])
+            found = SimpleNamespace(differences=[("differs", case)] if subject.through else [], pool=[], valid=0, tried=0, work=0)
             return SimpleNamespace(run=lambda _: found)
 
         judge = SimpleNamespace(bench=SimpleNamespace(bounds=SimpleNamespace(strict={})), state=None)
-        strict = SimpleNamespace(run=lambda _: True, found={})
-        with patch("bench.trials.Subject", lambda _bench, _name, _state, through, _unit=None: through), patch("bench.trials.Search", search), patch("bench.trials.Strict", return_value=strict):
-            self.assertEqual(trials.witness_of(trials.searched(judge, "f", None, trials.STEP)), (True, case))
+        strict = SimpleNamespace(run=lambda _: True, found={}, played=0)
+        with patch("bench.trials.Subject", lambda _bench, _name, _state, through, _unit=None: SimpleNamespace(through=through, work=0)), patch("bench.trials.Search", search), patch("bench.trials.Strict", return_value=strict):
+            self.assertEqual(trials.witness_of(parted(trials.searched(judge, "f", None, trials.STEP))[0]), (True, case))
 
     def test_a_width_that_only_the_others_refuse_is_named(self) -> None:
         known, faults = {}, [Fault("f", rank, rank + 1, "x", rank, str(rank), "a.c", is_width=True) for rank in range(2)]

@@ -12,7 +12,8 @@ from bench.decode import CALLS, Instruction
 from bench.gamemap import Function
 from bench.layout import REGISTERS
 from bench.objects import POINTERS
-from bench.subject import Subject, likely_words
+from bench.pointed import likely_words
+from bench.subject import Subject
 from bench.types import WORD_KIND, Kind
 
 EDGES = (32767, 32768, -32768, -32769, 65535, 65536)
@@ -268,7 +269,7 @@ class Inputs:
             fits = (
                 address
                 for address, each in sorted(module.functions.items())
-                if not each.is_thumb and likely_words(each) <= likely_words(function)
+                if not each.is_thumb and address != self.subject.function.address and likely_words(each) <= likely_words(function)
             )
             self._kin[function.address] = [*(address for address, _ in zip(fits, range(MOST_ALIKE), strict=False)), function.address]
         return self._kin[function.address]

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 import random
 import zlib
 from collections.abc import Callable, Mapping, Sequence
@@ -9,6 +10,15 @@ from bench.types import Kind
 
 UNMEASURED, CROSSED, FOLLOWED = "unmeasured", "crossed", "followed"
 POINTERS = (0x02300000, 0x02300100, 0x02310000, 0x02320004)
+
+
+@functools.lru_cache(4096)
+def _salt(devices: tuple[int, ...]) -> int:
+    return zlib.crc32(repr(devices).encode())
+
+
+def mixed(devices: tuple[int, ...], address: int) -> int:
+    return (address ^ _salt(devices)) * 0x9E3779B1 >> 16
 
 
 def given_by(kind: Kind, value: int) -> int:

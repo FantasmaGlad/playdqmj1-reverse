@@ -30,10 +30,11 @@ class Results:
     def _extra(self, name: str, mode: str) -> list:
         if mode == MUTANTS:
             return [sorted(self.bench.bounds.mutants.get(name, ())), self._extra(name, STRICT)]
-        ours = sorted([*line] for line in self.bench.bounds.ours.get(name, ()))
+        unswept = self.bench.bounds.unswept.get(name, set())
+        ours = sorted([*line] for line in self.bench.bounds.ours.get(name, set()) | unswept)
         if mode == STRICT:
             return [*sorted([cell, site] for cell, site in self.bench.bounds.strict.get(name, ())), *ours]
-        return ours if mode == SIMULATED else []
+        return ours if mode == SIMULATED else sorted([*line] for line in unswept)
 
     def key(self, name: str, touched: list[str]) -> str:
         return key_of(self.bench, name, touched)

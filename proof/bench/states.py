@@ -17,6 +17,7 @@ PARTS = {"main.bin": (MAIN, 0x400000), "itcm.bin": (ITCM, 0x8000), "dtcm.bin": (
 MOST_STATES = 256
 SECONDS = 280
 PAGE = 0x1000
+SAVES_ALL = 0xE8817FFF.to_bytes(4, "little")
 
 
 @functools.cache
@@ -79,6 +80,16 @@ class State:
         for address, content in self.parts:
             whole.update(f"{address:#010x} {len(content)}\n".encode() + content)
         return whole.hexdigest()
+
+    @functools.cached_property
+    def savers(self) -> frozenset[int]:
+        found = set()
+        for start, content in self.parts:
+            at = content.find(SAVES_ALL)
+            while at >= 0:
+                found |= set() if at % len(SAVES_ALL) else {start + at}
+                at = content.find(SAVES_ALL, at + 1)
+        return frozenset(found)
 
 
 def _described(folder: Path) -> tuple[str, ...]:

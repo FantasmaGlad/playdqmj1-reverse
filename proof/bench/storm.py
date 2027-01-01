@@ -2,8 +2,7 @@ from __future__ import annotations
 
 import bisect
 import random
-import time
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
 
 from capstone import arm
@@ -20,8 +19,10 @@ TRIES = 6
 LEAST_VALID = 3
 MOST_TRIED = 40
 WHOLE = 3_000
-MOST_SECONDS = 100.0
+CASE_WORK, WORK_PER_SECOND = 100, 125_000
+MOST_WORK = 12_500_000
 LARGEST_OBJECT = 0x10000
+MOST_SHOWN = 12
 
 type Key = tuple[str, int]
 type Bases = list[tuple[int, str]]
@@ -123,19 +124,47 @@ class Trials:
     valid: int = 0
     tried: int = 0
     is_one_sided: bool = False
+    is_found: bool = False
+
+    @property
+    def is_unproved(self) -> bool:
+        return not self.is_found and self.valid < (LEAST_VALID if self.is_one_sided else 1)
+
+    def joined(self, other: Trials) -> Trials:
+        sides = self.is_one_sided or other.is_one_sided, self.is_found or other.is_found
+        return Trials(self.valid + other.valid, self.tried + other.tried, *sides)
+
+
+def joined_in(seeds: Iterable[dict[Key, Trials]]) -> dict[Key, Trials]:
+    found: dict[Key, Trials] = {}
+    for trials in seeds:
+        for key, each in trials.items():
+            found[key] = found.get(key, Trials()).joined(each)
+    return found
+
+
+def told_strict(name: str, trials: dict[Key, Trials], excused: set[Key], is_cut: bool) -> list[str]:
+    found = {key for key, each in trials.items() if each.is_found}
+    expected = found | {key for key, each in trials.items() if each.is_one_sided}
+    told = [f"strict {name} {cell} {site:#010x} is not justified" for cell, site in sorted(found - excused)]
+    told += [f"strict {name} {cell} {site:#010x} is justified and never seen" for cell, site in sorted(excused - expected)]
+    unproved = sorted(key for key, each in trials.items() if each.is_unproved)
+    shown = " ".join(f"{cell}@{site:#010x}" for cell, site in unproved[:MOST_SHOWN])
+    return [*told, f"cells that no valid case changes after a call: {shown}"] if shown and not is_cut else told
 
 
 class Strict:
-    def __init__(self, subject: Subject, cases: list[Case], seed: int, again: Callable[[Subject, Case], str | None]) -> None:
-        self.subject, self.cases, self.again = subject, cases, again
+    def __init__(self, subject: Subject, cases: list[Case], seed: int, again: Callable[[Subject, Case], str | None], is_shared: Callable[[Case], bool] = lambda _: False) -> None:
+        self.subject, self.cases, self.again, self.is_shared = subject, cases, again, is_shared
         self.inputs, self.reach = Inputs(subject, random.Random(seed)), Reach(subject)
         self.trials: dict[Key, Trials] = {}
         self.found: dict[Key, str] = {}
+        self.against: dict[Key, Case] = {}
         self.played = 0
 
-    def run(self, seconds: float, only: Collection[Key] | None = None) -> bool:
-        end = time.monotonic() + seconds
-        visits = [visit for case in self.cases for visit in self._visits(replace(case, storm={})) if only is None or visit.key in only]
+    def run(self, work: float) -> bool:
+        most = self.subject.work + work
+        visits = [visit for case in self.cases for visit in self._visits(replace(case, storm={}))]
         self.inputs.rng.shuffle(visits)
         by_key: dict[Key, list[Visit]] = {}
         for visit in visits:
@@ -144,18 +173,15 @@ class Strict:
         for key, same in by_key.items():
             trials = self.trials[key] = Trials(is_one_sided=any(visit.is_one_sided for visit in same))
             same.sort(key=lambda visit: not visit.is_one_sided)
-            most = MOST_TRIED if trials.is_one_sided else balanced
-            while key not in self.found and trials.valid < most and trials.tried < 2 * MOST_TRIED:
-                if time.monotonic() > end:
+            enough = MOST_TRIED if trials.is_one_sided else balanced
+            while key not in self.found and trials.valid < enough and trials.tried < 2 * MOST_TRIED:
+                if self.subject.work + CASE_WORK * self.played > most:
                     return False
                 self._try(same[trials.tried % len(same)], trials)
         return True
 
     def unproved(self) -> list[Key]:
-        return sorted(key for key, trials in self.trials.items() if trials.valid < (LEAST_VALID if trials.is_one_sided else 1) and key not in self.found)
-
-    def expected(self) -> set[Key]:
-        return self.found.keys() | {key for key, trials in self.trials.items() if trials.is_one_sided}
+        return sorted(key for key, trials in self.trials.items() if trials.is_unproved)
 
     def _visits(self, case: Case) -> Iterator[Visit]:
         verdict = self.subject.compare(case)
@@ -201,5 +227,5 @@ class Strict:
         trials.valid += 1
         if verdict.difference is not None:
             difference = self.again(self.subject, case)
-            if difference is not None:
-                self.found[visit.key] = difference
+            if difference is not None and not self.is_shared(case):
+                self.found[visit.key], self.against[visit.key], trials.is_found = difference, case, True

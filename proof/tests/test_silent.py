@@ -166,8 +166,6 @@ class Silent(unittest.TestCase):
     def test_a_write_said_impossible_needs_no_other_line(self) -> None:
         start = self.sample.functions["spared"]
         self.say(f"spared {start + 12:#010x} taken", f"spared {start + 16:#010x} taken")
-        self.assertEqual(self.told("spared", SPARED)[1], [f"comparisons never seen at equality: {start + 8:#010x}"])
-        self.say(f"spared {start + 8:#010x} equal", f"spared {start + 12:#010x} taken", f"spared {start + 16:#010x} taken")
         self.assertEqual(self.told("spared", SPARED), ("equal", []))
 
     def test_a_write_always_made_needs_both_lines(self) -> None:

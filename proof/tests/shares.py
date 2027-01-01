@@ -66,6 +66,7 @@ SHARES: tuple[tuple[str, ...], ...] = (
         "test_together",
         "test_systematic.Survivors.test_a_cut_in_a_structure_that_a_helper_fills_is_never_proved",
         "test_pointed.Pointed.test_a_function_that_only_returns_reads_nothing",
+        "test_pointed.Pointed.test_a_register_that_a_condition_may_write_is_still_read",
         "test_parts",
         "test_bounded",
     ),

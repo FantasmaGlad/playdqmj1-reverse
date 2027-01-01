@@ -37,6 +37,7 @@ class Call:
     arguments: tuple
     memory: dict[int, int]
     aims: dict[int, Aim] = field(default_factory=dict, compare=False)
+    is_whole: bool = field(default=True, compare=False)
 
 
 @dataclass(frozen=True)

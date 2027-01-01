@@ -94,6 +94,19 @@ class Named(Judged):
 
 
 @bench_only
+class Unswept(Judged):
+    def test_an_entry_left_without_its_line_is_never_equal(self) -> None:
+        pair = next(each for each in PAIRS if each.name == "table of masks of a quotient")
+        for mode in MODES:
+            for text in (pair.right, pair.wrong):
+                with self.subTest(mode=mode, side="right" if text == pair.right else "wrong"):
+                    report = self._report(pair, text, mode)
+                    found = [LINE.search(each) for each in report.reasons]
+                    self.assertEqual(report.verdict, "PARTIAL", report.reasons)
+                    self.assertTrue(found and all(each and each["outcome"].startswith("unswept:") for each in found), report.reasons)
+
+
+@bench_only
 class Undefined(Judged):
     def test_what_follows_an_undefined_value_is_told(self) -> None:
         for pair in (each for each in PAIRS if each.name.startswith("undefined")):

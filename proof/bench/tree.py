@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from bench.elf import Elf, read_elf
-from bench.errors import Refused
+from bench.errors import Refused, Unrun
 from bench.files import read_bytes, write_whole
 
 LARGEST_SOURCE = 4 << 20
@@ -23,6 +23,7 @@ OUTSIDE = frozenset(("build", "code", "scripts", "site"))
 WORKSHOP = Path("build/proof")
 TYPES = "-gdwarf-5"
 SECONDS = 240
+STOPPED = "Killed signal terminated program"
 HEAD, AT_LINE, AT = re.compile(r"([0-9a-f]+) <([^>]+)>:$"), re.compile(r"(\S.*):(\d+)(?: \(discriminator \d+\))?$"), re.compile(r"\s+([0-9a-f]+):\t")
 
 type Line = tuple[str, int]
@@ -53,9 +54,12 @@ def _lines_in(listing: str, known: Collection[str]) -> Iterator[tuple[tuple[str,
 
 def _launch(command: Sequence[str], folder: Path) -> subprocess.CompletedProcess[str]:
     try:
-        return subprocess.run(command, cwd=folder, capture_output=True, text=True, timeout=SECONDS, check=False, env=os.environ | {"LC_ALL": "C"})
+        made = subprocess.run(command, cwd=folder, capture_output=True, text=True, timeout=SECONDS, check=False, env=os.environ | {"LC_ALL": "C"})
     except (OSError, subprocess.TimeoutExpired) as error:
-        raise Refused(folder, 0, f"{command[0]} cannot be run: {error}") from error
+        raise Unrun(f"{command[0]} cannot be run: {error}") from error
+    if made.returncode < 0 or STOPPED in made.stderr:
+        raise Unrun(f"{command[0]} is stopped from outside before its end")
+    return made
 
 
 class Tree:

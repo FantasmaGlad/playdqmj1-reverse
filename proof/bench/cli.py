@@ -10,7 +10,7 @@ from typing import Any
 
 from bench.callees import remarks_of_rows
 from bench.checks import remarks_on
-from bench.errors import Misused, Refused
+from bench.errors import Misused, Refused, Unrun
 from bench.files import as_json, write_whole
 from bench.gamemap import MODULES
 from bench.judge import EQUAL, MODES
@@ -39,6 +39,18 @@ def _jobs(text: str) -> int:
     return value
 
 
+def _seeds(text: str) -> list[int]:
+    return [_positive(each) for each in text.split(",")]
+
+
+def _ranks(text: str) -> range:
+    first, _, last = text.partition(":")
+    found = range(int(first), int(last))
+    if not found or found.start < 0:
+        raise argparse.ArgumentTypeError("two ranks are expected, as 0:20, the second one left out")
+    return found
+
+
 def _shared() -> argparse.ArgumentParser:
     shared = argparse.ArgumentParser(add_help=False)
     shared.add_argument("--map", type=Path, default=REPOSITORY / "map", help="folder of the map")
@@ -63,7 +75,7 @@ def _for_functions(shared: argparse.ArgumentParser) -> argparse.ArgumentParser:
 def _add_budget(parser: argparse.ArgumentParser, modes: Sequence[str]) -> None:
     parser.add_argument("--mode", action="append", choices=MODES, help=f"{', '.join(modes)} by default, repeat for several")
     parser.add_argument("--cases", type=_positive, help="valid cases per seed")
-    parser.add_argument("--seconds", type=float, help="most seconds per seed, a function cut short is never equal")
+    parser.add_argument("--seconds", type=float, help="most work per seed, 125,000 for a second whatever the clock says")
     parser.add_argument("--seed", type=_positive, help="first seed")
     parser.add_argument("--stop-at", action="append", default=[], metavar="function", help="with real callees, simulate this one")
 
@@ -75,6 +87,7 @@ def parser() -> argparse.ArgumentParser:
     actions = whole.add_subparsers(dest="action", required=True, metavar="action")
     prove = actions.add_parser("prove", parents=[chosen], help="run both and compare")
     _add_budget(prove, MODES)
+    prove.add_argument("--seeds", type=_seeds, metavar="1,2", help="play only these seeds of the plan, each one is kept until all are there")
     prove.add_argument("--fresh", action="store_true", help="prove again what is already proved")
     prove.add_argument("--within", type=float, default=240.0, help="seconds after which the command stops, 240 by default")
     prove.add_argument("--vectors", type=Path, help="folder outside every repository that receives the kept cases")
@@ -83,6 +96,7 @@ def parser() -> argparse.ArgumentParser:
     mutants.add_argument("--count", type=_positive, help="faults judged per function, by default one place in ten, from 10 to 60")
     mutants.add_argument("--seed", type=_positive, help="seed of the draw")
     mutants.add_argument("--within", type=float, default=240.0, help="seconds after which the command stops, 240 by default")
+    mutants.add_argument("--faults", type=_ranks, metavar="0:20", help="plant only these ranks of the draw, their answers are kept until all are there")
     mutants.add_argument("--fresh", action="store_true", help="plant again")
     shrink = actions.add_parser("shrink", parents=[chosen], help="find a difference and make it as small as possible")
     _add_budget(shrink, MODES[:1])
@@ -108,6 +122,7 @@ def _line(report: dict[str, Any]) -> str:
         told += f" {len(unread)} registers {'cleared' if report['verdict'] == EQUAL else 'not read so far'}: {', '.join(unread)}"
     kinds = [kind for kind in ("undefined", "endless") if report.get(kind)]
     only = [f"    {kind} {len(report[kind])}, never compared further: {', '.join(report[kind])}" for kind in kinds]
+    only += [f"    unswept {len(report['unswept'])}, not compared at every rank: {', '.join(report['unswept'])}"] if report.get("unswept") else []
     held = " (held)" if report.get("held") else ""
     return "\n".join([f"{head} {told}{held}", *(f"    {reason}" for reason in report["reasons"]), *only])
 
@@ -191,6 +206,6 @@ def main(arguments: Sequence[str] | None = None) -> int:
     except Misused as error:
         print(f"error: {error}", file=sys.stderr)
         return MISUSED
-    except Refused as error:
+    except (Refused, Unrun) as error:
         print(f"error: {error}", file=sys.stderr)
         return FAILED

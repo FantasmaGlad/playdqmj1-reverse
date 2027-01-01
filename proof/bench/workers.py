@@ -2,14 +2,20 @@ from __future__ import annotations
 
 import gc
 import multiprocessing
+import signal
 import time
 from collections.abc import Callable, Iterable, Iterator
 from multiprocessing.connection import Connection, wait
 
-from bench.errors import Refused
+from bench.errors import Refused, Unrun
 
 LATE = "no time left, run the same command again, without --fresh"
 STOPPED = "stopped after it started, for want of time: run the same command again, or with a longer --within"
+KILLED = "stopped from outside by a signal: run the same command again, with fewer --jobs when the memory ran out"
+UNRUN = "a compiler was stopped before its end: run the same command again, with fewer --jobs"
+CLOCK, SIGNAL = "clock", "signal"
+HALTED = {KILLED: SIGNAL, UNRUN: SIGNAL, STOPPED: CLOCK, LATE: CLOCK}
+OUTSIDE = (-signal.SIGKILL, -signal.SIGTERM)
 
 
 def _serve[Task, Answer](work: Callable[[Task], Answer], task: Task, pipe: Connection) -> None:
@@ -18,6 +24,8 @@ def _serve[Task, Answer](work: Callable[[Task], Answer], task: Task, pipe: Conne
         answer: tuple[bool, Answer | str] = True, work(task)
     except Refused as error:
         answer = False, str(error)
+    except Unrun:
+        answer = False, UNRUN
     pipe.send(answer)
     pipe.close()
 
@@ -32,6 +40,9 @@ def each_apart[Task, Answer](
     try:
         while True:
             for task in waiting:
+                if end is not None and time.monotonic() >= end:
+                    yield task, None, LATE
+                    continue
                 ours, theirs = context.Pipe(duplex=False)
                 process = context.Process(target=_serve, args=(work, task, theirs), daemon=True)
                 process.start()
@@ -61,7 +72,7 @@ def _received(pipe: Connection, process: multiprocessing.process.BaseProcess) ->
         is_done, answer = pipe.recv()
     except EOFError:
         process.join()
-        return None, f"the process ended with code {process.exitcode}"
+        return None, KILLED if process.exitcode in OUTSIDE else f"the process ended with code {process.exitcode}"
     finally:
         pipe.close()
     process.join()

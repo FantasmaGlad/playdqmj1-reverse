@@ -78,15 +78,15 @@ class Handed(unittest.TestCase):
 @bench_only
 class Steps(unittest.TestCase):
     def test_a_witness_is_read_back(self) -> None:
-        case = Case((1, 2, 3, 4), (5,), (6, 7), (b"\x00\xff",), (8,), 9, True, False, ((16, 2, 4),), {3: ((16, 1, 2),), 1: ()})
+        case = Case((1, 2, 3, 4), (5,), (6, 7), (bytes(range(224, 256)),) * 4, (8,) * 8, 9, True, False, ((16, 2, 4),), {3: ((16, 1, 2),), 1: ()})
         for through in (False, True):
             self.assertEqual(witness_of(refusal(through, case)), (through, case))
-        for told in (refusal(False, None), "survived 12"):
+        for told in ("refused", "survived 12"):
             self.assertIsNone(witness_of(told))
 
     def test_the_last_witnesses_are_kept_once(self) -> None:
         held = Trials(lambda _: None, lambda _: None, trials.STEP)
-        cases = [Case((rank,), (), (0,), (b"",), (0,), 0) for rank in range(MOST_WITNESSES + 2)]
+        cases = [Case((rank, 0, 0, 0), (), (0,), (bytes(32),) * 4, (0,) * 8, 0) for rank in range(MOST_WITNESSES + 2)]
         for case in (*cases, cases[-1]):
             held.learn(refusal(False, case))
         self.assertEqual([case.registers[0] for _, case in held.witnesses], list(range(MOST_WITNESSES + 1, 1, -1)))

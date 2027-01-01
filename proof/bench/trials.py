@@ -1,15 +1,20 @@
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Callable, Sequence
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import dataclass, field
 
+from bench.answers import parted, weighed
+from bench.carried import case_of, row_of_case
 from bench.case import Case
 from bench.chosen import NOT_C, Planted
+from bench.healthy import Healthy
 from bench.joint import REFUSED, SURVIVED
-from bench.judge import Judge
+from bench.judge import REAL, SIMULATED, Judge
+from bench.plans import STEP, Effort
 from bench.program import Unit
-from bench.search import Budget, Search, again
+from bench.search import CASE_WORK, Search, again
 from bench.storm import Strict
 from bench.subject import Subject
 
@@ -19,21 +24,8 @@ MOST_WITNESSES = 8
 type Witness = tuple[bool, Case]
 
 
-@dataclass(frozen=True)
-class Effort:
-    simulated: Budget
-    strict: float
-    real: Budget
-
-
-STEP = Effort(Budget(2_000, 5.0), 4.0, Budget(200, 4.0, 1_000_000))
-
-
-def refusal(through: bool, case: Case | None) -> str:
-    if case is None:
-        return REFUSED
-    row = asdict(case) | {"fills": [each.hex() for each in case.fills], "storm": sorted(case.storm.items())}
-    return f"{REFUSED} {json.dumps([through, row])}"
+def refusal(through: bool, case: Case) -> str:
+    return f"{REFUSED} {json.dumps([through, row_of_case(case)])}"
 
 
 def witness_of(answer: str) -> Witness | None:
@@ -41,47 +33,40 @@ def witness_of(answer: str) -> Witness | None:
     if kind != REFUSED or not told:
         return None
     through, row = json.loads(told)
-    plain = {name: tuple(row[name]) for name in ("registers", "stack", "answers", "devices")}
-    memory, fills = tuple(map(tuple, row["memory"])), tuple(map(bytes.fromhex, row["fills"]))
-    storm = {rank: tuple(map(tuple, cells)) for rank, cells in row["storm"]}
-    return through, replace(Case(**row), **plain, memory=memory, fills=fills, storm=storm)
+    return through is True, case_of(row)
 
 
 def searched(judge: Judge, name: str, changed: Unit, effort: Effort) -> str:
+    healthy = Healthy(judge, name)
     subject = Subject(judge.bench, name, judge.state, False, changed)
-    found = Search(subject, SEED, stop_at_first=True).run(effort.simulated)
+    found = Search(subject, SEED, stop_at_first=True, is_shared=healthy.differs).run(effort.simulated)
     if found.differences:
-        return refusal(False, found.differences[0][1])
-    met: dict[str, Case] = {}
-
-    def confirmed(subject: Subject, case: Case) -> str | None:
-        difference = again(subject, case)
-        if difference is not None:
-            met[difference] = case
-        return difference
-
-    cases = [kept.case for kept in found.pool]
-    strict = Strict(subject, cases, SEED, confirmed)
-    strict.run(effort.strict)
+        return weighed(refusal(False, found.differences[0][1]), found.valid, found.work + healthy.work)
+    strict = Strict(subject, [each.case for each in found.pool], SEED, again, healthy.differs)
+    strict.run(effort.strict or math.inf)
+    cases, work = found.valid + strict.played, subject.work + CASE_WORK * (found.tried + strict.played) + healthy.work
     apart = strict.found.keys() - judge.bench.bounds.strict.get(name, set())
     if apart:
-        sound = Strict(Subject(judge.bench, name, judge.state, False), cases, SEED, again)
-        if sound.run(effort.strict, apart) and (left := apart - sound.found.keys()):
-            return refusal(False, met.get(strict.found[min(left)]))
-    real = Search(Subject(judge.bench, name, judge.state, True, changed), SEED, stop_at_first=True).run(effort.real)
-    return refusal(True, real.differences[0][1]) if real.differences else SURVIVED
+        return weighed(refusal(False, strict.against[min(apart)]), cases, work)
+    healthy = Healthy(judge, name, REAL)
+    real = Search(Subject(judge.bench, name, judge.state, True, changed), SEED, stop_at_first=True, is_shared=healthy.differs).run(effort.real)
+    told = refusal(True, real.differences[0][1]) if real.differences else SURVIVED
+    return weighed(told, cases + real.valid, work + real.work + healthy.work)
 
 
 def replayed(judge: Judge, name: str, changed: Unit, witnesses: Sequence[Witness]) -> str:
-    for through in (False, True):
-        cases = [case for each, case in witnesses if each is through]
+    played = work = 0
+    for mode in (SIMULATED, REAL):
+        cases = [case for through, case in witnesses if through is (mode == REAL)]
         if not cases:
             continue
-        subject = Subject(judge.bench, name, judge.state, through, changed)
-        for case in cases:
-            if again(subject, case) is not None and again(Subject(judge.bench, name, judge.state, through), case) is None:
-                return refusal(through, case)
-    return SURVIVED
+        subject, healthy = Subject(judge.bench, name, judge.state, mode == REAL, changed), Healthy(judge, name, mode)
+        against = next((case for case in cases if again(subject, case) is not None and not healthy.differs(case)), None)
+        count = len(cases) if against is None else cases.index(against) + 1
+        played, work = played + count, work + subject.work + CASE_WORK * count + healthy.work
+        if against is not None:
+            return weighed(refusal(mode == REAL, against), played, work)
+    return weighed(SURVIVED, played, work)
 
 
 @dataclass
@@ -100,8 +85,11 @@ class Trials:
         changed, judge = self.changed(planted), self.judge_of(planted.name)
         if changed is None:
             return NOT_C
-        answer = replayed(judge, planted.name, changed, self.witnesses)
-        return answer if effort is None or answer != SURVIVED else searched(judge, planted.name, changed, effort)
+        first, cases, work = parted(replayed(judge, planted.name, changed, self.witnesses))
+        if effort is None or first != SURVIVED:
+            return weighed(first, cases, work)
+        told, more, further = parted(searched(judge, planted.name, changed, effort))
+        return weighed(told, cases + more, work + further)
 
     def replay(self, planted: Planted) -> str:
         return self._judged(planted, None)

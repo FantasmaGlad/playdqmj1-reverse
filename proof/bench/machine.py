@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-import zlib
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
 from unicorn import (
     UC_HOOK_BLOCK,
@@ -17,10 +16,11 @@ from unicorn import arm_const as names
 
 from bench.aimed import Aim, Stored, aims_of, told_by
 from bench.case import ENDLESS, UNDEFINED, Access, Call, Case, Outcome, Told
+from bench.contexts import Contexts
 from bench.formats import add_asked, asked_at
 from bench.layout import REGISTERS, Layout
 from bench.memory import DISPLAY, DISPLAY_END, STOP, Memory
-from bench.objects import answered_by, content_for, end_of
+from bench.objects import answered_by, content_for, end_of, mixed
 from bench.setting import GARBAGE, Setting, is_device
 from bench.types import Kind
 
@@ -53,6 +53,7 @@ class Processor(Memory):
         self.saved_slots: frozenset[int] | None = None
         self.named: int | None = None
         self.unset: dict[int, str] = {}
+        self.pointed: Mapping[int, Mapping[int, int]] = {}
         self.unpassed: dict[int, str] = {}
         self.lent: dict[int, str] = {}
         self.met: set[str] = set()
@@ -63,6 +64,7 @@ class Processor(Memory):
         self.hook(UC_HOOK_MEM_WRITE, self._on_write)
         self.hook(UC_HOOK_MEM_READ, self._on_read)
         self.hook(UC_HOOK_MEM_UNMAPPED, self._on_unmapped)
+        self.contexts = Contexts(self)
         if setting.through:
             for low, high in inside:
                 self.hook(UC_HOOK_BLOCK, self._on_own_block, begin=low, end=high - 1)
@@ -88,7 +90,7 @@ class Processor(Memory):
         self.events: list[Call | Access] = []
         self.turns: dict[int, int] = {}
         self.called: int | None = None
-        self.salt: int | None = None
+        self.held_aims: set[int] = set()
         self.escaped = False
         self.writers: dict[int, int] = {}
         self.aimed: dict[int, Stored] = {}
@@ -125,12 +127,13 @@ class Processor(Memory):
             self.aimed[address] = Stored(value, self.entry, self.depth)
             self.escaped = self.escaped or self._points_home(value) and self._is_own()
         if address >> 24 == 4 and is_device(address):
-            self.events.append(Access("write", address, size, value, self._newly_changed(), self._aims()))
+            self.events.append(Access("write", address, size, value, *self._told_since()))
             return
         if DISPLAY <= address < DISPLAY_END:
             self.events.append(Access("write", address, size, value))
         self.writes[address, size] = None
-        self._note(address, size, value)
+        if not self.contexts.holds(address) or not self.remember(address, size):
+            self._note(address, size, value)
         if len(self.base) > MOST_WRITTEN:
             self.fault = self.fault or "too many writes"
             self.uc.emu_stop()
@@ -159,10 +162,12 @@ class Processor(Memory):
         at = self.uc.reg_read(names.UC_ARM_REG_PC)
         return any(low <= at < high for low, high in self.inside)
 
-    def _newly_changed(self) -> dict[int, int]:
-        found = {at: self.now[at] for at, held in self.since.items() if self.now[at] != held}
-        self.since.clear()
-        return found
+    def _told_since(self) -> tuple[dict[int, int], dict[int, Aim]]:
+        aims = self._aims()
+        lost = {word + rank for word in self.held_aims - aims.keys() for rank in range(4)}
+        found = {at: self.now[at] for at, held in self.since.items() if self.now[at] != held or at in lost}
+        self.since, self.held_aims = {}, set(aims)
+        return found, aims
 
     def _changed(self) -> dict[int, int]:
         return {at: byte for at, byte in self.now.items() if byte != self.base[at]}
@@ -190,7 +195,7 @@ class Processor(Memory):
             turn = self.turns.get(address, 0)
             self.turns[address] = turn + 1
             devices = self.case.devices
-            value = devices[(turn + self._mixed(address)) % len(devices)] & (1 << 8 * size) - 1
+            value = devices[(turn + mixed(devices, address)) % len(devices)] & (1 << 8 * size) - 1
             uc.mem_write(address, value.to_bytes(size, "little"))
             self.events.append(Access("read", address, size, value))
         else:
@@ -231,11 +236,6 @@ class Processor(Memory):
             self.blocks.add((start, at - start))
         self.uc.emu_stop()
 
-    def _mixed(self, address: int) -> int:
-        if self.salt is None:
-            self.salt = zlib.crc32(repr(self.case.devices).encode())
-        return (address ^ self.salt) * 0x9E3779B1 >> 16
-
     def _on_own_block(self, _uc: Uc, address: int, size: int, _data: object) -> None:
         self.is_entering = True
         self._note_block(address, size)
@@ -255,7 +255,7 @@ class Processor(Memory):
         if any(low <= site < high for low, high in self.inside):
             asked = asked_at(self, self.setting.layouts(address))
             if not asked.is_constant and (asked.words or asked.refusal):
-                self.fault = self.fault or LOOSE
+                self.fault, self.loose[site] = self.fault or LOOSE, (asked.address, len(asked.words))
 
     def _on_block(self, uc: Uc, address: int, size: int, _data: object) -> None:
         for low, high in self.inside:
@@ -334,9 +334,9 @@ class Processor(Memory):
 
     def _answer(self, callee: int, rank: int) -> None:
         case, layout = self.case, self.setting.layouts(callee)
-        arguments, filled = [], []
-        asked = asked_at(self, layout)
-        for word, kind in enumerate(layout.words):
+        arguments, filled, site, asked = [], [], self.uc.reg_read(names.UC_ARM_REG_LR), asked_at(self, layout)
+        known = self.pointed.get(site & ~1, {}).get(callee, len(layout.words))
+        for word, kind in enumerate(layout.words[:known]):
             if kind.form == "padding":
                 continue
             value = self.word_at(word)
@@ -344,11 +344,10 @@ class Processor(Memory):
             arguments.append(self._token(value, kind, callee, word) if self.owns(value) else value)
             if self.owns(value) and kind.form == "pointer" and kind.size and not kind.is_constant:
                 filled.append((word, value, min(kind.size, CEILING - value)))
-        site = self.uc.reg_read(names.UC_ARM_REG_LR)
         if layout.is_variadic and not add_asked(self, asked, arguments, len(layout.words), site):
             return
         self.sites.append(site)
-        self.events.append(Call(callee, site, tuple(arguments), self._newly_changed(), self._aims()))
+        self.events.append(Call(callee, site, tuple(arguments), *self._told_since(), known >= len(layout.words)))
         self._return(layout, case.answers, rank)
         for address, value, size in case.storm.get(rank, ()):
             if self.remember(address, size):

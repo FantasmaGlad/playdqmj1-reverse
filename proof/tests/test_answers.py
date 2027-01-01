@@ -118,7 +118,7 @@ class Answers(unittest.TestCase):
         subject = self.sample.judge().subject("waits", "strict")
         subject.long_cases_left, case = 0, Search(subject, 1).inputs.fresh()
         strict = Strict(subject, [case], 1, again)
-        self.assertTrue(strict.run(60.0))
+        self.assertTrue(strict.run(7_500_000))
         self.assertTrue(strict.trials)
         self.assertEqual((strict.unproved(), strict.found), ([], {}))
 

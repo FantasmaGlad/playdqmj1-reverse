@@ -217,7 +217,7 @@ def _ranges() -> Iterator[Pair]:
     yield Pair("table of masks", "raw", looked, body(masks % "32"), body(masks % "32 | 1 << 17"))
     quotient = masks.replace("\n\tif", "\tu32 k = p->b / 10;\n\n\tif").replace("|| p->b", "|| k").replace(">> p->b", ">> k")
     divided = looked.replace("    cmp r1, #4", "    " + DIVIDED.replace("r1", "r3") + "\n    cmp r1, #4")
-    yield Pair("table of masks of a quotient", "raw", divided, body(quotient % "32"), body(quotient % "32 | 1 << 17"))
+    yield Pair("table of masks of a quotient", "raw", divided, body(quotient % "32"), body(quotient % "32 | 1 << 17"), ("unswept",))
     zero = f"{DIVIDED}\n    lsls r0, r0, #20\n    {YES}"
     yield Pair("wide mask of a quotient", "u32", zero, *(kept("p->b / 10", f"(k & {mask}) == 0") for mask in ("0xfff", "0x1fff")))
     yield Pair("wide mask", "u32", "lsls r0, r0, #20\n    " + YES, body("\treturn (p->b & 0xfff) == 0;\n"), body("\treturn (p->b & 0x1fff) == 0;\n"))

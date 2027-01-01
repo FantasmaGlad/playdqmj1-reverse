@@ -4,7 +4,7 @@ from collections.abc import Callable, Collection, Iterator
 
 from capstone import arm
 
-from bench.decode import CALLS, LR, PC, Code, Instruction
+from bench.decode import CALLS, LR, PC, Code, Instruction, read_in
 from bench.early import ACCUMULATING
 from bench.errors import Refused
 from bench.gamemap import MODULES, OVERLAYS, Function, GameMap
@@ -45,7 +45,7 @@ def _walked(code: Code, start: int, registers: Collection[int]) -> Iterator[tupl
     while todo:
         instruction = code.instructions[todo.pop()]
         held = left[instruction.address]
-        reads, writes = map(set, instruction.raw.regs_access())
+        reads, writes = read_in(instruction.raw), set(instruction.raw.regs_access()[1])
         if instruction.raw.id in ACCUMULATING:
             reads |= {operand.reg for operand in instruction.raw.operands[:2]}
         yield instruction, held, held & (set(ARGUMENTS) if _hands_on(instruction, code) else reads)

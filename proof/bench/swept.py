@@ -58,6 +58,7 @@ class Sweep:
         self.amounts: Amounts | None = None
         self.left = MOST_SWEPT
         self.first: dict[Entry, tuple[int, Case]] = {}
+        self.cases: dict[Shown, Case] = {}
         self.seen: set[Shown] = set()
         self.compared: set[Shown] = set()
         self.is_stopped = False
@@ -76,9 +77,12 @@ class Sweep:
             return
         starts = self.first | self._survey()
         known = set() if self.is_stopped else {site for site, _ in starts}
-        left, swept = {(site, ANY_ENTRY) for site in self.sites.keys() - known}, set()
+        left = {(site, ANY_ENTRY) for site in self.sites.keys() - known}
         for entry in sorted(starts):
-            (swept if self._is_swept(entry, *starts[entry]) else left).add(entry)
+            if not self._is_swept(entry, *starts[entry]):
+                left.add(entry)
+        left |= {entry for entry in starts if self._is_kept_back(entry)}
+        swept = {entry for entry in starts.keys() - left if self._is_whole(entry)}
         if not found.differences:
             found.unswept, found.swept = left, swept
 
@@ -105,6 +109,7 @@ class Sweep:
             self.compared |= self.amounts.shown
             for entry, amount in self.amounts.shown:
                 self.first.setdefault(entry, (amount, case))
+                self.cases.setdefault((entry, amount), case)
 
     def _played(self, case: Case) -> set[Shown]:
         self.watch()
@@ -114,9 +119,26 @@ class Sweep:
 
     def _is_swept(self, entry: Entry, amount: int, case: Case) -> bool:
         knob = None if self._stops() else self._knob(entry, amount, case)
-        if knob is not None and self._turn(entry, knob, case):
+        if knob is not None and self._turn(entry, knob, case) and self._turns_the_others(entry):
             return True
+        return self._is_whole(entry)
+
+    def _is_whole(self, entry: Entry) -> bool:
         return all((entry, rank) in self.compared for rank in range(BITS))
+
+    def _turns_the_others(self, entry: Entry) -> bool:
+        for amount in range(BITS):
+            case = self.cases.get((entry, amount))
+            if case is None or (entry, amount) in self.seen:
+                continue
+            knob = self._knob(entry, amount, case)
+            if knob is None or not self._turn(entry, knob, case):
+                return False
+        return True
+
+    def _is_kept_back(self, entry: Entry) -> bool:
+        own = {amount for each, amount in self.compared if each == entry}
+        return any(each[0] == entry[0] and amount < BITS and amount not in own for each, amount in self.compared)
 
     def _knob(self, entry: Entry, amount: int, case: Case) -> Knob | None:
         self._played(case)

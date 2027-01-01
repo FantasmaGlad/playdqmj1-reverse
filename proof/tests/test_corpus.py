@@ -32,7 +32,7 @@ class Judged(unittest.TestCase):
         load = LOADS.get(pair.kind, "")
         self.sample.original(
             f".type {name}, %function\n{name}:\n    {load}\n    {pair.original}\n    .ltorg\n.set variable, {VARIABLE:#x}",
-            {name: {} if pair.kind == "global" else {"arguments": ["r0"]}}, {"variable": VARIABLE},
+            {name: {} if pair.kind == "global" else {"arguments": ["r0", "r1"][: 1 + (pair.kind == "met")]}}, {"variable": VARIABLE},
         )
         self.sample.ours(pair.text(text))
         if not pair.is_long:

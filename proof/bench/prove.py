@@ -39,6 +39,8 @@ class Prover:
         self.asked = set(session.choice.seeds or planned)
         if self.asked - planned:
             raise Misused(f"the plan has the seeds {', '.join(map(str, sorted(planned)))}")
+        if session.choice.vectors is not None and session.choice.seeds:
+            raise Misused("--vectors writes the cases of a whole plan, run it without --seeds")
         self.vectors = None
         if session.choice.vectors is not None:
             self.vectors = folder_for(session.choice.vectors, session.tree.root)

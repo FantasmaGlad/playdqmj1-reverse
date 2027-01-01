@@ -3,6 +3,7 @@ from __future__ import annotations
 import unittest
 from dataclasses import replace
 from typing import Any
+from unittest.mock import patch
 
 from tests.needs import bench_only
 
@@ -10,6 +11,7 @@ try:
     from bench.errors import Unreadable
     from bench.formats import TEXT, words_of
     from bench.judge import Report
+    from bench.keys import key_of
     from bench.types import WORD_KIND
     from tests.sample import BASE, VARIABLE, Sample
 except ModuleNotFoundError:
@@ -151,6 +153,25 @@ class Formats(unittest.TestCase):
         self._equal(LOOSE_WITH_ONE, "p->name, p->a")
         self._refused(LOOSE_WITH_ONE, "p->name", ("simulated", "strict"))
         self._refused(LOOSE_WITH_ONE, "p->name, p->b", ("simulated", "strict"))
+
+    def test_a_format_that_no_case_makes_ask_is_named(self) -> None:
+        with patch("bench.search.PLANTING", 0.0):
+            report = self._report(LOOSE, "p->name")
+        self.assertEqual(report.verdict, "PARTIAL", report.reasons)
+        self.assertEqual(len(report.reasons), 1, report.reasons)
+        self.assertRegex(report.reasons[0], r"^the format of the memory given at 0x0200\w{4} is never seen to ask for a word$")
+
+    def test_the_key_of_a_proof_tells_a_variable_number_of_arguments(self) -> None:
+        sample = Sample(self)
+        sample.original(HELD.format(first="c", body=LOOSE), FLOWS, {"first": FIRST, "second": SECOND})
+        found = []
+        for text in (HEAD, HEAD.replace(", ...", "")):
+            sample.ours(text % ("", "p->name"))
+            bench = sample.bench()
+            found.append((bench.program.unit("f").closure("f").fingerprint, key_of(bench, "f")))
+        (program, variable), (same, fixed) = found
+        self.assertEqual(program, same)
+        self.assertNotEqual(variable, fixed)
 
     def _asking(self, held: bytes, ours: str, mode: str) -> Report:
         sample = Sample(self)

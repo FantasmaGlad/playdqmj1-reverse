@@ -11,6 +11,7 @@ try:
     from bench.carried import part_of_row, row_of_part
     from bench.judge import Plan, Report
     from bench.search import Budget, Search
+    from bench.storm import Trials
     from tests.sample import VARIABLE, Sample
 except ModuleNotFoundError:
     VARIABLE, Sample = 0, None
@@ -158,6 +159,10 @@ class Comparisons(unittest.TestCase):
             report = self.sample.trial("past_limit").report
             self.assertEqual(report.verdict, "PARTIAL")
             self.assertRegex(report.reasons[0], cause)
+
+    def test_a_cell_that_one_side_reads_needs_three_cases(self) -> None:
+        found = [Trials(valid, is_one_sided=is_one_sided).is_unproved for is_one_sided, valid in ((True, 2), (True, 3), (False, 0), (False, 1))]
+        self.assertEqual(found, [True, False, True, False])
 
     def test_a_store_that_never_changes_memory_is_partial(self) -> None:
         self.sample.ours("void put_back(volatile int *at);\nvoid put_back(volatile int *at)\n{\n\t*at = *at;\n}\n")

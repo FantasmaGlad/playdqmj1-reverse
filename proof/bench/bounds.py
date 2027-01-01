@@ -16,13 +16,13 @@ NUMBER = r"-?(?:0x[0-9a-f]+|\d+)"
 SEPARATOR = " : "
 REASON = re.compile(r"[\x20-\x7e]{1,300}")
 LARGEST_BUFFER = 0x3000
-WHOLE, OR, UNSWEPT = "whole", "or", "unswept"
+WHOLE, OR, UNSWEPT, SILENT = "whole", "or", "unswept", "silent"
 ROWS, WITHIN, OR_NULL, LARGEST_TABLE = "rows", "within", "or-null", 1 << 22
 PASSED = frozenset(("r2", "r3"))
 EXPECTED = {
     "ranges.txt": "result <function> <min> <max>, parameter <name> <min> <max> or buffer <function> <rank> <bytes>, or rows <function> <base or @pointer> <step> <count> [within <min> <max>] [or-null]",
     "domains.txt": "<function or *> <base or @pointer> <step> <count> <offset> <length>, then <maximum> [mask] of each byte, or whole <maximum> [or <value>]",
-    "infeasible.txt": "<function> 0x<address> <taken, passed, equal, bit-rank, above-rank, last-rank or row-rank>",
+    "infeasible.txt": "<function> 0x<address> <taken, passed, equal, bit-rank, above-rank, last-rank, row-rank or silent>",
     "justified.txt": "result <function>, strict <function> <cell> <call>, access <function> 0x<address>, mutant <function> <16 digits>, unset <function> <r2 to r11, or stack-bytes under the entry> or ours <function> <16 digits> <place> <outcome>",
 }
 FORMS = {
@@ -32,7 +32,7 @@ FORMS = {
         rf"rows \w+ @?\w+ {NUMBER} {NUMBER}(?: within {NUMBER} {NUMBER})?(?: or-null)?",
     ),
     "domains.txt": (rf"(?:\w+|\*) @?\w+(?: {NUMBER}){{5,6}}", rf"(?:\w+|\*) @?\w+(?: {NUMBER}){{4}} whole {NUMBER}(?: or {NUMBER})?"),
-    "infeasible.txt": (r"\w+ 0x[0-9a-f]{8} (?:taken|passed|equal|bit-[12]?\d|bit-3[01]|above-\d{1,2}|last-\d{1,2}|row-\d{1,5})",),
+    "infeasible.txt": (r"\w+ 0x[0-9a-f]{8} (?:taken|passed|equal|bit-[12]?\d|bit-3[01]|above-\d{1,2}|last-\d{1,2}|row-\d{1,5}|silent)",),
     "justified.txt": (
         r"result \w+",
         r"strict \w+ \S+ 0x[0-9a-f]{8}",

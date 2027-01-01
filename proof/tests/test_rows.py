@@ -166,6 +166,16 @@ class Rows(unittest.TestCase):
         self.bound(f"row_of {LOADED}")
         self.assertNotEqual(key_of(self.sample.bench(), "sized"), before)
 
+    def test_a_cell_of_the_table_is_named_by_its_row(self) -> None:
+        from bench.storm import Reach
+
+        self.sample.ours(SIZED % RIGHT)
+        self.bound(f"row_of {LOADED}")
+        reach = Reach(self.sample.judge().subject("sized", "strict"))
+        for past in (2, STEP + 2, STEP * (COUNT - 1) + 2):
+            self.assertEqual(reach.label(TABLE + past, []), "row_of[]+0x2")
+        self.assertNotIn("row_of", reach.label(TABLE + STEP * COUNT, []))
+
     def test_a_malformed_line_is_refused_and_named(self) -> None:
         self.sample.ours(SIZED % RIGHT)
         cases = {

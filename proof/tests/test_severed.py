@@ -50,8 +50,22 @@ class Undefined(unittest.TestCase):
     def test_another_fault_of_ours_is_a_difference(self) -> None:
         original = outcome(3, fault="undefined", is_cut=True)
         self.assertIsNone(undefined_difference(original, outcome(3, fault="undefined", is_cut=True)))
-        self.assertEqual(undefined_difference(original, outcome(3, fault="unaligned", is_cut=True)), "ours: unaligned")
+        for fault in ("unaligned", "endless", "too many calls"):
+            self.assertIsNone(undefined_difference(original, outcome(3, 5, fault=fault, is_cut=True)))
+            self.assertEqual(undefined_difference(original, outcome(4, fault=fault, is_cut=True)), f"ours: {fault}")
         self.assertIn("before an undefined value", undefined_difference(original, outcome(4, fault="undefined", is_cut=True)))
+
+    def test_a_line_that_stops_the_original_alone_lets_ours_go_further(self) -> None:
+        call, further = Call(1, 2, (), {}), outcome(3, 5, fault="undefined", is_cut=True)
+        original = outcome(3, fault="undefined", is_cut=True)
+        self.assertIn("before an undefined value", undefined_difference(original, further))
+        alone = replace(original, is_alone=True)
+        self.assertIsNone(undefined_difference(alone, further))
+        self.assertIsNone(undefined_difference(alone, replace(further, events=[call])))
+        self.assertIn("before an undefined value", undefined_difference(alone, outcome(4, 5, fault="undefined", is_cut=True)))
+        late = replace(further, events=[call], log=[(1, *each[1:]) for each in further.log])
+        self.assertIn("ours 1", undefined_difference(alone, late))
+        self.assertIn("ours 0", undefined_difference(replace(alone, events=[call]), further))
 
     def test_a_call_that_ours_adds_or_lacks_is_a_difference(self) -> None:
         call = Call(1, 2, (), {})
@@ -110,7 +124,7 @@ class Compared(unittest.TestCase):
         } | others)
 
     def test_an_access_out_of_line_is_excused_by_a_wild_pointer_only(self) -> None:
-        original, ours = outcome(3, fault="undefined", is_cut=True), outcome(3, fault=UNALIGNED, is_cut=True)
+        original, ours = outcome(3, fault="undefined", is_cut=True), outcome(4, fault=UNALIGNED, is_cut=True)
         found = Comparison(self.subject(original, ours, play=lambda *_: original)).of(case())
         self.assertEqual((found.difference, found.discarded), ("ours: unaligned", None))
         found = Comparison(self.subject(replace(original, is_wild=True), ours)).of(case())

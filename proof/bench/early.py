@@ -7,7 +7,7 @@ from capstone import arm
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, Uc
 from unicorn import arm_const as names
 
-from bench.decode import Code, Instruction
+from bench.decode import Code, Instruction, read_in
 from bench.flags import holds
 from bench.machine import TOP, Processor
 from bench.watch import saved_registers
@@ -38,7 +38,7 @@ class Early:
             processor.hook(UC_HOOK_MEM_READ, self._on_slot, TOP - LOWERED + offset, TOP + offset + 3)
 
     def _moves(self, found: Instruction) -> tuple[frozenset[int], frozenset[int]]:
-        reads, writes = found.raw.regs_access()
+        reads, writes = read_in(found.raw), found.raw.regs_access()[1]
         both = {operand.reg for operand in found.raw.operands[:2]} if found.raw.id in ACCUMULATING else set()
         return self.registers.keys() & (both | set(reads)), frozenset(self.registers.keys() & set(writes))
 

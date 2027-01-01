@@ -202,6 +202,21 @@ class MemoryTest(MemoryBench):
 
         self.assertEqual(self.findings(change, functions=[still])[0], [("main memory", 1)])
 
+    def test_a_pointer_to_the_new_place_of_a_function_that_keeps_its_entry_follows_it(self):
+        still = fabric.moved("overlay1", fabric.OVERLAY_FUNCTION)
+        main = self.memory["main"]
+        for thumb, target, expected in (
+            (0, still.placed, []), (1, still.placed | 1, []),
+            (0, still.placed + 4, [("main memory", 4)]), (1, still.placed, [("main memory", 4)]),
+        ):
+            here = main[:0x200000] + words(still.address | thumb) + main[0x200004:]
+            self.memory["main"] = here
+            found, rules = self.findings(
+                lambda memory: memory["main"].__setitem__(slice(0x200000, 0x200004), words(target)),
+                functions=[still],
+            )
+            self.assertEqual((found, rules.pointers), (expected, int(not expected)))
+
     def test_a_pointer_to_a_function_of_an_absent_module_is_seen(self):
         moved = fabric.moved("overlay0", fabric.PLACED)
         main = self.memory["main"]

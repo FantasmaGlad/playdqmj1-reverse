@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  Dragon Quest Monsters Joker (Nintendo DS), rétro-ingénierie : outils qui lisent sa ROM, carte de ses fonctions, et banc qui compare PlayDQMJ1 au code d'origine.
+  Dragon Quest Monsters Joker (DQMJ1, Nintendo DS), rétro-ingénierie : outils pour la ROM, carte de ses fonctions et banc d'essai.
 </p>
 
 <p align="center">
@@ -27,7 +27,11 @@
   <a href="../LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue" alt="Licence : MIT"></a>
 </p>
 
+Tout ce que contient ce dépôt vient de la lecture de la ROM et de l'exécution de son code. Le banc joue les mêmes combats avec le code d'origine et avec PlayDQMJ1, puis compare les résultats.
+
 Chaque [version](https://github.com/FantasmaGlad/playdqmj1-reverse/releases/latest) contient `dqmj1-extract` et `dqmj1-inspect` pour Linux avec glibc 2.36 ou plus récente, sur `x86_64` et `aarch64`. Aucune donnée du jeu n'est incluse : apportez votre propre ROM.
+
+Pour modifier le jeu lui-même, [DQMJ1 ROM Editor](https://github.com/ExcaliburZero/dqmj1_rom_editor), d'ExcaliburZero, permet de choisir les monstres de chaque rencontre, boss, monstres de départ et monstres offerts compris, ainsi que les ensembles de compétences, puis d'exporter la ROM modifiée. Il a une interface graphique pour Windows et Linux, et fonctionne avec les versions nord-américaine et japonaise.
 
 ## Contribuer
 

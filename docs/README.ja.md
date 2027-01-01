@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  『ドラゴンクエストモンスターズ ジョーカー』の ROM を読み取るツール、関数の構成図、PlayDQMJ1 を元のコードと比較するテストベンチです。
+  『ドラゴンクエストモンスターズ ジョーカー』（DQMJ1、ニンテンドーDS）のリバースエンジニアリングです。ROM 用のツール、関数の構成図、テストベンチがあります。
 </p>
 
 <p align="center">
@@ -27,7 +27,11 @@
   <a href="../LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue" alt="ライセンス：MIT"></a>
 </p>
 
+このリポジトリの内容は、すべて ROM を読み取り、そのコードを実行して得たものです。テストベンチは、元のコードと PlayDQMJ1 で同じバトルを行い、結果を比べます。
+
 各[リリース](https://github.com/FantasmaGlad/playdqmj1-reverse/releases/latest)には、glibc 2.36 以降の Linux（`x86_64` と `aarch64`）用の `dqmj1-extract` と `dqmj1-inspect` があります。ゲームのデータは含まれていません。ご自身の ROM を用意してください。
+
+ゲームそのものを改造するなら、ExcaliburZero さんの [DQMJ1 ROM Editor](https://github.com/ExcaliburZero/dqmj1_rom_editor)（英語）があります。出現するモンスターやボス、最初にもらえるモンスター、スキルの内容を編集し、変更した ROM を書き出せます。Windows と Linux で動くグラフィカルなツールで、北米版と日本版に対応しています。
 
 ## 開発に参加する
 

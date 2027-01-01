@@ -21,7 +21,7 @@ from bench.storm import MOST_SECONDS, Strict
 from bench.subject import ALIGNMENT, Subject
 from bench.states import State
 from bench.turns import BIT
-from bench.watch import Coverage, Seen, repeated_in
+from bench.watch import Coverage, Seen
 from bench.workbench import Bench
 
 EQUAL, SHORT, PARTIAL, DIVERGES = "equal", "SHORT", "PARTIAL", "DIVERGES"
@@ -187,8 +187,6 @@ class Judge:
         report.outcomes, report.reached = len(goals.outcomes), len(goals.outcomes & seen)
         report.ours = "" if subject.through else f"{len(subject.wanted & seen)}/{len(subject.wanted)}"
         report.infeasible = len(subject.infeasible)
-        if report.mode == SIMULATED and (repeated := repeated_in(goals, seen)):
-            report.counts["repeated"] = len(repeated)
         carries = {each[1:] for each in seen if each[0] == "carry"}
         report.carries = f"{len(carries)}/{2 * len(subject.flags.lows & subject.flags.setters.keys())}"
         wide = {each[1:3] for each in seen if each[0] == "cut" and each[3]}
@@ -265,7 +263,7 @@ def holes_of(subject: Subject, mode: str, findings: list[Findings]) -> list[str]
         return reasons
     step = 2 if subject.function.is_thumb else 4
     reasons += _listed("never executed", goals.instructions - subject.confirmed.executed(step))
-    unseen = {each for each in goals.stores if ("store", *each) not in seen} - repeated_in(goals, seen)
+    unseen = {each for each in goals.stores if ("store", *each) not in seen}
     silent = {each[0] for each in unseen if ("silent", *each) in seen or ("frame", *each) not in seen}
     reasons += _listed("stores never seen to change memory", silent)
     reasons += _listed("comparisons never seen at equality", {at for at in goals.equalities if ("near", at, 0) not in seen})

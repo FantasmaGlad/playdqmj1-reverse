@@ -128,8 +128,6 @@ class Watch(Gauge):
         self.coverage = Coverage()
         self.burst = (0, 0)
         self.place = 0
-        self.own: dict[int, int] = {}
-        self.calls = 0
         self.places: dict[int, dict[int, int]] = {}
         processor.on_load = self._on_load
         self.stores = code.stores()
@@ -164,7 +162,6 @@ class Watch(Gauge):
     def begin(self, case: Case) -> None:
         super().begin(case)
         self.burst, self.place = (0, 0), 0
-        self.own, self.calls = {}, 0
 
     def _on_condition(self, uc: Uc, address: int, _size: int, _data: object) -> None:
         flags = uc.reg_read(names.UC_ARM_REG_CPSR)
@@ -220,16 +217,7 @@ class Watch(Gauge):
                 known[address] = len(known)
             self.place = known.get(address, MOST_PLACES)
 
-    def _is_repeated(self, address: int, size: int, value: int) -> bool:
-        if self.calls != len(self.processor.sites):
-            self.own, self.calls = {}, len(self.processor.sites)
-        given = dict(enumerate(value.to_bytes(size, "little"), address))
-        is_repeated = given.items() <= self.own.items()
-        self.own |= given
-        return is_repeated
-
     def _on_store(self, address: int, size: int, value: int) -> None:
-        is_repeated = self._is_repeated(address, size, value)
         at = self.processor.uc.reg_read(names.UC_ARM_REG_PC)
         if at not in self.stores:
             return
@@ -243,8 +231,6 @@ class Watch(Gauge):
         else:
             same = int.from_bytes(self.processor.read(address, size), "little") == value
             self.now.add(("silent" if same else "store", at, rank))
-            if same and not is_repeated:
-                self.now.add(("lone", at, rank))
 
     def keep(self) -> bool:
         is_new = not self.now <= self.coverage.seen
@@ -254,10 +240,6 @@ class Watch(Gauge):
     def confirm(self, coverage: Coverage) -> None:
         coverage.seen |= self.now
         coverage.blocks |= self.processor.blocks
-
-
-def repeated_in(goals: Goals, seen: set[Seen]) -> set[tuple[int, int]]:
-    return {each for each in goals.stores if ("silent", *each) in seen and not {("store", *each), ("lone", *each)} & seen}
 
 
 def saved_slots(code: Code) -> frozenset[int]:

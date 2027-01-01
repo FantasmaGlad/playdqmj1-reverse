@@ -69,7 +69,7 @@ SHARES: tuple[tuple[str, ...], ...] = (
         "test_whole",
         "test_planted",
         "test_picked",
-        "test_repeated",
+        "test_silent",
         "test_rows",
     ),
     (

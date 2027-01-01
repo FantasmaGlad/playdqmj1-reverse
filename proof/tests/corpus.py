@@ -10,7 +10,8 @@ GLOBAL = VARIABLES + "int f(void);\n"
 FIELD_COUNT = 100
 MANY = f"struct s {{ int a; u32 b; u16 f[{FIELD_COUNT}]; }};\nint f(const struct s *p);\n"
 HELD = "struct s { int a; u32 b; u32 c; u16 h; };\nint f(const struct s *p);\n"
-HEADS = {"held": HELD, "global": GLOBAL, "many": MANY, "raw": HEAD % "u32", "word": HEAD % "u32"}
+MET = "struct m { u16 id, hp; u8 kind, state, n, turns; int ready; };\nint f(struct m *h, const struct m *g);\n"
+HEADS = {"met": MET, "held": HELD, "global": GLOBAL, "many": MANY, "raw": HEAD % "u32", "word": HEAD % "u32"}
 YES = "moveq r0, #1\n    movne r0, #0\n    bx lr"
 DIVIDED = "ldr r1, =0xcccccccd\n    umull r2, r0, r1, r0\n    lsr r0, r0, #3"
 FIELDS = "ldr r1, [r0]\n    ldr r0, [r0, #4]\n    "
@@ -217,7 +218,7 @@ def _ranges() -> Iterator[Pair]:
     yield Pair("table of masks", "raw", looked, body(masks % "32"), body(masks % "32 | 1 << 17"))
     quotient = masks.replace("\n\tif", "\tu32 k = p->b / 10;\n\n\tif").replace("|| p->b", "|| k").replace(">> p->b", ">> k")
     divided = looked.replace("    cmp r1, #4", "    " + DIVIDED.replace("r1", "r3") + "\n    cmp r1, #4")
-    yield Pair("table of masks of a quotient", "raw", divided, body(quotient % "32"), body(quotient % "32 | 1 << 17"))
+    yield Pair("table of masks of a quotient", "raw", divided, body(quotient % "32"), body(quotient % "32 | 1 << 17"), ("unswept",))
     zero = f"{DIVIDED}\n    lsls r0, r0, #20\n    {YES}"
     yield Pair("wide mask of a quotient", "u32", zero, *(kept("p->b / 10", f"(k & {mask}) == 0") for mask in ("0xfff", "0x1fff")))
     yield Pair("wide mask", "u32", "lsls r0, r0, #20\n    " + YES, body("\treturn (p->b & 0xfff) == 0;\n"), body("\treturn (p->b & 0x1fff) == 0;\n"))
@@ -358,4 +359,24 @@ def _undefined() -> Iterator[Pair]:
     yield Pair("undefined at an index", "word", PICK, pick % "i", pick % "i & ~(i >> 1 & i & 1)", ("stack-index",))
 
 
-PAIRS = (*_added(), *_tables(), *_ranges(), *_cut(), *_loops(), *_many(), *_undefined(), *_held(), *_unknown())
+def _guarded() -> Iterator[Pair]:
+    original = """ldrb r2, [r1, #5]
+    ldrb r3, [r1, #7]
+    eor r2, r2, #31
+    eor r3, r3, #9
+    orr r2, r2, r3
+    clz r2, r2
+    lsr r2, r2, #5
+    ldrh r3, [r0]
+    cmp r3, #156
+    ldrheq r3, [r1, #2]
+    ldreq r12, =999
+    cmpeq r3, r12
+    streq r2, [r0, #8]
+    mov r0, #0
+    bx lr"""
+    text = "int f(struct m *h, const struct m *g)\n{\n\tint v = g->state == 31 && g->turns == 9;\n\n\tif (h->id == 156 && g->hp == 999)\n\t\th->ready = %s;\n\treturn v & 0;\n}\n"
+    yield Pair("value stored behind guards", "met", original, text % "v", text % "0")
+
+
+PAIRS = (*_guarded(), *_added(), *_tables(), *_ranges(), *_cut(), *_loops(), *_many(), *_undefined(), *_held(), *_unknown())

@@ -3,6 +3,7 @@ from __future__ import annotations
 import functools
 import hashlib
 import subprocess
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -16,6 +17,7 @@ PARTS = {"main.bin": (MAIN, 0x400000), "itcm.bin": (ITCM, 0x8000), "dtcm.bin": (
 MOST_STATES = 256
 SECONDS = 280
 PAGE = 0x1000
+SAVES_ALL = 0xE8817FFF.to_bytes(4, "little")
 
 
 @functools.cache
@@ -79,6 +81,16 @@ class State:
             whole.update(f"{address:#010x} {len(content)}\n".encode() + content)
         return whole.hexdigest()
 
+    @functools.cached_property
+    def savers(self) -> frozenset[int]:
+        found = set()
+        for start, content in self.parts:
+            at = content.find(SAVES_ALL)
+            while at >= 0:
+                found |= set() if at % len(SAVES_ALL) else {start + at}
+                at = content.find(SAVES_ALL, at + 1)
+        return frozenset(found)
+
 
 def _described(folder: Path) -> tuple[str, ...]:
     path = folder / "state.json"
@@ -112,10 +124,21 @@ def _overlaid(state: State, module: str, images: Images) -> State:
     return State(state.name, (*kept, module), ((MAIN, bytes(memory)), *state.parts[1:]), True)
 
 
-def state_for(root: Path, module: str, images: Images, wanted: str | None) -> State:
+def _names_in(root: Path) -> list[str]:
     if not root.is_dir():
         raise Refused(root, 0, "not a folder of states")
-    names = sorted(each.name for each in root.iterdir() if (each / "state.json").is_file())[:MOST_STATES]
+    return sorted(each.name for each in root.iterdir() if (each / "state.json").is_file())[:MOST_STATES]
+
+
+def states_with(root: Path, module: str) -> Iterator[State]:
+    for name in _names_in(root):
+        modules = _described(root / name)
+        if module in modules:
+            yield _loaded(root / name, modules)
+
+
+def state_for(root: Path, module: str, images: Images, wanted: str | None) -> State:
+    names = _names_in(root)
     if wanted is not None:
         names = [name for name in names if name == wanted]
     described = {name: _described(root / name) for name in names}

@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from bench.elf import Elf, read_elf
-from bench.errors import Refused
+from bench.errors import Refused, Unrun
 from bench.files import read_bytes, write_whole
 
 LARGEST_SOURCE = 4 << 20
@@ -23,6 +23,8 @@ OUTSIDE = frozenset(("build", "code", "scripts", "site"))
 WORKSHOP = Path("build/proof")
 TYPES = "-gdwarf-5"
 SECONDS = 240
+STOPPED = "Killed signal terminated program"
+BLAMED = re.compile(r"^\S.*?:\d+:(?:\d+:)? [Ee]rror: ", re.MULTILINE)
 HEAD, AT_LINE, AT = re.compile(r"([0-9a-f]+) <([^>]+)>:$"), re.compile(r"(\S.*):(\d+)(?: \(discriminator \d+\))?$"), re.compile(r"\s+([0-9a-f]+):\t")
 
 type Line = tuple[str, int]
@@ -53,9 +55,18 @@ def _lines_in(listing: str, known: Collection[str]) -> Iterator[tuple[tuple[str,
 
 def _launch(command: Sequence[str], folder: Path) -> subprocess.CompletedProcess[str]:
     try:
-        return subprocess.run(command, cwd=folder, capture_output=True, text=True, timeout=SECONDS, check=False, env=os.environ | {"LC_ALL": "C"})
+        made = subprocess.run(command, cwd=folder, capture_output=True, text=True, timeout=SECONDS, check=False, env=os.environ | {"LC_ALL": "C"})
     except (OSError, subprocess.TimeoutExpired) as error:
-        raise Refused(folder, 0, f"{command[0]} cannot be run: {error}") from error
+        raise Unrun(f"{command[0]} cannot be run: {error}") from error
+    if made.returncode < 0 or STOPPED in made.stderr:
+        raise Unrun(f"{command[0]} is stopped from outside before its end")
+    return made
+
+
+def _blames(compiler: str, source: Path, kind: str, told: str) -> Refused:
+    if BLAMED.search(told) is None:
+        raise Unrun(f"{compiler} fails on {source} and names no line of it: {told.strip()[-400:]}")
+    return Refused(source, 0, f"does not {kind}:\n{told[:4000]}")
 
 
 class Tree:
@@ -132,14 +143,14 @@ class Tree:
             command += ["-MD", "-MF", str(folder / "needs"), "-MT", "object", "-c", str(source), "-o", str(folder / "object")]
             made = _launch(command, at or self.root)
             if made.returncode:
-                raise Refused(source, 0, f"does not compile:\n{made.stderr[:4000]}")
+                raise _blames(self.compiler, source, "compile", made.stderr)
             needs = (folder / "needs").read_text(encoding="utf-8").replace("\\\n", " ").split()[1:]
             return (folder / "object").read_bytes(), needs
 
     def expanded(self, source: Path, at: Path | None = None) -> str:
         made = _launch([self.compiler, *self.flags, "-w", "-E", "-P", str(source)], at or self.root)
         if made.returncode:
-            raise Refused(source, 0, f"does not expand:\n{made.stderr[:4000]}")
+            raise _blames(self.compiler, source, "expand", made.stderr)
         return made.stdout
 
     def compile_changed(self, source: Path, texts: Mapping[Path, str], extra: Sequence[str] = (), is_played: bool = True) -> tuple[bytes, str]:

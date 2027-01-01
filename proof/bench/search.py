@@ -9,28 +9,43 @@ from dataclasses import dataclass, field, replace
 from bench.aim import Aim, sides_of
 from bench.broken import Broken
 from bench.case import ENDLESS, Call, Case, Verdict
+from bench.formats import planted_at
 from bench.inputs import Inputs
+from bench.machine import LOOSE
 from bench.received import Received
-from bench.storm import Reach, stormy
+from bench.storm import CASE_WORK, WORK_PER_SECOND, Reach, stormy
 from bench.subject import EVERY, Subject
+from bench.swept import Sweep
+from bench.united import United, ratable_in
 
 MOST_DIFFERENCES, FURTHER = 3, 8
 TRIES_PER_CASE = 50
-WALKING = 0.4
+WALKING, UNITED = 0.4, 0.2
 LIGHT, HEAVY = 12, 1_000
 OFTEN, RARELY = 0.1, 0.01
+PLANTING = 0.1
 MOST_CELLS = 1_000
 UNSTABLE, CUT_SHORT = "unstable", "compared in part"
 AIMED_AT = (0.25, 0.6, 0.95)
 LIGHTENED_AT = (50, 400, 2_000)
+ALL_WORK, ALL_CASES = "work", "cases"
 
 
 @dataclass(frozen=True)
 class Budget:
     cases: int
-    seconds: float
+    seconds: float = 0.0
     work: int = 0
     most: int = 0
+    enough: int = 0
+
+    @property
+    def allowed(self) -> int:
+        return self.work or round(self.seconds * WORK_PER_SECOND)
+
+    @property
+    def furthest(self) -> int:
+        return self.allowed * (FURTHER if self.enough else 1)
 
 
 @dataclass
@@ -53,18 +68,25 @@ class Findings:
     broken: set[str] = field(default_factory=set)
     seconds: float = 0.0
     is_cut_short: bool = False
+    halted: str = ""
+    work: int = 0
+    unswept: set[tuple[int, int]] = field(default_factory=set)
+    swept: set[tuple[int, int]] = field(default_factory=set)
 
 
 class Search:
-    def __init__(self, subject: Subject, seed: int, stop_at_first: bool = False) -> None:
-        self.subject = subject
+    def __init__(self, subject: Subject, seed: int, stop_at_first: bool = False, is_shared: Callable[[Case], bool] = lambda _: False) -> None:
+        self.subject, self.is_shared = subject, is_shared
         self.rng = random.Random(seed)
         self.inputs = Inputs(subject, self.rng)
         self.reach, self.broken = Reach(subject), Broken(subject)
-        self.found = Findings()
+        self.found, self.united, self.sweep = Findings(), United(self.rng, self.inputs.words), Sweep(self)
+        self.ratable = ratable_in(subject)
+        self.unplanted: set[int] = set()
+        self.planted: set[int] = set()
         self.given_up: set[tuple] = set()
         self.last: Kept | None = None
-        self.end = float("inf")
+        self.begun, self.furthest = subject.work, float("inf")
         self.fresh_share = OFTEN
         self.guided: set[tuple] = set()
         self.most = 1 if stop_at_first else MOST_DIFFERENCES
@@ -90,18 +112,27 @@ class Search:
 
     @property
     def is_late(self) -> bool:
-        return time.monotonic() > self.end
+        return self.spent > self.furthest
+
+    @property
+    def spent(self) -> int:
+        return self.subject.work - self.begun + CASE_WORK * self.found.tried
+
+    def _halts(self, budget: Budget) -> bool:
+        found, wanted = self.found, max(budget.cases, budget.most)
+        if self.is_late or found.tried > TRIES_PER_CASE * wanted:
+            found.is_cut_short = found.valid < wanted
+            found.halted = (ALL_WORK if self.is_late else ALL_CASES) if found.is_cut_short else ""
+            return True
+        return self.spent > budget.allowed and found.valid >= budget.enough
 
     def run(self, budget: Budget) -> Findings:
-        found, started, begun = self.found, time.monotonic(), self.subject.work
-        self.end = started + budget.seconds
+        found, started = self.found, time.monotonic()
+        self.begun, self.furthest = self.subject.work, budget.furthest
         aims = [*(round(budget.cases * share) for share in AIMED_AT), *range(2 * budget.cases, budget.most, 2 * budget.cases)]
         lightened = list(LIGHTENED_AT)
         while not self.is_over and self._goes_on(budget):
-            if self.is_late or found.tried > TRIES_PER_CASE * max(budget.cases, budget.most):
-                found.is_cut_short = found.valid < max(budget.cases, budget.most)
-                break
-            if budget.work and self.subject.work - begun > budget.work:
+            if self._halts(budget):
                 break
             if aims and found.valid >= aims[0]:
                 aims.pop(0)
@@ -112,9 +143,11 @@ class Search:
             self.step()
         if not self.is_over and aims:
             self.aim()
+        self.sweep.run()
         if not found.differences:
             self.confirm()
-        found.seconds = time.monotonic() - started
+        found.broken |= {f"the format of the memory given at {site - 4:#010x} is never seen to ask for a word" for site in self.unplanted - self.planted}
+        found.seconds, found.work = time.monotonic() - started, self.spent
         return found
 
     def aim(self) -> None:
@@ -128,6 +161,9 @@ class Search:
         pool, rng, draw = self.found.pool, self.rng, self.rng.random()
         if not pool or draw < self.fresh_share:
             kept, case = None, self.inputs.fresh()
+        elif self.united.rare and rng.random() < UNITED:
+            kept, case = self.united.drawn()
+            case = case or self.inputs.mutated(kept.case, kept.cells, kept.fresh)
         else:
             kept = self.last if draw < WALKING and self.last and self.last.weight <= LIGHT else self._picked()
             case = self.inputs.mutated(kept.case, kept.cells, kept.fresh)
@@ -137,6 +173,10 @@ class Search:
         calls = [event for event in verdict.original.events if isinstance(event, Call)]
         if not verdict.case.is_long:
             self.inputs.note_calls(calls)
+        if not verdict.discarded and not verdict.difference:
+            self._plant(verdict.case)
+        if verdict.discarded == LOOSE:
+            self._empty(verdict.case)
         if verdict.discarded or verdict.difference or not calls or rng.random() >= 0.3:
             return
         storm = stormy(self.reach, self.inputs, calls, verdict.cells)
@@ -153,12 +193,16 @@ class Search:
 
     def judge(self, case: Case, parent: Kept | None = None) -> Verdict:
         found = self.found
+        self.sweep.watch()
         verdict = self.subject.compare(case)
         case = verdict.case
         found.tried += 1
         found.broken |= self.broken.told(verdict.original)
         if verdict.discarded:
             found.counts[f"discarded: {verdict.discarded}"] += 1
+            unwritten = self.subject.original.unwritten
+            if unwritten is not None:
+                found.counts[f"unset stack-{unwritten}"] += 1
             if verdict.is_partial:
                 found.counts[CUT_SHORT] += 1
                 self._keep_partly(verdict, case)
@@ -174,9 +218,34 @@ class Search:
         self.last = Kept(case, cells, fresh, len(verdict.original.events))
         if not case.is_long and self.subject.keep() or not found.pool:
             found.pool.append(self.last)
+        if not case.is_long:
+            self.united.note(self._rated(), self.last)
         if verdict.difference:
             self._blame(case)
+        else:
+            self.sweep.note(case)
         return verdict
+
+    def _rated(self) -> frozenset[tuple]:
+        watch, follow = self.subject.watch, self.subject.follow
+        return self.ratable & (watch.now if follow is None else watch.now | follow.now)
+
+    def _plant(self, case: Case) -> None:
+        loose = self.subject.original.loose
+        self.unplanted |= loose.keys()
+        self.planted |= {site for site, (_, words) in loose.items() if words}
+        free = [(site, address) for site, (address, _) in loose.items() if self.subject.is_cell(address)]
+        if not free or self.rng.random() >= PLANTING:
+            return
+        site, address = self.rng.choice(free)
+        verdict = self.judge(replace(case, memory=(*case.memory, *planted_at(address, self.rng.choice((1, 2))))))
+        if (not verdict.discarded or verdict.is_partial) and self.subject.original.loose.get(site, (0, 0))[1]:
+            self.planted.add(site)
+
+    def _empty(self, case: Case) -> None:
+        cells = tuple((address, 0, 1) for address, _ in self.subject.original.loose.values() if self.subject.is_cell(address))
+        if cells:
+            self.judge(replace(case, memory=(*case.memory, *cells)))
 
     def _guides(self) -> bool:
         now = self.subject.watch.now
@@ -207,7 +276,7 @@ class Search:
         if difference is None:
             self.found.counts[UNSTABLE] += 1
             self.subject.renew()
-        else:
+        elif not self.is_shared(case):
             self.found.differences.append((difference, case))
 
     def confirm(self) -> None:
@@ -234,7 +303,7 @@ class Search:
                 self.found.counts[UNSTABLE] += 1
                 continue
             self.subject.confirm()
-            if verdict.difference:
+            if verdict.difference and not self.is_shared(kept.case):
                 self.found.differences.append((verdict.difference, kept.case))
                 return
 

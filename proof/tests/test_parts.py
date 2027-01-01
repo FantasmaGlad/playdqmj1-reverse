@@ -92,7 +92,8 @@ class Prefixes(unittest.TestCase):
 
     def test_another_fault_of_ours_is_told(self) -> None:
         self.assertIsNone(undefined_difference(outcome(UNDEFINED, 7), outcome(UNDEFINED, 7)))
-        self.assertEqual(undefined_difference(outcome(UNDEFINED, 7), outcome(ENDLESS, 7)), "ours: endless")
+        self.assertEqual(undefined_difference(outcome(UNDEFINED, 7), outcome(ENDLESS, 8)), "ours: endless")
+        self.assertIsNone(undefined_difference(outcome(UNDEFINED, 7), outcome(ENDLESS, 7)))
 
     def test_a_loop_that_only_ours_leaves_is_told(self) -> None:
         original, ours = outcome(ENDLESS, 7), outcome(ENDLESS)

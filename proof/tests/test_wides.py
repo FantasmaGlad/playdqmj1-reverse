@@ -2,12 +2,20 @@ from __future__ import annotations
 
 import random
 import unittest
+from types import SimpleNamespace
 
 from tests.needs import bench_only
 
 try:
+    from capstone import arm
+
+    from bench.gamemap import HELPERS
+    from bench.held import Fixed
     from bench.inputs import Inputs
+    from bench.pairs import wides_given
     from bench.subject import Subject
+    from bench.wides import words_of_wides
+    from bench.written import Written
     from tests.sample import Sample
 except ModuleNotFoundError:
     Sample = None
@@ -48,6 +56,15 @@ class Wides(unittest.TestCase):
                 self.assertTrue(played)
                 self.assertEqual(self.sample.verdict("joins"), "DIVERGES")
         self.assertEqual(self.right(), "equal")
+
+    def test_both_numbers_of_a_call_of_the_kit_are_read(self) -> None:
+        held = {arm.ARM_REG_R0: 5, arm.ARM_REG_R1: 6, arm.ARM_REG_R2: 7, arm.ARM_REG_R3: 8}
+        call = SimpleNamespace(operands=[SimpleNamespace(type=arm.ARM_OP_IMM, imm=HELPERS["__aeabi_dmul"])])
+        self.assertEqual(wides_given(call, lambda register: Fixed(held[register])), {6 << 32 | 5, 8 << 32 | 7})
+
+    def test_a_short_decimal_is_drawn_with_both_signs(self) -> None:
+        found = words_of_wides(Written("float out(void) { return 0.5f; }\n"), frozenset({"out"}), frozenset())
+        self.assertLessEqual({0x3F000000, 0x3F000000 - (1 << 31)}, found)
 
     def right(self) -> str:
         self.sample.ours(JOINS % ("", ""))

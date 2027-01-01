@@ -1,13 +1,24 @@
 from __future__ import annotations
 
+import functools
 import random
 import zlib
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
+from bench.layout import Layout
 from bench.types import Kind
 
 UNMEASURED, CROSSED, FOLLOWED = "unmeasured", "crossed", "followed"
 POINTERS = (0x02300000, 0x02300100, 0x02310000, 0x02320004)
+
+
+@functools.lru_cache(4096)
+def _salt(devices: tuple[int, ...]) -> int:
+    return zlib.crc32(repr(devices).encode())
+
+
+def mixed(devices: tuple[int, ...], address: int) -> int:
+    return (address ^ _salt(devices)) * 0x9E3779B1 >> 16
 
 
 def given_by(kind: Kind, value: int) -> int:
@@ -16,6 +27,11 @@ def given_by(kind: Kind, value: int) -> int:
     if kind.form == "pointer":
         return POINTERS[0] + (value & 0xFF) * 0x100 if value & 0x300 else 0 if value & 1 else POINTERS[2]
     return value
+
+
+def answered_by(layout: Layout, value: int, read: Callable[[int, int], int]) -> int:
+    given = layout.given
+    return given_by(layout.result, value) if given is None else given.answer(value, given.start(read))
 
 
 def content_for(fills: Sequence[bytes], rank: int, word: int, size: int) -> bytes:

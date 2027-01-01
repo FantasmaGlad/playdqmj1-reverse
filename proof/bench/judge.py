@@ -5,6 +5,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from bench.above import ABOVE
+from bench.bounds import SILENT
 from bench.case import ENDLESS, UNDEFINED, Case
 from bench.decode import EQUAL as NEVER_EQUAL
 from bench.decode import TAKEN
@@ -13,26 +14,28 @@ from bench.layout import rank_of
 from bench.loops import LAST
 from bench.machine import WORD
 from bench.objects import CROSSED, FOLLOWED, UNMEASURED
+from bench.moved import told_of
 from bench.ours import BYTES, ON_STACK, Goal
 from bench.partly import Glimpses, seen_only_there
 from bench.rows import ROW, ranks_of, told_rows
+from bench.silent import told_silent
 from bench.search import UNSTABLE, Budget, Findings, Kept, Search, again
-from bench.storm import MOST_SECONDS, Strict
-from bench.subject import ALIGNMENT, Subject
+from bench.storm import MOST_WORK, Key, Strict, Trials, joined_in, told_strict
+from bench.pointed import ALIGNMENT
+from bench.subject import Subject
+from bench.swept import left_by, name_unswept, told_unswept
 from bench.states import State
 from bench.turns import BIT
 from bench.watch import Coverage, Seen
 from bench.workbench import Bench
 
 EQUAL, SHORT, PARTIAL, DIVERGES = "equal", "SHORT", "PARTIAL", "DIVERGES"
-HIGHER = "above"
-CRASHED, PROTOTYPE = "CRASHED", "PROTOTYPE"
+HIGHER, CRASHED, PROTOTYPE = "above", "CRASHED", "PROTOTYPE"
 SIMULATED, REAL, STRICT = "simulated", "real", "strict"
 MODES = (SIMULATED, STRICT, REAL)
-LEAST_REAL = 500
+LEAST_REAL, MOST_SHOWN = 500, 12
 UNDECLARED = "discarded: undeclared argument"
-MOST_SHOWN = 12
-CUT = "the comparison after every call is stopped by the clock"
+CUT = "the comparison after every call ran out of its work"
 
 
 @dataclass(frozen=True)
@@ -44,7 +47,7 @@ class Plan:
 
 PLANS = {
     SIMULATED: Plan((1, 2, 3, 4), Budget(10_000, 220.0), 10_000),
-    STRICT: Plan((1,), Budget(2_000, 130.0, most=40_000), 2_000),
+    STRICT: Plan((1, 2, 3, 4), Budget(2_000, 130.0, most=10_000), 2_000),
     REAL: Plan((3,), Budget(10_000, 230.0, 30_000_000), LEAST_REAL),
 }
 
@@ -73,6 +76,7 @@ class Report:
     unread: list[str] = field(default_factory=list)
     undefined: list[str] = field(default_factory=list)
     endless: list[str] = field(default_factory=list)
+    unswept: list[str] = field(default_factory=list)
 
     def shown(self) -> dict[str, Any]:
         return asdict(self) | {"address": f"{self.address:#010x}"}
@@ -89,6 +93,8 @@ class Part:
     counts: Counter = field(default_factory=Counter)
     reasons: list[str] = field(default_factory=list)
     early: dict[str, tuple[int, Case]] = field(default_factory=dict)
+    moved: set[tuple] = field(default_factory=set)
+    strict: dict[Key, Trials] = field(default_factory=dict)
 
 
 @dataclass
@@ -108,8 +114,7 @@ def _listed(kind: str, addresses: set[int]) -> list[str]:
 def _told_early(register: str, address: int, case: Case) -> str:
     registers = " ".join(f"{value & WORD:#x}" for value in case.registers)
     memory = ", ".join(f"{at:#010x} {size} = {value & (1 << 8 * size) - 1:#x}" for at, value, size in case.memory[:MOST_SHOWN])
-    left = len(case.memory) - MOST_SHOWN
-    more = f" and {left} more" if left > 0 else ""
+    more = f" and {len(case.memory) - MOST_SHOWN} more" if len(case.memory) > MOST_SHOWN else ""
     return (
         f"{register} is read at {address:#010x} as the caller left it, with registers {registers} stack {case.stack} "
         f"answers {case.answers} memory {memory or 'of the state'}{more}"
@@ -128,10 +133,10 @@ class Judge:
         findings = Search(subject, seed).run(plan.budget)
         cut_places = sum(map(len, subject.watch.cuts.values()))
         part = Part(findings, subject.confirmed, subject.undeclared, subject.repairs.touched, cut_places, subject.glimpsed_for_good)
-        part.early = subject.early_reads
+        part.early, part.moved = subject.early_reads, subject.moved.seen
         if mode == STRICT and not findings.differences:
             self._be_strict(part, subject, [each.case for each in findings.pool if not each.is_guide], seed)
-        part.counts = findings.counts | Counter(part.counts) | Counter(work=subject.work)
+        part.counts = findings.counts | Counter(part.counts) | Counter(work=subject.work, moved=subject.moved.cases)
         subject.retire()
         findings.pool = [Kept(each.case, []) for each in findings.pool if not each.is_guide]
         return part
@@ -150,19 +155,30 @@ class Judge:
         report.seconds = round(sum(found.seconds for found in findings), 2)
         counts = sum((part.counts for part in parts), Counter())
         report.counts = {name: count for name, count in sorted(counts.items()) if count}
-        report.reasons = [reason for part in parts for reason in part.reasons]
+        report.reasons = list(dict.fromkeys(reason for part in parts for reason in part.reasons))
+        self._add_strict(report, parts)
         report.reasons += [_told_early(register, *read) for register, read in sorted(subject.early_reads.items())]
         if report.cases and not subject.through:
-            report.unread = [each for each in subject.function.flow.unusual if each not in subject.undeclared]
+            report.unread = [each for each in subject.function.flow.unusual if each not in subject.undeclared | subject.unset.places]
+        name_unswept(report, left_by(findings), subject.mine)
         self._add_glimpses(report, subject, [part.glimpsed for part in parts])
         self._measure(report, subject, parts[0].cut_places)
+        report.reasons += told_of(set().union(*(part.moved for part in parts)), report, subject)
+        report.touched = sorted(set().union(*(part.touched for part in parts)))
+        report.reasons += subject.unset.never_read(report.touched) if mode == SIMULATED else []
         difference = next((each for found in findings for each in found.differences), None)
         self._conclude(report, subject, plan, findings, difference)
-        report.touched = sorted(set().union(*(part.touched for part in parts)))
         return Trial(report, [each.case for found in findings for each in found.pool], difference)
 
     def try_out(self, name: str, mode: str, plan: Plan, stops: tuple[str, ...] = ()) -> Trial:
         return self.conclude(name, mode, plan, [self.play(name, mode, plan, seed, stops) for seed in plan.seeds], stops)
+
+    def _add_strict(self, report: Report, parts: list[Part]) -> None:
+        trials = joined_in(part.strict for part in parts)
+        if any(each.is_found for each in trials.values()):
+            report.counts["strict"] = sum(each.is_found for each in trials.values())
+        if report.mode == STRICT and not any(part.findings.differences for part in parts):
+            report.reasons += told_strict(report.name, trials, self.bench.bounds.strict.get(report.name, set()), CUT in report.reasons)
 
     @staticmethod
     def _add_glimpses(report: Report, subject: Subject, glimpsed: list[Glimpses]) -> None:
@@ -194,17 +210,9 @@ class Judge:
     @staticmethod
     def _be_strict(part: Part, subject: Subject, kept: list[Case], seed: int) -> None:
         strict = Strict(subject, kept, seed, again)
-        if not strict.run(MOST_SECONDS):
+        if not strict.run(MOST_WORK):
             part.reasons.append(CUT)
-        excused = subject.bench.bounds.strict.get(subject.name, set())
-        for cell, site in sorted(strict.found.keys() - excused):
-            part.reasons.append(f"strict {subject.name} {cell} {site:#010x} is not justified")
-        for cell, site in sorted(excused - strict.expected()):
-            part.reasons.append(f"strict {subject.name} {cell} {site:#010x} is justified and never seen")
-        shown = " ".join(f"{cell}@{site:#010x}" for cell, site in strict.unproved()[:MOST_SHOWN])
-        if shown and CUT not in part.reasons:
-            part.reasons.append(f"cells that no valid case changes after a call: {shown}")
-        part.counts["strict"] = len(strict.found)
+        part.strict = strict.trials
         part.counts["strict cases"] = strict.played
 
     @staticmethod
@@ -224,11 +232,11 @@ class Judge:
         elif CUT in report.reasons:
             report.verdict = SHORT
         elif report.least < plan.least or any(found.is_cut_short for found in findings):
-            late = ", stopped by the clock" if any(found.is_cut_short for found in findings) else ""
+            late = next((f", it ran out of {found.halted}" for found in findings if found.is_cut_short), "")
             report.reasons.append(f"{report.least} valid cases, {plan.least} needed{late}")
             report.verdict = SHORT
         else:
-            report.reasons += holes_of(subject, report.mode, findings)
+            report.reasons += holes_of(subject, report.mode, findings) + told_unswept(subject, report.mode == SIMULATED, findings)
             report.verdict = PARTIAL if report.reasons else EQUAL
 
 
@@ -236,11 +244,12 @@ def holes_of(subject: Subject, mode: str, findings: list[Findings]) -> list[str]
     seen, goals = subject.confirmed.seen, subject.goals
     unstable = sum(found.counts[UNSTABLE] for found in findings)
     reasons = [f"{unstable} cases do not repeat on new processors"] if unstable else []
-    for address, outcome in sorted(subject.infeasible):
+    for address, outcome in sorted(each for each in subject.infeasible if each[1] != SILENT):
         if is_reached(subject, address, outcome):
             reasons.append(f"{address:#010x} {outcome} is said infeasible and is reached")
         elif not is_meaningful(subject, address, outcome):
             reasons.append(f"{address:#010x} {outcome} is said infeasible and the instruction has no such outcome")
+    reasons += told_silent(subject, mode == SIMULATED)
     reasons += _open_ends(subject, {each for found in findings for each in found.open_buffers})
     reasons += sorted({each for found in findings for each in found.broken})
     reasons += _listed("what these do to the processor is not compared", subject.code.strangers() | subject.strangers())
@@ -262,9 +271,6 @@ def holes_of(subject: Subject, mode: str, findings: list[Findings]) -> list[str]
         return reasons
     step = 2 if subject.function.is_thumb else 4
     reasons += _listed("never executed", goals.instructions - subject.confirmed.executed(step))
-    unseen = {each for each in goals.stores if ("store", *each) not in seen}
-    silent = {each[0] for each in unseen if ("silent", *each) in seen or ("frame", *each) not in seen}
-    reasons += _listed("stores never seen to change memory", silent)
     reasons += _listed("comparisons never seen at equality", {at for at in goals.equalities if ("near", at, 0) not in seen})
     return reasons
 

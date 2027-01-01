@@ -8,7 +8,7 @@ from bench.files import as_json, read_json, write_whole
 from bench.gamemap import MODULES
 from bench.judge import EQUAL, PLANS, PROTOTYPE, REAL, SIMULATED, STRICT
 from bench.keys import RULES
-from bench.plans import FAULTS_JUDGED, FAULTS_SEED, faults_row, row_of
+from bench.plans import FAULTS_SEED, faults_row, row_of
 from bench.results import MUTANTS, Results
 from bench.session import Session
 
@@ -81,7 +81,7 @@ class Recorder:
 
     def _plan(self, name: str, mode: str) -> dict[str, Any]:
         if mode == MUTANTS:
-            return faults_row(self.session, name, FAULTS_JUDGED, FAULTS_SEED)
+            return faults_row(self.session, name, None, FAULTS_SEED)
         return row_of(self.session, name, PLANS[mode])
 
     def _narrowed(self, name: str) -> int:

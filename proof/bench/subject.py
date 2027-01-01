@@ -5,50 +5,45 @@ import gc
 from collections.abc import Iterator
 
 from bench.above import ABOVE
+from bench.bounds import most_in
 from bench.case import ENDLESS, Case, Outcome, Verdict
 from bench.comparison import PATIENCE, UNSETTLED, Comparison
 from bench.decode import CALLS, Code, strangers_in
-from bench.early import Early
 from bench.errors import Refused
 from bench.flags import flags_of
 from bench.final import TURNED, Final
 from bench.flowing import Known
 from bench.follow import Follow
 from bench.gamemap import OVERLAYS, Function
-from bench.layout import REGISTERS, Layout, rank_of, unknown
+from bench.given import tables_in
+from bench.layout import REGISTERS, Layout, unknown
 from bench.height import Climb, is_lent, owed_in
 from bench.late import read_after_calls
 from bench.levels import above_the_original, by_feeder, fine_of, turns_of
 from bench.loops import Lasts, graph_of
 from bench.machine import FRAME, ROOM, Processor
 from bench.memory import LAST_PAGE
+from bench.moved import Moved
 from bench.ours import BYTES, ON_STACK, Goal, Ours
 from bench.partly import Glimpses
+from bench.pointed import Pointed, likely_words
 from bench.program import LARGEST_PROGRAM, OURS, Placed, Unit
 from bench.repairs import Repairs
 from bench.rows import Rows, Tables, left_in
 from bench.setting import MOST_CALLS, MOST_INSTRUCTIONS, Setting
 from bench.spans import ANY, Span, span_within
 from bench.states import State
+from bench.unset import Unset, Watched
 from bench.values import Values
 from bench.watch import Closest, Coverage, Gauge, Seen, Watch, goals_of, saved_slots
 from bench.workbench import Bench
 
-ALIGNMENT = "stack slot"
 MOST_REPAIRS = 4
 LONG_CASES = 4
 MARK = 16
 ENDLESS_CASES, ALIKE, FEW_INSTRUCTIONS, EVERY = 8, 3, 2_000, 1_000
 
 type Reached = tuple[set[tuple], set[tuple[int, int]], tuple[set[tuple], ...]]
-
-
-def likely_words(function: Function) -> int:
-    ranks = [-1]
-    for argument, reason in function.flow.uncertain:
-        if reason != ALIGNMENT:
-            ranks.append(rank_of(argument))
-    return max(function.flow.words, 1 + max(ranks))
 
 
 class Subject:
@@ -61,11 +56,11 @@ class Subject:
         place = bench.symbols.by_name[name].place
         self.function = self._mapped(place)
         self.code = Code(self.function, bench.images.part(place[0], place[1], self.function.size))
+        self.pointed = Pointed(bench.game, bench.images, self.code)
         self.flags = flags_of(self.code)
         self.wides = Values(self.code.instructions, self.code.words(), frozenset(), 0, (), self.code.starts()).wides
         self.infeasible = frozenset(bench.bounds.infeasible.get(name, ()))
-        self.modules = tuple(state.modules)
-        self.undeclared: set[str] = set()
+        self.modules, self.undeclared = tuple(state.modules), set[str]()
         self.places: dict[int, dict[int, int]] = {}
         self.most_calls = max(MOST_CALLS, 2 * sum(found.raw.id in CALLS for found in self.code.instructions.values()))
         self.allowed, self.long_cases_left, self.is_bottomless = self.most_calls, LONG_CASES, False
@@ -74,6 +69,7 @@ class Subject:
             raise self.unit.fail(f"{name} has no prototype")
         self.layout = bench.bounds.layout(name, prototypes[name])
         self.placed: Placed = bench.program.place(name, self.unit)
+        self.given = () if through else tuple(tables_in(state, (self.layout_of(address).given for address in sorted(self.placed.targets))))
         known = Known(tuple(span_within(kind) for kind in self.layout.words[:REGISTERS]), self.result_of, self.limit_of)
         turns = turns_of(self.code)
         self.fine = fine_of(self.code, self.flags, self.infeasible, turns)
@@ -104,20 +100,19 @@ class Subject:
     def _prepare_to_play(self) -> None:
         self.coverage, self.confirmed = Coverage(), Coverage()
         self.glimpsed, self.glimpsed_for_good = Glimpses(), Glimpses()
-        self.endless_left, self.alike_left = ENDLESS_CASES, ALIKE
-        self.stopped, self.is_patient = 0, False
+        self.endless_left, self.alike_left, self.stopped, self.is_patient = ENDLESS_CASES, ALIKE, 0, False
         self.counted = self.coverage
         self.watch: Watch | None = None
         self.follow: Follow | None = None
-        self.early: Early | None = None
+        self.early: Watched | None = None
+        self.unset = Unset(self)
         self.climbs: tuple[Climb, ...] = ()
         self.finals: tuple[Final, ...] = ()
         self.rows: tuple[Rows, ...] = ()
         self.lending: set[bool] = set()
-        self.is_arming = False
         self.early_reads: dict[str, tuple[int, Case]] = {}
         self.pair: tuple[Processor, ...] = ()
-        self.spent = self.shift = 0
+        self.spent, self.shift, self.is_arming, self.moved = 0, 0, False, Moved()
 
     @property
     def mark(self) -> str:
@@ -137,8 +132,8 @@ class Subject:
 
     def limit_of(self, address: int, size: int) -> Span | None:
         fixed = [each for each in self.bench.bounds.domains if not each.is_pointer and each.function in ("*", self.name)]
-        tops = [[each.highest for each in fixed if each.holds(address + rank, each.base)] for rank in range(size)]
-        return Span(0, sum(min(each, default=255) << 8 * rank for rank, each in enumerate(tops))) if any(tops) else None
+        most = most_in(fixed, address, size)
+        return None if most is None else Span(0, most)
 
     def result_of(self, address: int) -> Span:
         return ANY if address >= OURS else span_within(self.layout_of(address).result)
@@ -161,6 +156,9 @@ class Subject:
         setting.most_calls = self.allowed
         setting.has_buffers = bool(self.bench.bounds.buffers)
         setting.cuts = frozenset(self.bench.symbols.by_name[name].address for name in self.cuts)
+        setting.is_constant = self.bench.game.is_constant(self.function.module)
+        setting.formatted = frozenset(address for address in self.placed.targets if self.layout_of(address).is_variadic)
+        missing, is_followed = self.missing(self.counted), self.follow is not None
         function, closest = self.function, self.watch.closest if self.watch is not None else {}
         nearest = self.follow.closest if self.follow is not None else {}
         farthest = [each.closest for each in self.climbs] or [{}, {}]
@@ -171,15 +169,15 @@ class Subject:
         self.retire()
         self.is_arming = False
         self.pair = self.original, self.ours = Processor(setting, theirs), Processor(setting, ours)
-        self.original.saved_slots = saved_slots(self.code)
+        self.original.saved_slots, self.original.named = saved_slots(self.code), len(self.layout.words)
+        self.original.pointed = self.pointed.words
         self.original.halts_on, self.ours.halts_on = frozenset((False,)), frozenset((False, True))
         self.ours.shift = self.shift
         self.watch = Watch(self.original, self.code, self.flags, self.fine)
         self.watch.coverage, self.watch.closest, self.watch.places = self.coverage, closest, self.places
-        if self.function.flow.unusual and not self.through:
-            self.early = Early(self.original, self.code, self.function.flow.unusual)
-        missing = self.missing(self.counted)
-        if not self.through or missing:
+        self.original.met = self.repairs.touched
+        self.early = self.unset.watched()
+        if not self.through or missing or is_followed:
             self.follow = Follow(self.ours, self.mine, missing, self.left_out - self.counted.seen)
             self.follow.closest = nearest
         self._climb(farthest)
@@ -199,7 +197,7 @@ class Subject:
         )
         for final, kept in zip(self.finals, closest, strict=True):
             final.closest = kept
-        constant = self.bench.game.is_constant(self.function.module), self.mine.is_constant
+        constant = self.setting.is_constant, self.mine.is_constant
         tables = self.tables, self.mine.tables
         self.rows = tuple(Rows(side, each, bool(rank), constant[rank], self.drawn, self.idle[rank], self.pending) for rank, (side, each) in enumerate(zip(self.pair, tables, strict=True)))
 
@@ -272,7 +270,7 @@ class Subject:
 
     def glimpse(self, verdict: Verdict, glimpses: Glimpses) -> bool:
         now, kind = self.watch.now, verdict.original.fault
-        if kind == ENDLESS or verdict.ours.is_cut:
+        if kind == ENDLESS or verdict.ours.is_cut or self.original.is_excused:
             now = now | self._now()
         is_new = not now <= self.coverage.seen | glimpses.seen
         glimpses.add(kind, now, self.original.blocks)
@@ -292,6 +290,8 @@ class Subject:
         if name in self.unit.types.prototypes:
             return self.bench.bounds.layout(name, self.unit.types.prototypes[name])
         function = self.callee(address)
+        if function is not None and self.pointed.is_idle(function, self.layout.result.form != "void"):
+            return unknown(0)
         return unknown(REGISTERS if function is None else likely_words(function))
 
     def callee(self, address: int) -> Function | None:
@@ -382,7 +382,7 @@ class Subject:
 
     def is_cell(self, address: int) -> bool:
         is_ours = OURS <= address < OURS + LARGEST_PROGRAM
-        return address < LAST_PAGE and not is_ours and not self.is_code(address)
+        return address < LAST_PAGE and not is_ours and not self.is_code(address) and not self.pointed.holds(address)
 
     def read_after_calls(self) -> Iterator[tuple[tuple[int, int], int, bool]]:
         return read_after_calls(self.original.late, self.ours.late, self.is_cell)

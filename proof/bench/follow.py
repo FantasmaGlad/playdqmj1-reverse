@@ -125,5 +125,5 @@ class Follow(Gauge):
 
     def is_met(self, address: int, wanted: int, coverage: Coverage) -> bool:
         if address in self.entries:
-            return self.entries[address][wanted] in coverage.seen
-        return self.aims[address] <= coverage.seen
+            return wanted not in self.entries[address] or self.entries[address][wanted] in coverage.seen
+        return self.aims.get(address, set()) <= coverage.seen

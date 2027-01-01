@@ -234,8 +234,27 @@ class SilentEqual(Followed):
             with self.subTest(mode=mode):
                 self.assertIsNone(Results(self.sample.bench()).held("f", mode, plan))
 
+    def test_a_prototype_refused_in_one_mode_ends_the_simulated_proof(self) -> None:
+        self.given(PLAIN, BODY % "\treturn p->b + 3;\n")
+        plan, results = {"seeds": [1]}, Results(self.sample.bench())
+        report = {"verdict": "equal", "touched": [], "reasons": [], "cases": 9}
+        for verdict, cases in (("PARTIAL", 9), ("PROTOTYPE", 0)):
+            results.keep("f", "simulated", plan, report)
+            results.keep("f", "strict", plan, report | {"verdict": verdict})
+            with self.subTest(verdict=verdict):
+                self.assertEqual(results.cleared("f"), cases)
+
+    def test_a_search_goes_on_for_the_outcomes_of_the_c(self) -> None:
+        self.given(PLAIN, BODY % "\treturn p->b == 114 ? 117 : p->b + 3;\n")
+        search = Search(self.sample.judge().subject("f", "simulated"), 1)
+        subject = search.subject
+        subject.coverage.seen |= subject.goals.outcomes
+        self.assertTrue(subject.sought and search.is_lacking)
+        subject.coverage.seen |= subject.sought
+        self.assertFalse(search.is_lacking)
+
     def test_the_rules_of_a_proof_are_numbered(self) -> None:
-        self.assertEqual(keys.RULES, 6)
+        self.assertEqual(keys.RULES, 9)
 
     def test_a_program_that_starts_elsewhere_is_another(self) -> None:
         self.given(PLAIN, BODY % "\treturn p->b + 3;\n")

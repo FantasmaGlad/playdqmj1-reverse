@@ -9,6 +9,7 @@ from tests.needs import bench_only
 try:
     from bench.case import Case
     from bench.mutants import REFUSED, SURVIVED, Mutants
+    from bench.plans import Effort
     from bench.search import Budget, Search
     from bench.subject import Subject, Verdict
     from tests.sample import VARIABLE, Sample
@@ -94,8 +95,9 @@ FLOWS = {
 }
 BOTH = "extern int variable[8];\nvoid use(int v);\nint both(int v);\nint both(int v)\n{\n%s}\n"
 KEPT = "\tint kept = variable[0];\n\n\tuse(v);\n\treturn kept;\n"
+READ = "\tuse(v);\n\treturn variable[0];\n"
 GIVES = "void sums(const int *at);\nvoid gives(int x, int y);\nvoid gives(int x, int y)\n{\n\tint v[2] = { x, y%s };\n\n\tsums(v);\n}\n"
-QUICK = Budget(800, 60.0) if Sample else None
+QUICK = Effort(Budget(800, work=7_500_000), 0, Budget(800, work=7_500_000)) if Sample else None
 
 
 @bench_only
@@ -109,13 +111,12 @@ class Silence(unittest.TestCase):
         subject = self.sample.judge().subject(name, "simulated")
         return subject, Search(subject, 1).inputs.fresh()
 
-    def tried(self, name: str, text: str, sound: str) -> str:
+    def tried(self, name: str, text: str, healthy: str = "") -> str:
         self.sample.ours(text)
-        changed = self.sample.bench().program.unit(name)
-        self.sample.ours(sound)
-        judge = self.sample.judge()
-        with patch("bench.mutants.SIMULATED_BUDGET", QUICK), patch("bench.mutants.REAL_BUDGET", QUICK):
-            return Mutants._tried(judge, name, changed)
+        planted = self.sample.bench().program.unit(name)
+        self.sample.ours(healthy or text)
+        with patch("bench.mutants.WHOLE", QUICK):
+            return Mutants._tried(self.sample.judge(), name, planted)
 
     def test_an_address_of_the_stack_inside_an_object_is_told(self) -> None:
         self.sample.ours("void use(int **at);\nvoid chains(int x);\nvoid chains(int x)\n{\n\tint v = x;\n\tint *at = &v;\n\n\tuse(&at);\n}\n")
@@ -173,18 +174,28 @@ class Silence(unittest.TestCase):
         self.assertGreater(report.cases, 1)
 
     def test_a_planted_fault_is_not_refused_for_what_is_justified(self) -> None:
-        sound = BOTH % "\tuse(v);\n\treturn variable[0];\n"
-        self.assertEqual(self.tried("both", BOTH % KEPT, sound), REFUSED)
+        self.assertEqual(self.tried("both", BOTH % KEPT, BOTH % READ), REFUSED)
         site = self.sample.functions["both"] + 8
         self.sample.write("rom/eur/justified.txt", f"strict both variable[]+0x0 {site:#010x} : nobody writes it\n")
-        self.assertEqual(self.tried("both", BOTH % KEPT, sound), SURVIVED)
+        self.assertEqual(self.tried("both", BOTH % KEPT, BOTH % READ), SURVIVED)
 
-    def test_a_planted_fault_is_not_refused_for_what_the_sound_c_has_already(self) -> None:
-        self.assertEqual(self.tried("both", BOTH % KEPT, BOTH % KEPT), SURVIVED)
+    def test_a_planted_fault_is_not_refused_for_what_the_healthy_c_does_too(self) -> None:
+        self.assertEqual(self.tried("both", BOTH % KEPT), SURVIVED)
+        rare = KEPT.replace("return kept", "return kept == 0x1234567 ? 5 : kept")
+        self.assertEqual(self.tried("both", BOTH % rare, BOTH % KEPT), REFUSED)
+        early = KEPT.replace("\n\n", "\n\tint other = variable[1];\n\n").replace("return kept", "return kept + (variable[1] != other)")
+        self.assertEqual(self.tried("both", BOTH % early, BOTH % KEPT), REFUSED)
 
     def test_a_planted_fault_that_only_the_real_callees_show(self) -> None:
         self.assertEqual(self.tried("gives", GIVES % "", GIVES % ""), SURVIVED)
         self.assertEqual(self.tried("gives", GIVES % " ^ 1", GIVES % ""), REFUSED)
+
+    def test_what_the_healthy_c_does_too_refuses_no_fault_in_any_mode(self) -> None:
+        rare = "void use(int v);\nint rare(int v);\nint rare(int v)\n{\n\tuse(v);\n\treturn v == 500 ? 7 : v != %d;\n}\n"
+        self.assertEqual(self.tried("rare", rare % 13), SURVIVED)
+        self.assertEqual(self.tried("rare", rare % 14, rare % 13), REFUSED)
+        self.assertEqual(self.tried("gives", GIVES % " + (x == 5)"), SURVIVED)
+        self.assertEqual(self.tried("gives", GIVES % " + (x == 5 || x == 9)", GIVES % " + (x == 5)"), REFUSED)
 
 
 if __name__ == "__main__":

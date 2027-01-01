@@ -7,8 +7,10 @@ from unittest.mock import patch
 from tests.needs import bench_only
 
 try:
+    from bench.moved import MOVED
     from bench.judge import Plan, Report
     from bench.search import Budget, Kept, Search
+    from bench.watch import Coverage
     from tests.sample import VARIABLE, Limits, Sample
 except ModuleNotFoundError:
     VARIABLE, Sample = 0, None
@@ -168,6 +170,16 @@ class Partly(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(self.report("picks", PICKS.format(empty=empty, after="")).verdict, "DIVERGES")
 
+    def test_an_instruction_after_an_undefined_value_is_not_executed(self) -> None:
+        self.sample.ours(PICKS.format(empty="".join(STEPS), after=""))
+        subject = self.sample.judge().subject("picks", "simulated")
+        case, start = Search(subject, 1).inputs.fresh(), self.sample.functions["picks"]
+        for given, after in ((0, False), (1, True)):
+            verdict = subject.compare(replace(case, memory=((VARIABLE, given, 4),)))
+            executed = Coverage(blocks=set(subject.original.blocks)).executed(4)
+            self.assertEqual((verdict.original.fault is None, start + 64 in executed), (after, after))
+            self.assertIn(start + 16, executed)
+
     def test_what_follows_an_undefined_value_is_never_called_equal(self) -> None:
         report = self.report("picks", PICKS.format(empty="".join(STEPS), after=" + !variable[0]"))
         self.assertNotIn(f"{self.sample.functions['picks'] + 20:#010x} passed", report.undefined)
@@ -197,16 +209,35 @@ class Partly(unittest.TestCase):
         self.assertEqual(self.report("calls", CALLS % ("", ""), "real").verdict, "equal")
         for name, given in {
             "argument": (" + 1", ""), "number": ("", "\tvariable[4] = 0x20;\n"), "neighbour": ("", "\tvariable[4] += 4;\n"),
-            "number of its own": ("", "\tvariable[6]++;\n"), "beside": ("", "\tvariable[5] ^= 1;\n"), "own": ("", "\tvariable[4] = (int)__builtin_frame_address(0);\n"),
+            "beside": ("", "\tvariable[5] ^= 1;\n"), "own": ("", "\tvariable[4] = (int)__builtin_frame_address(0);\n"),
         }.items():
             with self.subTest(name=name):
                 self.assertEqual(self.report("calls", CALLS % given, "real").verdict, "DIVERGES")
+        report = self.report("calls", CALLS % ("", "\tvariable[6]++;\n"), "real")
+        self.assertEqual((report.verdict, report.cases), ("SHORT", 0))
+        self.assertTrue(any(MOVED in each for each in report.reasons), report.reasons)
 
     def test_a_loop_that_the_original_never_leaves(self) -> None:
         self.sample.ours(TURNS % LOOP)
         report = self.sample.judge().try_out("turns", "simulated", Plan((1,), Budget(300, 100.0), 300)).report
         self.assertEqual(report.verdict, "equal", report.reasons)
         self.assertIn(f"{self.sample.functions['turns'] + 12:#010x} passed", report.endless)
+
+    def test_a_byte_written_twice_before_a_loop_without_end(self) -> None:
+        first, last = "    str r3, [r1, #8]\n1:", "\t\tvariable[2] = 6;\n"
+        for more, faults in (
+            ("    mov r3, #7\n    str r3, [r1, #8]\n", {"": "7", "first alone": "6", "another": "5"}),
+            ("    mov r3, #0\n    str r3, [r1, #8]\n", {"": "0", "first alone": "6", "another": "5"}),
+        ):
+            self.sample.original(ORIGINAL.replace(first, f"    str r3, [r1, #8]\n{more}1:"), {name: dict(flow) for name, flow in FLOWS.items()}, {"variable": VARIABLE})
+            texts = {name: LOOP.replace("= 6", f"= {value}") for name, value in faults.items()}
+            texts |= {"a value more": LOOP.replace(last, f"{last}\t\tvariable[2] = 9;\n\t\tvariable[2] = {faults['']};\n")}
+            for name, text in texts.items():
+                with self.subTest(more=more, name=name):
+                    self.sample.ours(TURNS % text)
+                    subject = self.sample.judge().subject("turns", "simulated")
+                    case = replace(Search(subject, 1).inputs.fresh(), memory=((VARIABLE, 5, 4), (VARIABLE + 8, 0, 4)))
+                    self.assertEqual(subject.compare(case).difference is None, not name)
 
     def test_a_long_case_is_replayed_to_its_end_after_many_loops(self) -> None:
         self.sample.ours(TURNS % LOOP)

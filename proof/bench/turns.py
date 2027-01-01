@@ -96,14 +96,20 @@ class Pick:
             return f"{PICKED}{apart.bit_length() - 1}" if apart.bit_count() == 1 else ""
         return f"{SAME}{sum((value >> bit & 1) << rank for rank, bit in enumerate(self.holes))}"
 
-    def wanted(self, aimed: int) -> dict[int, str]:
+    def beside(self, aimed: int, holds: Callable[[Pick, int], bool]) -> set[int]:
+        lowest, top = (self.mask & -self.mask).bit_length() - 1, self.mask.bit_length()
+        ends = (aimed | 1 << bit for bit in (lowest - 1, top) if 0 <= bit < BITS)
+        return {signed(each) for each in ends if holds(self, each)}
+
+    def wanted(self, aimed: int, holds: Callable[[Pick, int], bool]) -> dict[int, str]:
         holes, bits = self.holes, _bits(self.mask)
+        values = [each for each in (aimed ^ 1 << bit for bit in bits) if holds(self, each)]
         if len(bits) <= MOST_PICKED:
             values = [aimed ^ 1 << bit for bit in bits] if not aimed or aimed == self.mask and not _is_run(aimed) else []
         elif len(holes) > MOST_MIXED:
-            values = [aimed, aimed | sum(1 << bit for bit in holes)] if len(holes) <= MOST_HOLES else []
+            values += [aimed, aimed | sum(1 << bit for bit in holes)] if len(holes) <= MOST_HOLES else []
         else:
-            values = [aimed | sum(1 << bit for rank, bit in enumerate(holes) if mixed >> rank & 1) for mixed in range(1 << len(holes))]
+            values += [aimed | sum(1 << bit for rank, bit in enumerate(holes) if mixed >> rank & 1) for mixed in range(1 << len(holes))]
         return {signed(value): self.told(value, aimed) for value in values}
 
 
@@ -131,6 +137,7 @@ class Turns:
 
     def clear(self) -> None:
         self.sites: dict[int, Turn] = {}
+        self.rows: dict[int, tuple[int, int]] = {}
         self.windows: dict[int, int] = {}
         self.wide: set[int] = set()
         self.tests: dict[int, dict[int, Test]] = {}
@@ -153,9 +160,11 @@ class Turns:
             self.among[otherwise.origin] = None if before is None or None in held else before.union(*held)
         return otherwise
 
-    def turned(self, at: int, value: Value | Turned, kind: int, register: int, index: Value | Turned) -> Turned | None:
+    def turned(self, at: int, value: Value | Turned, kind: int, register: int, index: Value | Turned, loaded: Mapping[int, int]) -> Turned | None:
         constants = self._known(value)
         if constants is None:
+            if isinstance(value, Linear) and value == Linear(value.origin) and value.origin in loaded:
+                self.rows[at] = loaded[value.origin], register
             self.look(value)
             return None
         held, scale = (index.index, index.scale) if isinstance(index, Inside) and not index.base else (index, 0)
@@ -225,7 +234,7 @@ class Turns:
             return sorted(found & set(range(BITS)))
         return sorted(rank for rank in found & set(range(BITS)) if turn.root(rank) <= min(highest))
 
-    def fine(self, admitted: Callable[[int, int, Test], list[int]], readers: Callable[[int], bool]) -> tuple[dict[int, Fine], set[int]]:
+    def fine(self, admitted: Callable[[int, int, Test], list[int]], readers: Callable[[int], bool], holds: Callable[[Pick, int], bool]) -> tuple[dict[int, Fine], set[int]]:
         found, constants = {}, set()
         for at, turn in self.sites.items():
             highest = [each for test, limit in self.guards(at) for each in admitted(at, test, limit)]
@@ -234,8 +243,8 @@ class Turns:
                 found[at] = Fine(Operand(turn.register), {rank: f"{BIT}{rank}" for rank in ranks})
                 constants |= {turn.root(rank) for rank in ranks}
         for at, each in self.picks.items():
-            wanted = each.pick.wanted(each.aimed) if readers(at) else {}
+            wanted = each.pick.wanted(each.aimed, holds) if readers(at) else {}
             if wanted:
                 found[at] = Fine(each.pick.source, wanted, each)
-                constants |= {each.pick.value.root(value) for value in wanted if isinstance(each.pick.value, Linear)}
+                constants |= {each.pick.value.root(value) for value in wanted.keys() | each.pick.beside(each.aimed, holds) if isinstance(each.pick.value, Linear)}
         return found, {signed(each & MASK) for each in constants}

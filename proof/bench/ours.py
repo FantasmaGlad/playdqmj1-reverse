@@ -11,13 +11,14 @@ from bench.above import ABOVE, Height, heights_of
 from bench.decode import CALLS, PC, STRANGE, Edge, Instruction, Words
 from bench.flags import CARRY, CHAINED, DIFFERENCES, NEGATIVE, OVERFLOW, ZERO, Operand, Setter, holds, setter_of
 from bench.flowing import Flowing, Known
-from bench.held import Guard
+from bench.held import Guard, Linear
 from bench.levels import LEVEL, NOUGHT, all_on_zero, by_feeder, gathered, is_on_zero, levels_of, sides_of, without_reader
 from bench.loops import LAST, Lasts, graph_of
 from bench.program import LARGEST_PROGRAM, OURS, Placed
 from bench.rows import ROW, Tables
-from bench.turns import BIT, REFINED, SAME, Test
-from bench.values import BELOW, UNDER, Values
+from bench.spans import span_of
+from bench.turns import BIT, REFINED, SAME, Pick, Test
+from bench.values import BELOW, FIRST_NEW, LOADS, UNDER, Values
 
 ANY = frozenset(flags << 28 for flags in range(16) if flags << 28 & (NEGATIVE | ZERO) != NEGATIVE | ZERO)
 APART = frozenset(each for each in ANY if not each & ZERO or each & CARRY and not each & OVERFLOW)
@@ -120,15 +121,30 @@ class Ours:
 
     def _refine(self, rough: Walk) -> None:
         readers = by_feeder(rough.feeds)
+        entries = {low: () for low in self._aimed_at() if low in self.starts} | {self.placed.start: self.known.words}
+        self.flowing = Flowing(self.instructions, self.values.following, Words(self.placed.content, OURS), entries, self.known)
         self.fine, drawn = self.values.turns.fine(
-            lambda at, test, limit: self._highest(at, test, limit, rough), lambda at: at in self.probes or is_on_zero(self.instructions, readers.get(at, ()))
+            lambda at, test, limit: self._highest(at, test, limit, rough), lambda at: at in self.probes or is_on_zero(self.instructions, readers.get(at, ())),
+            self._holds,
         )
         self.levels = levels_of(self.instructions, readers) - self.values.ending()
         self.values.constants |= drawn
-        entries = {low: () for low in self._aimed_at() if low in self.starts} | {self.placed.start: self.known.words}
-        self.flowing = Flowing(self.instructions, self.values.following, Words(self.placed.content, OURS), entries, self.known)
         tables = self.values.tables.keys() | self.values.jumps.keys()
         self.above = heights_of(self.instructions, self.flowing, all_on_zero(self.instructions, readers), gathered(self.instructions, readers), tables, self.values.turns)
+
+    def _holds(self, pick: Pick, value: int) -> bool:
+        source, state = pick.source, self.flowing.states.get(pick.at)
+        if state is None or not isinstance(pick.value, Linear) or not self._is_given(pick.value.origin):
+            return False
+        held = span_of(state.get(source.register))
+        return (held if source.shift == arm.ARM_SFT_INVALID else Flowing.shifted(held, pick.at, source.register, source.shift, source.amount)).holds(value)
+
+    def _is_given(self, origin: int) -> bool:
+        address, name = origin >> 8, origin & 255
+        if name < FIRST_NEW:
+            return address == self.placed.start
+        raw = self.instructions[address].raw
+        return raw.id in CALLS or raw.id in LOADS and all(each.mem.base not in (arm.ARM_REG_SP, PC) for each in raw.operands if each.type == arm.ARM_OP_MEM)
 
     def _highest(self, address: int, test: int, limit: Test, rough: Walk) -> list[int]:
         sides = (False, UNDER), (True, BELOW)
@@ -296,9 +312,9 @@ class Ours:
         return frozenset(goal for goal, is_read in held.items() if not is_read and goal[1] in touched)
 
     def place(self, address: int) -> str:
-        named = next((name for low, _, name in self.placed.objects if low == address), None)
+        named = next((each for each in self.placed.objects if each[0] <= address < max(each[1], each[0] + 1)), None)
         if named is not None:
-            return f"{named}+0x0"
+            return f"{named[2]}+{address - named[0]:#x}"
         low, _, name = self.placed.labels[max(0, bisect.bisect_right(self.starts, address) - 1)]
         return f"{name}+{address - low:#x}"
 

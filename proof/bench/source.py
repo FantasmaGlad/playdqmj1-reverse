@@ -198,8 +198,18 @@ def _can_go(inner: list[Token]) -> bool:
         depth += (token.text in ("(", "[")) - (token.text in (")", "]"))
         is_set = is_set or depth == 0 and token.text in ASSIGNING
     is_declared = len(inner) > 1 and inner[0].kind == inner[1].kind == "name"
-    is_call = inner[-1].text == ")" and inner[1].text == "(" or inner[0].text == "("
+    is_call = inner[-1].text == ")" and inner[1].text == "(" or inner[0].text == "(" or _ends_with_a_call(inner)
     return depth == 0 and not is_declared and (is_set or is_call)
+
+
+def _ends_with_a_call(inner: list[Token]) -> bool:
+    depth = 0
+    for rank in range(len(inner) - 1, 0, -1):
+        depth += (inner[rank].text == ")") - (inner[rank].text == "(")
+        if not depth:
+            before = inner[rank - 1]
+            return inner[rank].text == "(" and (before.text in (")", "]") or before.kind == "name" and before.text not in KEYWORDS)
+    return False
 
 
 def faults_in(source: str, functions: frozenset[str], rng: random.Random, path: str = "") -> list[Fault]:

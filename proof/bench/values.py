@@ -5,7 +5,7 @@ from dataclasses import replace
 
 from capstone import arm
 
-from bench.decode import CALLS, MULTIPLE, PC, Instruction
+from bench.decode import CALLS, MULTIPLE, PC, Instruction, read_in
 from bench.flags import MASK, operand_of, shifted, signed
 from bench.held import Fixed, Guard, Held, Inside, Linear, Stacked, Table, Under, Value, folded, plain
 from bench.pairs import wides_given
@@ -169,7 +169,7 @@ class Values:
         return self._new()
 
     def _turned(self, register: int, kind: int, by: int) -> Value:
-        return self.turns.turned(self._at, self._of(register), kind, by, self._of(by)) or self._new()
+        return self.turns.turned(self._at, self._of(register), kind, by, self._of(by), self._loaded) or self._new()
 
     def _enter(self, raw: arm.CsInsn) -> None:
         target = raw.operands[0].imm & ~1 if raw.operands[0].type == arm.ARM_OP_IMM else 0
@@ -180,7 +180,7 @@ class Values:
 
     def _step(self, found: Instruction) -> None:
         raw = found.raw
-        for register in raw.regs_access()[0] if raw.id not in BITWISE else ():
+        for register in read_in(raw) if raw.id not in BITWISE else ():
             self.turns.look(plain(self._held[register]) if register in self._held else None)
         if raw.id in CALLS:
             self.wides |= wides_given(raw, self._of)

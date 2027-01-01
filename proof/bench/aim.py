@@ -265,9 +265,9 @@ class Aim:
 
     def _ordered(self, case: Case, address: int) -> list[tuple[Knob, int]]:
         first = self.side.aimed(address)
-        return sorted(self._knobs(case), key=lambda each: each[0].kind != "cell" or (each[0].at, each[0].size) not in first) if first else list(self._knobs(case))
+        return sorted(self.knobs(case), key=lambda each: each[0].kind != "cell" or (each[0].at, each[0].size) not in first) if first else list(self.knobs(case))
 
-    def _knobs(self, case: Case) -> Iterator[tuple[Knob, int]]:
+    def knobs(self, case: Case) -> Iterator[tuple[Knob, int]]:
         words, original, is_fixed = self.subject.layout.words, self.subject.original, self.search.inputs.is_fixed
         calls = sum(isinstance(event, Call) for event in original.events)
         cells = [(address, size) for address, size in self.side.cells() if address >= LOWEST and not is_fixed(address)]

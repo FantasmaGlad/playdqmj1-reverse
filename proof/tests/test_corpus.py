@@ -32,7 +32,7 @@ class Judged(unittest.TestCase):
         load = LOADS.get(pair.kind, "")
         self.sample.original(
             f".type {name}, %function\n{name}:\n    {load}\n    {pair.original}\n    .ltorg\n.set variable, {VARIABLE:#x}",
-            {name: {} if pair.kind == "global" else {"arguments": ["r0"]}}, {"variable": VARIABLE},
+            {name: {} if pair.kind == "global" else {"arguments": ["r0", "r1"][: 1 + (pair.kind == "met")]}}, {"variable": VARIABLE},
         )
         self.sample.ours(pair.text(text))
         if not pair.is_long:
@@ -91,6 +91,19 @@ class Named(Judged):
                     self.sample.write("rom/eur/justified.txt", "")
                     report = self._report(pair, pair.wrong, "simulated")
                     self.assertTrue(report.verdict == "DIVERGES" or any("above-" in each for each in report.reasons), report.reasons)
+
+
+@bench_only
+class Unswept(Judged):
+    def test_an_entry_left_without_its_line_is_never_equal(self) -> None:
+        pair = next(each for each in PAIRS if each.name == "table of masks of a quotient")
+        for mode in MODES:
+            for text in (pair.right, pair.wrong):
+                with self.subTest(mode=mode, side="right" if text == pair.right else "wrong"):
+                    report = self._report(pair, text, mode)
+                    found = [LINE.search(each) for each in report.reasons]
+                    self.assertEqual(report.verdict, "PARTIAL", report.reasons)
+                    self.assertTrue(found and all(each and each["outcome"].startswith("unswept:") for each in found), report.reasons)
 
 
 @bench_only

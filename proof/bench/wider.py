@@ -6,9 +6,9 @@ from collections.abc import Collection, Iterator, Mapping
 from dataclasses import replace
 
 from bench.contracts import Contracts, declared
+from bench.handed import Handed
 from bench.inventory import Inventory, Kept
 from bench.parsed import CLOSING, OPENING, File
-from bench.pointed import Pointed
 from bench.restored import Restored, cast_of
 from bench.source import KEYWORDS, Edit, Fault, Token, number_of
 from bench.widest import GROUPS
@@ -38,7 +38,7 @@ class Wider:
         self.named = NAMED | dict(self._names())
         self.used = {token.text for file, name, first, last in own for token in file.tokens[file.head(first)[0] : last]}
         self.helpers = {(file.path, name): (first, last) for file, name, first, last in own if self._is_helper(file, name, first)}
-        self.pointed = Pointed(files, own, self.used, self.named)
+        self.handed = Handed(files, own, self.used, self.named)
         self.contracts = Contracts(own, proved, game, self._groups()).groups
         self.held = self._held() - self.contracts
 
@@ -189,7 +189,7 @@ class Wider:
         at = next(rank for rank, (low, high) in enumerate(parts) if low <= found.first < high)
         aimed = [(each, start) for each, other, start, _ in self.own if (each.path, other) in self.helpers and self._is_aimed_at(other)]
         place = file.path, file.edit(found.first, found.last, found.width.widened().text)
-        yield from (each for each in self.pointed.given(at, len(parts), found, aimed) if each != place)
+        yield from (each for each in self.handed.of(at, len(parts), found, aimed) if each != place)
 
     def _body(self, file: File, rank: int) -> Own | None:
         if file.tokens[rank + 1].text != "(":

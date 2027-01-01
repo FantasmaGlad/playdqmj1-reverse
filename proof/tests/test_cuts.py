@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
 
 from bench.parsed import file_of
 from bench.source import Fault
@@ -13,7 +12,6 @@ try:
     from bench.chosen import Planted
     from bench.errors import Refused
     from bench.joint import Joint, Lesser, texts_of, why_not_c
-    from bench.storm import Strict
     from bench.widest import Widest
     from tests import test_systematic
     from tests.test_severed import body
@@ -179,17 +177,12 @@ class Named(unittest.TestCase):
         other = "int other(u32 n);\nint other(u32 n)\n{\n\tu16 v[2];\n\n\tput(v, n);\n\treturn v[0];\n}\n"
         self.is_judged(filled("\tq->kind = p->b / 10;\n"), text % ("u16", "u16") + other)
 
-    def test_what_the_sound_c_has_already_refuses_no_fault(self) -> None:
-        text = "\treturn (p->b / 10 ^ 1437) == 0;\n"
-        run = Strict.run
-
-        def strange(strict: Strict, seconds: float, only: object = None) -> bool:
-            is_over = run(strict, seconds, only)
-            strict.found["variable+0x0", 0x02000000] = "of the sound C"
-            return is_over
-
-        with patch.object(Strict, "run", strange):
-            report = self.survivors.planted(body(text), filled("\tu16 k = p->b / 10;\n\n\tq->kind = k;\n").replace("return q.left", "return 1"))
+    def test_what_the_healthy_c_does_too_refuses_no_width(self) -> None:
+        called, asked = "int is_kind(u32 k);\n", "__attribute__((noipa)) int is_kind(u32 k)\n{\n\treturn k == 3;\n}\n"
+        filling = "\tu16 k = p->b / 10;\n\n\tq->kind = k;\n"
+        after = TEST.replace("return q.left", "return is_kind(3) + p->c")
+        early = after.replace("struct q q;\n", "struct q q;\n\tu32 held = p->c;\n").replace("+ p->c", "+ held")
+        report = self.survivors.planted(called + asked + FILL % ("", "\tq->kind = p->b / 10;\n") + body(after), called + FILL % ("", filling) + body(early))
         self.assertTrue(any("u16 becomes unsigned int" in each for each in report["reasons"]), report["reasons"])
 
 

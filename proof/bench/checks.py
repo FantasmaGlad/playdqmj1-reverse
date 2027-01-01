@@ -62,14 +62,20 @@ def _arguments(name: str, function: Function, prototype: Prototype) -> Iterator[
     if declared < read:
         yield Remark("PROTOTYPE", name, f"{declared} words of arguments declared, {read} read", True)
     for argument, reason in function.flow.uncertain:
-        if rank_of(argument) >= declared:
+        if rank_of(argument) >= declared and not prototype.is_variadic:
             yield Remark("UNCERTAIN", name, f"{argument} may be read ({reason}) and is not declared", False)
 
 
 def _unusual(bench: Bench, name: str, function: Function) -> Iterator[Remark]:
     if not function.flow.unusual:
         return
-    registers, cases = ", ".join(function.flow.unusual), Results(bench).cleared(name)
+    excused = [each for each in function.flow.unusual if each in bench.bounds.unset.get(name, ())]
+    if excused:
+        yield Remark("UNSET", name, f"{', '.join(excused)} read before being written, as rom/eur/justified.txt says", False)
+    left = [each for each in function.flow.unusual if each not in excused]
+    if not left:
+        return
+    registers, cases = ", ".join(left), Results(bench).cleared(name)
     if cases:
         yield Remark("CLEARED", name, f"{registers} looks read before being written, none of {cases} cases reads it so", False)
     else:

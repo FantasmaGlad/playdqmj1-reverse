@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 import unittest
+from contextlib import nullcontext
 from dataclasses import replace
 from unittest.mock import patch
 
 from tests.needs import bench_only
 
 try:
-    from bench.search import Search
+    from bench.carried import part_of_row, row_of_part
+    from bench.judge import Plan, Report
+    from bench.search import Budget, Search
+    from bench.storm import Trials
     from tests.sample import VARIABLE, Sample
 except ModuleNotFoundError:
     VARIABLE, Sample = 0, None
@@ -156,6 +160,10 @@ class Comparisons(unittest.TestCase):
             self.assertEqual(report.verdict, "PARTIAL")
             self.assertRegex(report.reasons[0], cause)
 
+    def test_a_cell_that_one_side_reads_needs_three_cases(self) -> None:
+        found = [Trials(valid, is_one_sided=is_one_sided).is_unproved for is_one_sided, valid in ((True, 2), (True, 3), (False, 0), (False, 1))]
+        self.assertEqual(found, [True, False, True, False])
+
     def test_a_store_that_never_changes_memory_is_partial(self) -> None:
         self.sample.ours("void put_back(volatile int *at);\nvoid put_back(volatile int *at)\n{\n\t*at = *at;\n}\n")
         report = self.sample.trial("put_back").report
@@ -248,9 +256,33 @@ class ReadingsAfterACall(unittest.TestCase):
         self.sample.write("rom/eur/justified.txt", f"strict rereads variable+0x4 {site} : the callee writes nothing\n")
         self.assertEqual(self.sample.verdict("rereads", "strict"), "DIVERGES")
 
+    def of_four_seeds(self, *blind: int) -> Report:
+        plan, parts = Plan((1, 2, 3, 4), Budget(200, 100.0), 200), []
+        for seed in plan.seeds:
+            with patch("bench.storm.Strict._value", side_effect=lambda _turn, held, _size: held) if seed in blind else nullcontext():
+                parts.append(part_of_row(row_of_part(self.sample.judge().play("rereads", "strict", plan, seed))))
+        return self.sample.judge().conclude("rereads", "strict", plan, parts).report
+
+    def test_what_one_seed_of_strict_sees_holds_for_the_four(self) -> None:
+        self.sample.ours(self.REREADS % "\tint v = variable;\n\n\tcallee(v);\n\treturn v + 1;")
+        for blind in ((), (1, 2, 4)):
+            with self.subTest(blind=blind):
+                self.sample.write("rom/eur/justified.txt", "")
+                report = self.of_four_seeds(*blind)
+                self.assertEqual((report.verdict, len(report.reasons), report.counts["strict"]), ("DIVERGES", 1, 1), report.reasons)
+                self.assertRegex(report.reasons[0], r"^strict rereads variable\+0x0 0x0200\w+ is not justified$")
+                line = report.reasons[0].removesuffix(" is not justified")
+                self.sample.write("rom/eur/justified.txt", f"{line} : the callee writes nothing\n")
+                self.assertEqual((again := self.of_four_seeds(*blind)).verdict, "equal", again.reasons)
+        self.sample.write("rom/eur/justified.txt", "")
+        self.sample.ours(self.REREADS % "\tcallee(variable);\n\treturn variable + 1;")
+        self.assertEqual((report := self.of_four_seeds(1, 2, 4)).verdict, "equal", report.reasons)
+        report = self.of_four_seeds(1, 2, 3, 4)
+        self.assertEqual((report.verdict, len(report.reasons)), ("PARTIAL", 1), report.reasons)
+
     def test_a_comparison_stopped_by_the_clock_is_short(self) -> None:
         self.sample.ours(self.REREADS % "\tcallee(variable);\n\treturn variable + 1;")
-        with patch("bench.judge.MOST_SECONDS", -1.0):
+        with patch("bench.judge.MOST_WORK", -1):
             self.assertEqual(self.sample.verdict("rereads", "strict"), "SHORT")
 
     def test_a_justification_without_a_difference_is_refused(self) -> None:

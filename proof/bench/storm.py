@@ -82,6 +82,9 @@ class Reach:
         for start, size, step, name in self.objects:
             if start <= address < start + size:
                 return f"{name}[]+{(address - start) % step:#x}" if step else f"{name}+{address - start:#x}", True
+        for start, given in self.subject.given:
+            if start <= address < start + given.size:
+                return f"{given.name}[]+{(address - start) % given.step:#x}", True
         rank = bisect.bisect_right(self._data, (address, "~")) - 1
         if rank >= 0 and address - self._data[rank][0] < LARGEST_OBJECT:
             start, name = self._data[rank]
@@ -185,7 +188,7 @@ class Strict:
         address, held, size = visit.cell
         trials.tried += 1
         changed = self.subject.repairs.admitted((address, self._value(trials.tried, held, size), size))
-        if changed[1] == held:
+        if changed[1] >> 8 * (address - changed[0]) & (1 << 8 * size) - 1 == held:
             return
         case = replace(visit.case, storm={visit.rank: (changed,)})
         self.played += 1

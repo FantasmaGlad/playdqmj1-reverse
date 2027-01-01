@@ -125,7 +125,7 @@ class Judge:
 
     def play(self, name: str, mode: str, plan: Plan, seed: int, stops: tuple[str, ...] = ()) -> Part:
         subject = self.subject(name, mode, stops)
-        findings = Search(subject, seed).run(plan.budget)
+        findings = Search(subject, seed, is_swept=mode != STRICT).run(plan.budget)
         cut_places = sum(map(len, subject.watch.cuts.values()))
         part = Part(findings, subject.confirmed, subject.undeclared, subject.repairs.touched, cut_places, subject.glimpsed_for_good)
         part.early = subject.early_reads
@@ -153,12 +153,13 @@ class Judge:
         report.reasons = [reason for part in parts for reason in part.reasons]
         report.reasons += [_told_early(register, *read) for register, read in sorted(subject.early_reads.items())]
         if report.cases and not subject.through:
-            report.unread = [each for each in subject.function.flow.unusual if each not in subject.undeclared]
+            report.unread = [each for each in subject.function.flow.unusual if each not in subject.undeclared | subject.unset.places]
         self._add_glimpses(report, subject, [part.glimpsed for part in parts])
         self._measure(report, subject, parts[0].cut_places)
+        report.touched = sorted(set().union(*(part.touched for part in parts)))
+        report.reasons += subject.unset.never_read(report.touched) if mode == SIMULATED else []
         difference = next((each for found in findings for each in found.differences), None)
         self._conclude(report, subject, plan, findings, difference)
-        report.touched = sorted(set().union(*(part.touched for part in parts)))
         return Trial(report, [each.case for found in findings for each in found.pool], difference)
 
     def try_out(self, name: str, mode: str, plan: Plan, stops: tuple[str, ...] = ()) -> Trial:

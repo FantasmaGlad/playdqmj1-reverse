@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
+from types import MappingProxyType
+
 from capstone import arm
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, Uc
 from unicorn import arm_const as names
@@ -14,8 +17,11 @@ LOWERED = 4
 
 
 class Early:
-    def __init__(self, processor: Processor, code: Code, registers: tuple[str, ...]) -> None:
-        self.processor, self.code = processor, code
+    def __init__(
+        self, processor: Processor, code: Code, registers: tuple[str, ...], excused: Mapping[str, str] = MappingProxyType({}), is_called: bool = False,
+    ) -> None:
+        self.processor, self.code, self.excused, self.is_called = processor, code, excused, is_called
+        self.frames: list[tuple[int, set[int]]] = []
         self.registers = {getattr(arm, f"ARM_REG_{name.upper()}"): name for name in registers}
         self.found: dict[str, int] = {}
         self.written: set[int] = set()
@@ -28,7 +34,7 @@ class Early:
             if address not in saving and reads | writes:
                 self.moves[address] = reads, writes
                 processor.hook(UC_HOOK_CODE, self._on, address, address)
-        for offset in self.slots:
+        for offset in () if is_called else self.slots:
             processor.hook(UC_HOOK_MEM_READ, self._on_slot, TOP - LOWERED + offset, TOP + offset + 3)
 
     def _moves(self, found: Instruction) -> tuple[frozenset[int], frozenset[int]]:
@@ -38,15 +44,34 @@ class Early:
 
     def begin(self) -> None:
         self.found, self.written = {}, set()
+        self.frames.clear()
+
+    def enter(self, top: int) -> None:
+        self._leave(top)
+        self.written = set()
+        self.frames.append((top, self.written))
+
+    def _leave(self, top: int) -> None:
+        while self.frames and self.frames[-1][0] <= top:
+            self.frames.pop()
 
     def _note(self, register: int, address: int) -> None:
         if self.processor.fault is None:
-            self.found.setdefault(self.registers[register], address)
+            name = self.registers[register]
+            if name in self.excused:
+                self.processor.halt_unset(self.excused[name])
+            else:
+                self.found.setdefault(name, address)
 
     def _on(self, uc: Uc, address: int, _size: int, _data: object) -> None:
         found = self.code.instructions[address]
         if found.is_conditional and not holds(found.condition, uc.reg_read(names.UC_ARM_REG_CPSR)):
             return
+        if self.is_called:
+            self._leave(uc.reg_read(names.UC_ARM_REG_SP) - 1)
+            if not self.frames:
+                return
+            self.written = self.frames[-1][1]
         reads, writes = self.moves[address]
         for register in reads - self.written:
             self._note(register, address)

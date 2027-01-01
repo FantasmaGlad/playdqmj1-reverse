@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from bench.judge import LEAST_REAL, PLANS, REAL, Plan
@@ -7,6 +8,11 @@ from bench.search import Budget
 from bench.session import Session
 
 FAULTS_JUDGED, FAULTS_SEED = 10, 1
+PLACES_PER_FAULT, MOST_FAULTS = 10, 60
+
+
+def faults_wanted(places: int) -> int:
+    return min(max(FAULTS_JUDGED, math.ceil(places / PLACES_PER_FAULT)), MOST_FAULTS)
 
 
 def plan_for(session: Session, mode: str) -> Plan:
@@ -26,5 +32,5 @@ def row_of(session: Session, name: str, plan: Plan, stops: tuple[str, ...] = ())
     return {"seeds": list(plan.seeds), **budget, "stops": sorted(stops), **ground_of(session, name)}
 
 
-def faults_row(session: Session, name: str, count: int, seed: int) -> dict[str, Any]:
-    return {"count": count, "seed": seed, **ground_of(session, name)}
+def faults_row(session: Session, name: str, count: int | None, seed: int) -> dict[str, Any]:
+    return {"count": count or [FAULTS_JUDGED, PLACES_PER_FAULT, MOST_FAULTS], "seed": seed, **ground_of(session, name)}

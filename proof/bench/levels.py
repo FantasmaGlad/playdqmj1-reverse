@@ -98,7 +98,7 @@ def fine_of(code: Code, flags: Flags, infeasible: frozenset[Impossible], turns: 
                 found.append(limit.highest(is_strict))
         return found
 
-    found, _ = turns.fine(admitted, lambda _: False)
+    found, _ = turns.fine(admitted, lambda _: False, lambda _pick, _value: False)
     kept = {at: {rank: name for rank, name in fine.wanted.items() if (at, name) not in infeasible} for at, fine in found.items()}
     return {at: replace(fine, wanted=kept[at]) for at, fine in found.items()}
 

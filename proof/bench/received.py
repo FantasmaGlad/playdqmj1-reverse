@@ -6,6 +6,7 @@ from unicorn import arm_const as names
 
 from bench.decode import CALLS, Instruction
 from bench.flags import holds
+from bench.formats import asked_at
 from bench.layout import REGISTERS
 from bench.machine import Processor
 from bench.subject import Subject
@@ -57,7 +58,9 @@ class Received:
         aim = self._aim(uc, found)
         if aim is not None:
             layout = self.subject.layout_of(aim)
-            self._read(frozenset(ARGUMENTS[: min(REGISTERS, len(layout.words))]))
+            asked = asked_at(self.subject.original, layout)
+            more = len(asked.words) if asked.is_constant else 0
+            self._read(frozenset(ARGUMENTS[: min(REGISTERS, len(layout.words) + more)]))
             self.written |= LOST
         self.written |= writes
 
@@ -80,7 +83,7 @@ class Received:
 
     def undeclared(self) -> set[str]:
         declared = set(ARGUMENTS[: len(self.subject.layout.words)])
-        return {f"r{self._rank(each)}" for each in self.found - declared}
+        return {f"r{self._rank(each)}" for each in self.found - declared} - self.subject.unset.places
 
     @staticmethod
     def _rank(register: int) -> int:

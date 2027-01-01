@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Collection
 from dataclasses import dataclass, replace
 
-from bench.flags import MASK, Operand
+from bench.flags import MASK, Operand, signed
 from bench.types import Kind
 
 BITS, SIGN = 32, 1 << 31
@@ -61,6 +61,9 @@ class Span:
     @property
     def is_fixed(self) -> bool:
         return self.low == self.high
+
+    def holds(self, value: int) -> bool:
+        return any(self.low <= each <= self.high for each in (value & MASK, signed(value)))
 
     def fits(self, width: int) -> bool:
         return 0 <= self.low and self.high < 1 << width or -(1 << width - 1) <= self.low and self.high < 1 << width - 1

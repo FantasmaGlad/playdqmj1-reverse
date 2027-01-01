@@ -19,7 +19,7 @@ from bench.joint import REFUSED, SURVIVED, Play
 from bench.judge import EQUAL, PARTIAL, SHORT, Judge
 from bench.ours import Ours
 from bench.parsed import File, file_of
-from bench.plans import FAULTS_JUDGED, FAULTS_SEED, faults_row, ground_of
+from bench.plans import FAULTS_SEED, faults_row, faults_wanted, ground_of
 from bench.program import Unit
 from bench.prove import WAITING
 from bench.results import MUTANTS, Results
@@ -156,9 +156,9 @@ class Mutants:
         return self.results.keep(name, MUTANTS, self.plan(name), report)
 
     def _draw(self, name: str, faults: list[Fault], known: dict[int, str], some: Tally, play: Play) -> None:
-        at = 0
-        while at < len(faults) and _judged(some.counts) < self.count:
-            width = self.count - _judged(some.counts)
+        at, wanted = 0, self.count or faults_wanted(len(faults))
+        while at < len(faults) and _judged(some.counts) < wanted:
+            width = wanted - _judged(some.counts)
             batch = [Planted(name, rank, fault) for rank, fault in enumerate(faults[at : at + width], at)]
             at += width
             self._count(batch, known, play(self.judge, batch), some)
@@ -226,13 +226,13 @@ class Mutants:
     def _report(self, name: str, some: Tally, whole: Tally, chosen: Chosen, sites: int, idle: Sequence[str] = ()) -> dict[str, Any]:
         module, address = self.session.bench.symbols.by_name[name].place
         counts = {kind: some.counts[kind] + whole.counts[kind] for kind in some.counts}
-        judged, played = _judged(some.counts), sum(some.counts.values())
+        judged, played, wanted = _judged(some.counts), sum(some.counts.values()), faults_wanted(sites)
         reasons = [f"survived: {each}" for each in dict.fromkeys((*some.lost, *whole.lost))]
         reasons += [f"mutant {name} {mark} is justified and excuses no survivor" for mark in idle]
         if chosen.unplanted:
             reasons.append(f"{chosen.unplanted} faults of a width are not planted, {MOST_EACH} at most")
-        if judged < FAULTS_JUDGED and played < sites:
-            reasons.append(f"{judged} faults judged, {FAULTS_JUDGED} needed, or every one of the {sites} places")
+        if judged < wanted and played < sites:
+            reasons.append(f"{judged} faults judged, {wanted} needed, or every one of the {sites} places")
         return {
             "name": name,
             "module": module,

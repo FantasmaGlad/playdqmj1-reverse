@@ -90,8 +90,8 @@ class Rules:
 
     def _follow_code(self, mine: bytes, other: bytearray, modules: tuple[str, ...]) -> None:
         moved = {} if self.built is None else {
-            one.address | thumb: one.entry for one in self.built.functions for thumb in (0, 1)
-            if one.module in modules and not one.keeps_its_entry
+            one.address | thumb: one.placed | thumb if one.keeps_its_entry else one.entry
+            for one in self.built.functions for thumb in (0, 1) if one.module in modules
         }
         for at in sorted({place & ~3 for place in differing(mine, bytes(other))}) if moved else ():
             if moved.get(word(mine, at)) == word(other, at):

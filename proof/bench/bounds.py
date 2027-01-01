@@ -282,6 +282,10 @@ class Bounds:
             raise Refused("ranges.txt", 0, f"{limits[0]} to {limits[1]} is outside the type")
         return kind.within(low, high)
 
+    def reaching_all(self) -> list[str]:
+        rows = [each.row for each in self.domains if each.function == "*"]
+        return rows + [f"unset {owner} {place}" for owner, places in self.unset.items() for place in places]
+
     def touching(self, name: str, cells: Iterable[int], seen: Iterable[str] = ()) -> list[str]:
         cells, named = tuple(cells), frozenset(seen)
         touched = (each for each in self.domains if self._touches(each, name, cells) or each.row in named)

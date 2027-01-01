@@ -37,6 +37,7 @@ SHARES: tuple[tuple[str, ...], ...] = (
         "test_cuts.Named.test_a_load_that_cuts_is_a_cut",
         "test_united",
         "test_unplanted",
+        "test_narrowed",
     ),
     (
         "test_partly.LongLoops.test_ours_ends_as_the_original",

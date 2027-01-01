@@ -79,6 +79,8 @@ class Sweep:
         left, swept = {(site, ANY_ENTRY) for site in self.sites.keys() - known}, set()
         for entry in sorted(starts):
             (swept if self._is_swept(entry, *starts[entry]) else left).add(entry)
+        kept_back = {entry for entry in swept if self._is_kept_back(entry)}
+        left, swept = left | kept_back, swept - kept_back
         if not found.differences:
             found.unswept, found.swept = left, swept
 
@@ -117,6 +119,10 @@ class Sweep:
         if knob is not None and self._turn(entry, knob, case):
             return True
         return all((entry, rank) in self.compared for rank in range(BITS))
+
+    def _is_kept_back(self, entry: Entry) -> bool:
+        own = {amount for each, amount in self.compared if each == entry}
+        return any(each[0] == entry[0] and amount < BITS and amount not in own for each, amount in self.compared)
 
     def _knob(self, entry: Entry, amount: int, case: Case) -> Knob | None:
         self._played(case)

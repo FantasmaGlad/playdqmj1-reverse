@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from tests.needs import bench_only
@@ -11,7 +12,8 @@ try:
     from bench.errors import Unreadable
     from bench.judge import PLANS, Plan
     from bench.results import Results
-    from bench.search import Budget
+    from bench.search import Budget, Search
+    from bench.swept import Sweep
     from tests.sample import Sample
 except ModuleNotFoundError:
     Sample = None
@@ -25,6 +27,7 @@ MODES = ("simulated", "strict", "real")
 LINE = re.compile(r"^never swept in ours: 0x[0-9a-f]{8}, (ours picks [0-9a-f]{16} picks\+0x[0-9a-f]+ unswept(?::[\w.]+\+0x[0-9a-f]+)?)$")
 QUOTIENT = "int picks(const struct s *p)\n{\n%s\tif (p->rank >= 4)\n\t\treturn 0;\n\treturn %s >> (p->by * 1021 >> 27) & 1;\n}\n"
 GUARDED = "int picks(const struct s *p)\n{\n%s\tif (p->rank >= 4 || p->by * p->by != 0x3c0f8ca9)\n\t\treturn 0;\n\treturn %s >> (p->by & 31) & 1;\n}\n"
+KEPT_BACK = HEAD.replace("by; }", "by, kind; }") + "int picks(const struct s *p)\n{\n%s\tif (p->rank >= 4 || p->by >= 32 || p->by >= 16 && p->kind != 77)\n\t\treturn 0;\n\treturn %s >> p->by & 1;\n}\n"
 TEXT = '"\\x08\\x10\\x20\\x40"[p->rank]'
 
 
@@ -146,6 +149,39 @@ class Swept(unittest.TestCase):
                 verdict, reasons = self.told(mode, 2_048)
                 lines = [found[1] for each in reasons if (found := LINE.match(each))]
                 self.assertEqual((verdict, [line.split()[-1] for line in lines]), ("PARTIAL", ["unswept"]))
+
+    def test_a_rank_that_another_field_keeps_away_is_told(self) -> None:
+        self.sample.compiled(KEPT_BACK % ("", "(8u << p->rank)"), {"picks": {"arguments": ["r0"]}})
+        for entry in ("64", "64 | 1 << 20"):
+            self.sample.ours(KEPT_BACK % (TABLE.replace("64", entry), "masks[p->rank]"))
+            for mode in MODES:
+                with self.subTest(entry=entry, mode=mode):
+                    verdict, reasons = self.told(mode, 2_048)
+                    self.assertNotEqual((entry != "64", verdict), (True, "equal"), reasons)
+                    self.assertNotEqual((entry == "64", verdict), (True, "DIVERGES"), reasons)
+
+    def test_an_entry_is_left_when_one_of_its_ranks_is_lost(self) -> None:
+        entry, other = (0x100, 0x200), (0x100, 0x204)
+        found = SimpleNamespace(differences=[])
+        search = SimpleNamespace(found=found, is_late=False, judge=lambda amount: SimpleNamespace(discarded=amount == 5), subject=SimpleNamespace(mine=SimpleNamespace(values=SimpleNamespace(turns=SimpleNamespace(rows={})))))
+        sweep, knob = Sweep(search), SimpleNamespace(turned=lambda _case, amount: amount)
+        self.assertFalse(sweep._turn(entry, knob, None))
+        sweep.compared = {(entry, 5), (other, 5), (other, 40)}
+        self.assertTrue(sweep._turn(entry, knob, None))
+        self.assertFalse(sweep._is_kept_back(entry))
+        sweep.compared.add((other, 6))
+        self.assertTrue(sweep._is_kept_back(entry))
+
+    def test_a_case_that_proves_nothing_shows_no_rank(self) -> None:
+        self.sample.ours(HEAD + BODY % (TABLE, "masks[p->rank]"))
+        sweep = Sweep(Search(self.sample.judge().subject("picks", "simulated"), 1))
+        for discarded, count in (("undefined", 0), (None, 1)):
+            def compare(_case: object, discarded: str | None = discarded) -> SimpleNamespace:
+                sweep.amounts.shown = {((1, 2), 3)}
+                return SimpleNamespace(discarded=discarded)
+
+            with patch.object(sweep.subject, "compare", compare):
+                self.assertEqual(len(sweep._played(None)), count)
 
     def test_an_entry_without_a_name_takes_its_line(self) -> None:
         self.sample.ours(HEAD + BODY % ("", TEXT))

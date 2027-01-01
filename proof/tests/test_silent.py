@@ -56,9 +56,27 @@ several:
     stm r3, {{r1, r2}}
     bx lr
     .ltorg
+.type spared, %function
+spared:
+    ldr r1, =variable
+    str r0, [r1]
+    cmp r0, #256
+    movhs r2, #0
+    strhs r2, [r1, #4]
+    bx lr
+    .ltorg
+.type holds, %function
+holds:
+    ldr r1, =variable
+    ldr r2, [r1]
+    cmp r0, #256
+    strlo r2, [r1]
+    str r0, [r1, #4]
+    bx lr
+    .ltorg
 .set variable, {VARIABLE:#x}
 """
-FLOWS = {"clears": {"arguments": ["r0"]}, "several": {"arguments": ["r0", "r1"]}}
+FLOWS = {"clears": {"arguments": ["r0"]}, "several": {"arguments": ["r0", "r1"]}, "spared": {"arguments": ["r0"]}, "holds": {"arguments": ["r0"]}}
 HEAD = "extern int variable[2];\nvoid marks(void);\nvoid clears(int v);\nvoid parts(void);\nvoid between(void);\nvoid keeps(void);\nvoid several(int a, int b);\n"
 CLEARS = HEAD + "void clears(int v)\n{\n%s\tvariable[1] = v;\n}\n"
 CLEARED = "\tvariable[0] = 0;\n"
@@ -82,6 +100,8 @@ NEVER = READY % "\t(void)g;\n\th->ready = 0;\n"
 UNSEEN = "stores never seen to change memory"
 KEEPS = HEAD + "void keeps(void)\n{\n}\n"
 SEVERAL = HEAD + "void several(int a, int b)\n{\n\t(void)a;\n\t%s\n}\n"
+SPARED = "extern int variable[2];\nvoid spared(u8 v);\nvoid spared(u8 v)\n{\n\tvariable[0] = v;\n}\n"
+HOLDS = "extern int variable[2];\nvoid holds(u8 v);\nvoid holds(u8 v)\n{\n\tvariable[1] = v;\n}\n"
 MODES = ("simulated", "strict", "real")
 
 
@@ -136,6 +156,29 @@ class Silent(unittest.TestCase):
                     verdict, reasons = self.told("clears", CLEARS % CLEARED, mode)
                     self.assertEqual(verdict, "PARTIAL")
                     self.assertIn(f"{start + offset:#010x} {cause}", reasons)
+
+    def test_a_write_that_no_case_runs_is_named_by_its_outcome_alone(self) -> None:
+        start = self.sample.functions["spared"]
+        reasons = self.told("spared", SPARED)[1]
+        self.assertIn(f"never seen: {start + 16:#010x} taken", reasons)
+        self.assertEqual([each for each in reasons if each.startswith(UNSEEN)], [])
+
+    def test_a_write_said_impossible_needs_no_other_line(self) -> None:
+        start = self.sample.functions["spared"]
+        self.say(f"spared {start + 12:#010x} taken", f"spared {start + 16:#010x} taken")
+        self.assertEqual(self.told("spared", SPARED)[1], [f"comparisons never seen at equality: {start + 8:#010x}"])
+        self.say(f"spared {start + 8:#010x} equal", f"spared {start + 12:#010x} taken", f"spared {start + 16:#010x} taken")
+        self.assertEqual(self.told("spared", SPARED), ("equal", []))
+
+    def test_a_write_always_made_needs_both_lines(self) -> None:
+        at = f"{self.sample.functions['holds'] + 12:#010x}"
+        said = [f"holds {self.sample.functions['holds'] + 8:#010x} equal", f"holds {at} passed"]
+        self.say(*said)
+        self.assertEqual(self.told("holds", HOLDS), ("PARTIAL", [f"{UNSEEN}: holds {at} silent"]))
+        self.say(said[0], f"holds {at} silent")
+        self.assertEqual(self.told("holds", HOLDS), ("PARTIAL", [f"never seen: {at} passed"]))
+        self.say(*said, f"holds {at} silent")
+        self.assertEqual(self.told("holds", HOLDS), ("equal", []))
 
     def test_a_line_stands_for_each_word_of_a_write(self) -> None:
         at = f"{self.sample.functions['several'] + 8:#010x}"

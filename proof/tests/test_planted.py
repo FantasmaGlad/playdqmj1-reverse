@@ -232,6 +232,17 @@ class Apart(unittest.TestCase):
     def test_a_seed_out_of_the_plan_is_a_misuse(self) -> None:
         self.assertEqual(self.run_main("prove", *self.PLAN, "--seeds", "5")[0], 2)
 
+    def test_vectors_of_a_part_of_the_plan_are_a_misuse(self) -> None:
+        code, _, told = self.run_main("prove", *self.PLAN, "--seeds", "1", "--vectors", str(self.sample.root / "vectors"))
+        self.assertEqual(code, 2)
+        self.assertIn("run it without --seeds", told)
+
+    def test_the_answers_of_a_wider_draw_change_no_other(self) -> None:
+        whole = self.reports("mutants", "--count", "1")[0]
+        self.put({})
+        self.reports("mutants", "--count", "60")
+        self.assertEqual(untimed(self.reports("mutants", "--count", "1")[0]), untimed(whole))
+
     def test_faults_planted_apart_give_the_same_report(self) -> None:
         whole = self.reports("mutants")[0]
         self.put({})

@@ -31,6 +31,12 @@ PC, LR = arm.ARM_REG_PC, arm.ARM_REG_LR
 TAKEN, PASSED, EQUAL = "taken", "passed", "equal"
 SIDES = {True: TAKEN, False: PASSED}
 
+
+def read_in(raw: capstone.CsInsn) -> set[int]:
+    shifts = (each.shift for each in raw.operands if each.type == arm.ARM_OP_REG)
+    return {*raw.regs_access()[0], *(each.value for each in shifts if each.type > arm.ARM_SFT_RRX)}
+
+
 type Edge = tuple[int, bool | None]
 type Impossible = tuple[int, str]
 

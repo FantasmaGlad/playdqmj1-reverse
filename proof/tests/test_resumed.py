@@ -115,6 +115,24 @@ class Resumed(unittest.TestCase):
         self.assertLess(report["work"], self.whole["work"])
         self.assertLess(report["cases"], self.whole["cases"])
 
+    def test_a_machine_without_room_refuses_no_fault(self) -> None:
+        launch = tree._launch
+        for cause in (
+            "game/ours.c:1:1: fatal error: error writing to /tmp/ccBKfmQA.s: No space left on device\ncompilation terminated.\n",
+            "virtual memory exhausted: Cannot allocate memory\n",
+        ):
+            self.forget()
+            asked: list[list[str]] = []
+
+            def short(command: list[str], folder: object, cause: str = cause, asked: list[list[str]] = asked) -> subprocess.CompletedProcess[str]:
+                asked.append(command)
+                return subprocess.CompletedProcess(command, 1, "", cause) if len(asked) > 1 and "-MD" in command else launch(command, folder)
+
+            with self.subTest(cause=cause), patch.object(tree, "_launch", short):
+                report = self.report()
+                self.assertEqual((report["verdict"], report["halted"]), ("WAITING", "signal"))
+        self.assertEqual(self.report(), self.whole)
+
     def test_a_compiler_that_is_stopped_refuses_no_fault(self) -> None:
         self.forget()
         launch, asked = tree._launch, []

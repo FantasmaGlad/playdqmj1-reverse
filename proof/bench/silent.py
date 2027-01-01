@@ -27,7 +27,8 @@ def _refused(subject: Subject) -> Iterator[str]:
 
 def _never_changing(subject: Subject) -> set[int]:
     seen = subject.confirmed.seen
-    unseen = {each for each in subject.goals.stores if ("store", *each) not in seen}
+    executed = {each[1] for each in seen if each[0] in ("store", "silent", "frame")}
+    unseen = {each for each in subject.goals.stores if each[0] in executed and ("store", *each) not in seen}
     return {each[0] for each in unseen if ("silent", *each) in seen or ("frame", *each) not in seen}
 
 

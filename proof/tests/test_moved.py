@@ -7,6 +7,8 @@ from unittest.mock import patch
 from tests.needs import bench_only
 
 try:
+    from bench.carried import part_of_row, row_of_part
+    from bench.judge import Plan
     from bench.moved import MOVED, MOVES
     from bench.mutants import SURVIVED, Mutants
     from bench.plans import Effort
@@ -116,6 +118,17 @@ class Moved(unittest.TestCase):
                 self.assertTrue(any(each.startswith("seen only in cases where") for each in report.reasons), report.reasons)
         self.sample.ours(WRITES % ("odd", "odd", "v & 1", "v == 8 ? 4 : 3"))
         self.assertEqual(self.sample.verdict("odd"), "DIVERGES")
+
+    def test_a_kept_seed_tells_all_that_it_found(self) -> None:
+        self.sample.ours(WRITES % ("odd", "odd", "v & 1", "3"))
+        part = self.sample.judge().play("odd", "simulated", Plan((1,), Budget(200, 100.0), 200), 1)
+        self.assertTrue(part.moved)
+        part.findings.is_cut_short = True
+        part.findings.tried = part.findings.valid + 7
+        read = part_of_row(row_of_part(part))
+        self.assertEqual(read.moved, part.moved)
+        self.assertEqual((read.findings.is_cut_short, read.findings.tried), (True, part.findings.tried))
+        self.assertEqual(row_of_part(read), row_of_part(part))
 
     def test_an_outcome_seen_only_there_is_named(self) -> None:
         self.sample.ours(WRITES % ("rare", "rare", "v == 1437", "3"))

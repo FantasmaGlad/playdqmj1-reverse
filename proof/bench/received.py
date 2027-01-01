@@ -4,7 +4,7 @@ from capstone import arm
 from unicorn import UC_HOOK_CODE, Uc
 from unicorn import arm_const as names
 
-from bench.decode import CALLS, Instruction
+from bench.decode import CALLS, Instruction, read_in
 from bench.early import ACCUMULATING
 from bench.flags import holds
 from bench.formats import asked_at
@@ -30,8 +30,7 @@ class Received:
     @staticmethod
     def _moves(found: Instruction) -> tuple[frozenset[int], frozenset[int]]:
         raw = found.raw
-        reads, writes = raw.regs_access()
-        kept = set(reads)
+        kept, writes = read_in(raw), raw.regs_access()[1]
         if raw.id in ACCUMULATING:
             kept |= {operand.reg for operand in raw.operands[:2]}
         stack = arm.ARM_REG_SP

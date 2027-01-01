@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from capstone import arm
 
-from bench.decode import CALLS, Instruction
+from bench.decode import CALLS, Instruction, read_in
 from bench.flags import CARRY, DIFFERENCES, MASK, NEGATIVE, OPPOSITE, OVERFLOW, REVERSED, ZERO, Operand, Setter, holds, setter_of
 from bench.flowing import LOST, NARROW
 
@@ -190,7 +190,7 @@ class Lasts:
                 yield Branch(at, test, condition, tuple(loads_into(self.instructions, self.before, test)), ahead, bounds[0], 0)
 
     def _varies(self, loop: Loop, test: int, counter: int) -> bool:
-        reads = set(self.instructions[test].raw.regs_access()[0]) - {counter, arm.ARM_REG_CPSR}
+        reads = read_in(self.instructions[test].raw) - {counter, arm.ARM_REG_CPSR}
         return any(register in self.writes[at] for register in reads for at in loop.body)
 
     def _reaches(self, loop: Loop, start: int, aim: int, without: int) -> bool:
@@ -215,7 +215,7 @@ class Lasts:
 
 
 def loads_into(instructions: Instructions, before: Mapping[int, Collection[int]], test: int) -> Iterator[int]:
-    wanted, at = set(instructions[test].raw.regs_access()[0]), test
+    wanted, at = read_in(instructions[test].raw), test
     for _ in range(FARTHEST_LOAD):
         at = next(iter(before.get(at, ()))) if len(before.get(at, ())) == 1 else 0
         if not at:
@@ -225,4 +225,4 @@ def loads_into(instructions: Instructions, before: Mapping[int, Collection[int]]
             yield at
             wanted -= written
         elif written:
-            wanted = wanted - written | set(instructions[at].raw.regs_access()[0])
+            wanted = wanted - written | read_in(instructions[at].raw)

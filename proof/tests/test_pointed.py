@@ -7,7 +7,9 @@ from tests.needs import bench_only
 
 try:
     from bench.case import Call
+    from bench.decode import Code
     from bench.difference import same_event
+    from bench.pointed import read_by
     from bench.search import Budget, Search
     from tests.sample import BASE, VARIABLE, Sample
 except ModuleNotFoundError:
@@ -185,6 +187,13 @@ class Pointed(unittest.TestCase):
             with self.subTest(mode=mode):
                 self.assertEqual(self.verdict("\ttable[v]();\n", mode, "loose"), "DIVERGES")
                 self.assertEqual(self.verdict("\ttable[v](77);\n", mode, "loose", "int"), "equal")
+
+    def test_a_register_that_a_condition_may_write_is_still_read(self) -> None:
+        text = ".type may, %function\nmay:\n    cmp r1, #0\n    movne r0, #1\n    add r0, r0, r0, lsl r2\n    bx lr\n"
+        self.sample.original(text, {})
+        function = self.sample.bench().game.function(("arm9", BASE))
+        code = Code(function, self.sample.state.parts[0][1][: function.size])
+        self.assertEqual(read_by(code), {0, 1, 2})
 
     def test_a_function_that_only_returns_reads_nothing(self) -> None:
         self.given("skip", "skip", "skip", "skip")

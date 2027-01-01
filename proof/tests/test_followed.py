@@ -254,7 +254,7 @@ class SilentEqual(Followed):
         self.assertFalse(search.is_lacking)
 
     def test_the_rules_of_a_proof_are_numbered(self) -> None:
-        self.assertEqual(keys.RULES, 8)
+        self.assertEqual(keys.RULES, 9)
 
     def test_a_program_that_starts_elsewhere_is_another(self) -> None:
         self.given(PLAIN, BODY % "\treturn p->b + 3;\n")

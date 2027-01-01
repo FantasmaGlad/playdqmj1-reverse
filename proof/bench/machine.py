@@ -98,7 +98,7 @@ class Processor(Memory):
         self.entry, self.depth, self.is_entering = 0, FLOOR, False
         self.first_entry: tuple[int, int] | None = None
         self.handed = WORD
-        self.is_halted = self.is_excused = False
+        self.is_halted = self.is_excused = self.is_alone = False
         self.case = case
         self.top = TOP
         self.declared = self.ceiling = CEILING
@@ -210,7 +210,7 @@ class Processor(Memory):
         word = address & -4
         row = self.unset.get(self.top - word) or self.lent.get(word)
         if row is not None and self.fault is None:
-            self.halt_unset(row)
+            self.halt_unset(row, False)
             return
         if self.fault is None:
             self.fault, self.unwritten = UNDEFINED, self.top - word
@@ -218,9 +218,9 @@ class Processor(Memory):
             return
         self._halt()
 
-    def halt_unset(self, row: str) -> None:
+    def halt_unset(self, row: str, is_alone: bool = True) -> None:
         self.met.add(row)
-        self.is_excused = True
+        self.is_excused, self.is_alone = True, is_alone
         self.fault = UNDEFINED
         self._halt()
 
@@ -395,5 +395,5 @@ class Processor(Memory):
         is_saved = read(names.UC_ARM_REG_SP) == self.top and all(read(register) == SAVED + rank for rank, register in enumerate(KEPT))
         return Outcome(
             read(ARGUMENTS[0]), read(ARGUMENTS[1]), is_saved, self._changed(), self.events, self.fault, self.is_wild, self.escaped,
-            self.is_halted, self._aims(), self.log, self.base,
+            self.is_halted, self.is_alone, self._aims(), self.log, self.base,
         )

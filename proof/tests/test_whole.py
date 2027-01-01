@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import unittest
 from dataclasses import replace
+from unittest.mock import patch
 
 from tests.needs import bench_only
 
 try:
+    from bench.bounds import most_in
     from bench.errors import Refused
     from bench.search import Search
+    from bench.storm import Strict, Trials, Visit
     from tests.sample import VARIABLE, Sample
 except ModuleNotFoundError:
     VARIABLE, Sample = 0, None
@@ -122,6 +125,30 @@ class Whole(unittest.TestCase):
     def test_the_value_apart_is_kept_and_its_neighbour_is_not(self) -> None:
         self.assertEqual(self.held((VARIABLE, NONE, 2), told=f"319 or {NONE}"), NONE)
         self.assertLessEqual(self.held((VARIABLE, NONE - 1, 2), told=f"319 or {NONE}"), 319)
+
+    def test_the_most_that_a_place_holds_is_the_most_of_its_field(self) -> None:
+        for told, field in ((str(MOST), MOST), (f"319 or {NONE}", NONE), (f"319 or {0x1FFF}", 0x1FFF)):
+            self.bound(told)
+            self.sample.ours(HEAD % ("species", "species", ONLY % "v"))
+            domains = self.sample.bench().bounds.domains
+            with self.subTest(told=told):
+                self.assertEqual(most_in(domains, VARIABLE, 2), field)
+                self.assertEqual(most_in(domains, VARIABLE, 4), 0xFFFF0000 | field)
+                self.assertEqual(most_in(domains, VARIABLE + 1, 1), field >> 8)
+                self.assertIsNone(most_in(domains, VARIABLE + 2, 2))
+
+    def test_a_byte_of_a_field_that_keeps_its_value_is_not_played(self) -> None:
+        self.bound(str(MOST))
+        self.sample.ours(SEES % "v")
+        subject = self.sample.judge().subject("sees", "strict")
+        case = replace(Search(subject, 1).inputs.fresh(), memory=((VARIABLE, 0x0105, 2),))
+        self.assertIsNone(subject.compare(case).difference)
+        for given, count in ((1, 0), (0, 1)):
+            strict, trials = Strict(subject, [case], 1, lambda *_: None), Trials()
+            subject.compare(case)
+            with patch.object(strict, "_value", return_value=given):
+                strict._try(Visit(case, 0, ("variable+0x1", 0), (VARIABLE + 1, 1, 1), False), trials)
+            self.assertEqual((strict.played, trials.valid, trials.tried), (count, count, 1))
 
     def test_a_line_follows_its_pointer(self) -> None:
         text = "int points(u16 **at);\nint points(u16 **at)\n{\n\tint v = (*at)[1];\n\n\treturn v > 351 ? 0 : v;\n}\n"

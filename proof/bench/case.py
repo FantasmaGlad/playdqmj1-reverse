@@ -61,6 +61,7 @@ class Outcome:
     is_wild: bool
     is_escaped: bool = False
     is_cut: bool = False
+    is_alone: bool = False
     aims: dict[int, Aim] = field(default_factory=dict)
     log: list[tuple[int, int, int, Told]] = field(default_factory=list)
     base: dict[int, int] = field(default_factory=dict)

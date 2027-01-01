@@ -60,17 +60,18 @@ def undefined_difference(original: Outcome, ours: Outcome) -> str | None:
     apart = first_event_apart(original, ours)
     if apart is not None:
         return apart
+    is_stopped_alike = ours.is_cut and ours.fault == UNDEFINED and not original.is_alone
+    if _last(original) in ({_last(ours)} if is_stopped_alike else _reached(ours)):
+        return None
     before = f"{len(original.events)} events before an undefined value, ours {len(ours.events)}"
     if len(ours.events) < len(original.events):
         return f"ours: {ours.fault or 'it returns'}, {before}"
     if not ours.is_cut:
-        return None if _last(original) in _reached(ours) else f"{before}: ours never leaves the memory as the original does there"
+        return f"{before}: ours never leaves the memory as the original does there"
     if ours.fault != UNDEFINED:
         return f"ours: {ours.fault}"
     if len(ours.events) != len(original.events):
         return before
-    if _last(original) == _last(ours):
-        return None
     return f"before an undefined value, {memory_apart(original, ours) or 'memory'}"
 
 

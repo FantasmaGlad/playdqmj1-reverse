@@ -5,6 +5,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from bench.above import ABOVE
+from bench.bounds import SILENT
 from bench.case import ENDLESS, UNDEFINED, Case
 from bench.decode import EQUAL as NEVER_EQUAL
 from bench.decode import TAKEN
@@ -17,6 +18,7 @@ from bench.moved import told_of
 from bench.ours import BYTES, ON_STACK, Goal
 from bench.partly import Glimpses, seen_only_there
 from bench.rows import ROW, ranks_of, told_rows
+from bench.silent import told_silent
 from bench.search import UNSTABLE, Budget, Findings, Kept, Search, again
 from bench.storm import MOST_WORK, Key, Strict, Trials, joined_in, told_strict
 from bench.pointed import ALIGNMENT
@@ -242,11 +244,12 @@ def holes_of(subject: Subject, mode: str, findings: list[Findings]) -> list[str]
     seen, goals = subject.confirmed.seen, subject.goals
     unstable = sum(found.counts[UNSTABLE] for found in findings)
     reasons = [f"{unstable} cases do not repeat on new processors"] if unstable else []
-    for address, outcome in sorted(subject.infeasible):
+    for address, outcome in sorted(each for each in subject.infeasible if each[1] != SILENT):
         if is_reached(subject, address, outcome):
             reasons.append(f"{address:#010x} {outcome} is said infeasible and is reached")
         elif not is_meaningful(subject, address, outcome):
             reasons.append(f"{address:#010x} {outcome} is said infeasible and the instruction has no such outcome")
+    reasons += told_silent(subject, mode == SIMULATED)
     reasons += _open_ends(subject, {each for found in findings for each in found.open_buffers})
     reasons += sorted({each for found in findings for each in found.broken})
     reasons += _listed("what these do to the processor is not compared", subject.code.strangers() | subject.strangers())
@@ -268,9 +271,6 @@ def holes_of(subject: Subject, mode: str, findings: list[Findings]) -> list[str]
         return reasons
     step = 2 if subject.function.is_thumb else 4
     reasons += _listed("never executed", goals.instructions - subject.confirmed.executed(step))
-    unseen = {each for each in goals.stores if ("store", *each) not in seen}
-    silent = {each[0] for each in unseen if ("silent", *each) in seen or ("frame", *each) not in seen}
-    reasons += _listed("stores never seen to change memory", silent)
     reasons += _listed("comparisons never seen at equality", {at for at in goals.equalities if ("near", at, 0) not in seen})
     return reasons
 

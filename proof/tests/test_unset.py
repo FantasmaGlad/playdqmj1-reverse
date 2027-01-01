@@ -23,12 +23,15 @@ BODIES = {
     "asks": "push {r4, r7, lr}; mov r7, r0; bl kept; mov r0, r7; pop {r4, r7, pc}",
     "goes": "push {r4, r7, lr}; mov r7, r0; bl deep; mov r0, r7; bl below; mov r0, r7; pop {r4, r7, pc}",
 }
-HEAD = "extern volatile int variable[8];\nint kept(int a);\nint always(void);\nvoid fill(int *to);\nint slot(int a);\nvoid deep(void);\nvoid below(int a);\nint asks(int a);\nint goes(int a);\n"
+BODIES["late"] = "push {r4, lr}; sub sp, sp, #8; mov r4, r0; bl kept; mov r0, r4; cmp r4, #3; bne 1f; ldr r1, =variable; mov r2, #7; str r2, [r1, #8]; " \
+    "ldr r0, [sp]; 1: add sp, sp, #8; pop {r4, pc}"
+HEAD = "extern volatile int variable[8];\nint kept(int a);\nint always(void);\nvoid fill(int *to);\nint slot(int a);\nvoid deep(void);\nvoid below(int a);\nint asks(int a);\nint goes(int a);\nint late(int a);\n"
 KEPT = "int kept(int a)\n{\n\tvariable[0] = %s;\n\tvariable[1] = %s;\n\treturn 0;\n}\n"
 SLOT = "int slot(int a)\n{\n\tint given;\n\n\tfill(&given);\n\tvariable[0] = %s;\n\tvariable[1] = %s;\n\treturn 0;\n}\n"
 ALWAYS = "int always(void)\n{\n\tvariable[1] = 5;\n\treturn 0;\n}\n"
 ASKS = "int asks(int a)\n{\n\tkept(a);\n\treturn a%s;\n}\n"
 GOES = "int goes(int a)\n{\n\tdeep();\n\tbelow(a);\n\treturn a%s;\n}\n"
+LATE = "int late(int a)\n{\n\tvolatile int v;\n\n%s\tkept(a);\n\tif (a != 3)\n\t\treturn a;\n\tvariable[2] = 7;\n\treturn v;\n}\n"
 REGISTER, WORD = "unset kept r7 : no path writes it when the argument is 3", "unset slot stack-12 : no path writes it when the argument is 3"
 UNDECLARED = {"kept", "always"}
 
@@ -93,7 +96,15 @@ class Unset(unittest.TestCase):
                 self.assertEqual(self.report(name, body % "", "", "real").verdict, "DIVERGES")
                 report = self.report(name, body % "", line, "real")
                 self.assertEqual(report.verdict, "equal", report.reasons)
+                self.assertIn(line.partition(" : ")[0], report.touched)
                 self.assertEqual(self.report(name, body % " + (a == 8)", line, "real").verdict, "DIVERGES")
+
+    def test_ours_may_read_another_such_value_after_the_line_of_a_callee(self) -> None:
+        report = self.report("late", LATE % "", REGISTER, "real")
+        self.assertEqual(report.verdict, "equal", report.reasons)
+        self.assertGreater(report.counts["compared in part"], 0)
+        for added in ("\tif (a == 3)\n\t\tvariable[3] = 1;\n", "\tif (a == 3)\n\t\tkept(4);\n"):
+            self.assertEqual(self.report("late", LATE % added, REGISTER, "real").verdict, "DIVERGES")
 
     def test_the_checks_note_a_line_and_refuse_without_it(self) -> None:
         for line, is_refusal in ((REGISTER, False), ("", True)):

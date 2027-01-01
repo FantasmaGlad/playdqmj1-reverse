@@ -211,6 +211,7 @@ jobs:
         with:
           persist-credentials: false
       - run: .github/scripts/release-tag-test.sh
+      - run: .github/scripts/release-files-test.sh
       - run: .github/scripts/publication-test.sh
 
   archive:

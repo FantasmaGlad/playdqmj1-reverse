@@ -8,6 +8,7 @@ from tests import test_commands
 from tests.needs import bench_only
 
 try:
+    from bench.cuts import CLOSING
     from bench.mutants import REFUSED, SAME, Mutants
 except ModuleNotFoundError:
     Mutants = None
@@ -17,7 +18,7 @@ WHOLE = "extern int variable[2];\nint clamp(int v);\nint clamp(int v)\n{\n%s\tre
 
 
 def answered(self, _name, _drawn, known, _end, work, batch) -> dict[int, str]:
-    known |= {each.rank: REFUSED if work == self.judge else SAME for each in batch}
+    known |= {each.rank: REFUSED if work == self.judge else "[]" if each.rank == CLOSING else SAME for each in batch}
     return {}
 
 

@@ -159,7 +159,7 @@ A value beyond the line is brought back under it in every mode, whichever bytes 
 A line `rows <function> <base or @pointer> <step> <count>` of `rom/eur/ranges.txt`, then `within <min> <max>` when its first argument is bounded, and `or-null` when the callee may give zero, says that a callee gives the address of a row of a table:
 
 ```text
-rows species_of @0x0216b764 0x88 352 within 0 351 : the callee adds a number to the start of the table
+rows species_of @0x0216b764 0x88 352 within 0 351 : a row per species
 ```
 
 With simulated callees, its answer is then a row of the table that the state has loaded, and a state without the table refuses the function. The line is never believed: `prove`, `mutants` and `shrink` play the original callee 1,000 times in their state, and `check --states` in every state that has loaded the table. One answer that is no row, or a zero that the line does not say, refuses it. The arguments are drawn within their types, the `parameter` lines and `within`, and the memory stays that of the state.

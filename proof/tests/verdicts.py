@@ -33,9 +33,9 @@ VERDICTS = {
     "held cut twice": (EQUAL, EQUAL, EQUAL),
     "held cut and converted": (EQUAL, EQUAL, EQUAL),
     "held cut by a helper that is given": (EQUAL, EQUAL, EQUAL),
-    "held cut by a field of bits": (EQUAL, PARTIAL, EQUAL),
+    "held cut by a field of bits": (EQUAL, DIVERGES, EQUAL),
     **dict.fromkeys(UNKNOWN_CUTS, (EQUAL, EQUAL, EQUAL)),
-    **dict.fromkeys(UNKNOWN_CUTS[:7], (EQUAL, DIVERGES, EQUAL)),
+    **dict.fromkeys(UNKNOWN_CUTS[:7], (EQUAL, PARTIAL, EQUAL)),
     "unknown cut written between parentheses after a condition": (EQUAL, PARTIAL, EQUAL),
 }
 EACH_BIT = "each entry is seen, not each bit of each entry"

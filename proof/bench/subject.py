@@ -104,8 +104,7 @@ class Subject:
             self.renew()
 
     def _prepare_to_play(self) -> None:
-        self.coverage, self.confirmed = Coverage(), Coverage()
-        self.glimpsed, self.glimpsed_for_good = Glimpses(), Glimpses()
+        self.coverage, self.confirmed, self.glimpsed, self.glimpsed_for_good = Coverage(), Coverage(), Glimpses(), Glimpses()
         self.endless_left, self.alike_left, self.stopped, self.is_patient = ENDLESS_CASES, ALIKE, 0, False
         self.counted = self.coverage
         self.watch: Watch | None = None

@@ -81,7 +81,7 @@ class Results:
 
     def _unusual(self, name: str) -> set[str]:
         function = self.bench.game.function(self.bench.symbols.by_name[name].place)
-        return set() if function is None else set(function.flow.unusual)
+        return set() if function is None else set(function.flow.unusual) - self.bench.bounds.unset.get(name, set())
 
     def cleared(self, name: str) -> int:
         report = self._passing(name, SIMULATED) if name in self.bench.program.units else None

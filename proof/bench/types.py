@@ -47,6 +47,7 @@ class Prototype:
     result: Kind
     parameters: tuple[Kind, ...]
     names: tuple[str, ...]
+    is_variadic: bool = False
 
 
 WIDE_KIND = Kind("wide", WIDE)
@@ -106,11 +107,12 @@ class Types:
         return entry, is_constant
 
     def _prototype(self, name: str, entry: Entry) -> Prototype:
-        if any(child.tag == UNSPECIFIED for child in entry.children):
-            raise self.dwarf.fail(f"{name} takes a variable number of arguments")
+        is_variadic = any(child.tag == UNSPECIFIED for child in entry.children)
         found = [child for child in entry.children if child.tag == PARAMETER]
         kinds = tuple(self.kind(self._target(child)) for child in found)
-        return Prototype(self.kind(self._target(entry)), kinds, tuple(child.values.get(NAME, "") for child in found))
+        if is_variadic and (not kinds or kinds[-1].form != "pointer"):
+            raise self.dwarf.fail(f"{name} takes a variable number of arguments, and the last one it names is no format")
+        return Prototype(self.kind(self._target(entry)), kinds, tuple(child.values.get(NAME, "") for child in found), is_variadic)
 
     def _variable(self, entry: Entry) -> Variable:
         bare, _ = self._bare(self._target(entry))

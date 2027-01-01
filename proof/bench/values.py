@@ -169,7 +169,7 @@ class Values:
         return self._new()
 
     def _turned(self, register: int, kind: int, by: int) -> Value:
-        return self.turns.turned(self._at, self._of(register), kind, by, self._of(by)) or self._new()
+        return self.turns.turned(self._at, self._of(register), kind, by, self._of(by), self._loaded) or self._new()
 
     def _enter(self, raw: arm.CsInsn) -> None:
         target = raw.operands[0].imm & ~1 if raw.operands[0].type == arm.ARM_OP_IMM else 0

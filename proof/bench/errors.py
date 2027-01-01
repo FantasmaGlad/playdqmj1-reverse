@@ -10,3 +10,7 @@ class Refused(Exception):
 
 class Misused(Exception):
     pass
+
+
+class Unreadable(ValueError):
+    pass

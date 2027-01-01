@@ -21,7 +21,7 @@ from bench.storm import MOST_SECONDS, Strict
 from bench.subject import ALIGNMENT, Subject
 from bench.states import State
 from bench.turns import BIT
-from bench.watch import Coverage, Seen
+from bench.watch import Coverage, Seen, repeated_in
 from bench.workbench import Bench
 
 EQUAL, SHORT, PARTIAL, DIVERGES = "equal", "SHORT", "PARTIAL", "DIVERGES"
@@ -125,7 +125,7 @@ class Judge:
 
     def play(self, name: str, mode: str, plan: Plan, seed: int, stops: tuple[str, ...] = ()) -> Part:
         subject = self.subject(name, mode, stops)
-        findings = Search(subject, seed).run(plan.budget)
+        findings = Search(subject, seed, is_swept=mode != STRICT).run(plan.budget)
         cut_places = sum(map(len, subject.watch.cuts.values()))
         part = Part(findings, subject.confirmed, subject.undeclared, subject.repairs.touched, cut_places, subject.glimpsed_for_good)
         part.early = subject.early_reads
@@ -153,12 +153,13 @@ class Judge:
         report.reasons = [reason for part in parts for reason in part.reasons]
         report.reasons += [_told_early(register, *read) for register, read in sorted(subject.early_reads.items())]
         if report.cases and not subject.through:
-            report.unread = [each for each in subject.function.flow.unusual if each not in subject.undeclared]
+            report.unread = [each for each in subject.function.flow.unusual if each not in subject.undeclared | subject.unset.places]
         self._add_glimpses(report, subject, [part.glimpsed for part in parts])
         self._measure(report, subject, parts[0].cut_places)
+        report.touched = sorted(set().union(*(part.touched for part in parts)))
+        report.reasons += subject.unset.never_read(report.touched) if mode == SIMULATED else []
         difference = next((each for found in findings for each in found.differences), None)
         self._conclude(report, subject, plan, findings, difference)
-        report.touched = sorted(set().union(*(part.touched for part in parts)))
         return Trial(report, [each.case for found in findings for each in found.pool], difference)
 
     def try_out(self, name: str, mode: str, plan: Plan, stops: tuple[str, ...] = ()) -> Trial:
@@ -186,6 +187,8 @@ class Judge:
         report.outcomes, report.reached = len(goals.outcomes), len(goals.outcomes & seen)
         report.ours = "" if subject.through else f"{len(subject.wanted & seen)}/{len(subject.wanted)}"
         report.infeasible = len(subject.infeasible)
+        if report.mode == SIMULATED and (repeated := repeated_in(goals, seen)):
+            report.counts["repeated"] = len(repeated)
         carries = {each[1:] for each in seen if each[0] == "carry"}
         report.carries = f"{len(carries)}/{2 * len(subject.flags.lows & subject.flags.setters.keys())}"
         wide = {each[1:3] for each in seen if each[0] == "cut" and each[3]}
@@ -262,7 +265,7 @@ def holes_of(subject: Subject, mode: str, findings: list[Findings]) -> list[str]
         return reasons
     step = 2 if subject.function.is_thumb else 4
     reasons += _listed("never executed", goals.instructions - subject.confirmed.executed(step))
-    unseen = {each for each in goals.stores if ("store", *each) not in seen}
+    unseen = {each for each in goals.stores if ("store", *each) not in seen} - repeated_in(goals, seen)
     silent = {each[0] for each in unseen if ("silent", *each) in seen or ("frame", *each) not in seen}
     reasons += _listed("stores never seen to change memory", silent)
     reasons += _listed("comparisons never seen at equality", {at for at in goals.equalities if ("near", at, 0) not in seen})

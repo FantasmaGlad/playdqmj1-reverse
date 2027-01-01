@@ -10,11 +10,11 @@ from bench.program import Closure
 from bench.types import shown
 from bench.workbench import Bench
 
-RULES = 6
+RULES = 7
 
 
 def _layout(layout: Layout) -> list:
-    return [shown(layout.result), [shown(word) for word in layout.words]]
+    return [shown(layout.result), [shown(word) for word in layout.words], *(["variadic"] if layout.is_variadic else ()), *([layout.given.row] if layout.given is not None else ())]
 
 
 def _common(bench: Bench, closure: Closure) -> list[str]:

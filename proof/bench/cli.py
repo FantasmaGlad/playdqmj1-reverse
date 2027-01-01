@@ -8,6 +8,7 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
+from bench.callees import remarks_of_rows
 from bench.checks import remarks_on
 from bench.errors import Misused, Refused
 from bench.files import as_json, write_whole
@@ -79,7 +80,7 @@ def parser() -> argparse.ArgumentParser:
     prove.add_argument("--vectors", type=Path, help="folder outside every repository that receives the kept cases")
     actions.add_parser("check", parents=[chosen], help="compare the prototypes with the map, without running anything")
     mutants = actions.add_parser("mutants", parents=[chosen], help="plant faults in the C and see whether they are refused")
-    mutants.add_argument("--count", type=_positive, default=10, help="faults judged per function, 10 by default")
+    mutants.add_argument("--count", type=_positive, help="faults judged per function, by default one place in ten, from 10 to 60")
     mutants.add_argument("--seed", type=_positive, help="seed of the draw")
     mutants.add_argument("--within", type=float, default=240.0, help="seconds after which the command stops, 240 by default")
     mutants.add_argument("--fresh", action="store_true", help="plant again")
@@ -128,7 +129,7 @@ def _reported(reports: Iterable[dict[str, Any]], as_document: bool) -> int:
 
 
 def _check(session: Session) -> int:
-    remarks = list(remarks_on(session.bench, session.names))
+    remarks = [*remarks_on(session.bench, session.names), *remarks_of_rows(session.bench, session.choice.states)]
     refused = sum(remark.is_refusal for remark in remarks)
     stale = Recorder(session).stale()
     if session.choice.json:

@@ -17,10 +17,11 @@ from unicorn import arm_const as names
 
 from bench.aimed import Aim, Stored, aims_of, told_by
 from bench.case import ENDLESS, UNDEFINED, Access, Call, Case, Outcome, Told
+from bench.formats import add_asked, asked_at
 from bench.layout import REGISTERS, Layout
 from bench.memory import DISPLAY, DISPLAY_END, STOP, Memory
-from bench.objects import content_for, end_of, given_by
-from bench.setting import Setting, is_device
+from bench.objects import answered_by, content_for, end_of
+from bench.setting import GARBAGE, Setting, is_device
 from bench.types import Kind
 
 TOP = 0x027E3C00
@@ -35,7 +36,7 @@ USER_MODE, THUMB_BIT = 0x1F, 0x20
 SAVED = 0x5AFE0000
 ARGUMENTS = tuple(names.UC_ARM_REG_R0 + rank for rank in range(REGISTERS))
 KEPT = tuple(names.UC_ARM_REG_R0 + rank for rank in range(4, 12))
-LEFT = tuple(zip((*ARGUMENTS[1:], names.UC_ARM_REG_R12), (0xBAD10001, 0xBAD10002, 0xBAD10003, 0xBAD1000C), strict=True))
+LOOSE = "a format of the memory that asks for words"
 WORD = (1 << 32) - 1
 
 
@@ -50,6 +51,11 @@ class Processor(Memory):
         self.halts_on: frozenset[bool] = frozenset()
         self.shift = 0
         self.saved_slots: frozenset[int] | None = None
+        self.named: int | None = None
+        self.unset: dict[int, str] = {}
+        self.unpassed: dict[int, str] = {}
+        self.lent: dict[int, str] = {}
+        self.met: set[str] = set()
         self.on_load: Callable[[int], None] | None = None
         self.on_store: Callable[[int, int, int], None] | None = None
         self.handles: list[int] = []
@@ -62,6 +68,8 @@ class Processor(Memory):
                 self.hook(UC_HOOK_BLOCK, self._on_own_block, begin=low, end=high - 1)
             for address in setting.cuts:
                 self.hook(UC_HOOK_BLOCK, self._on_cut, begin=address, end=address)
+            for address in setting.formatted:
+                self.hook(UC_HOOK_BLOCK, self._on_formatted, begin=address, end=address)
         else:
             self.hook(UC_HOOK_BLOCK, self._on_block)
 
@@ -73,6 +81,9 @@ class Processor(Memory):
         self.reads: dict[tuple[int, int], None] = {}
         self.late: dict[tuple[int, int], Counter[int]] = {}
         self.sites: list[int] = []
+        self.loose: dict[int, tuple[int, int]] = {}
+        self.lent.clear()
+        self.unwritten: int | None = None
         self.writes: dict[tuple[int, int], None] = {}
         self.events: list[Call | Access] = []
         self.turns: dict[int, int] = {}
@@ -85,7 +96,7 @@ class Processor(Memory):
         self.entry, self.depth, self.is_entering = 0, FLOOR, False
         self.first_entry: tuple[int, int] | None = None
         self.handed = WORD
-        self.is_halted = False
+        self.is_halted = self.is_excused = False
         self.case = case
         self.top = TOP
         self.declared = self.ceiling = CEILING
@@ -191,9 +202,28 @@ class Processor(Memory):
                 turns[len(self.sites)] += 1
 
     def _read_undefined(self, address: int) -> None:
-        self.fault = self.fault or UNDEFINED
+        word = address & -4
+        row = self.unset.get(self.top - word) or self.lent.get(word)
+        if row is not None and self.fault is None:
+            self.halt_unset(row)
+            return
+        if self.fault is None:
+            self.fault, self.unwritten = UNDEFINED, self.top - word
         if self.is_halted or (self.escaped or address >= self.handed) not in self.halts_on:
             return
+        self._halt()
+
+    def halt_unset(self, row: str) -> None:
+        self.met.add(row)
+        self.is_excused = True
+        self.fault = UNDEFINED
+        self._halt()
+
+    def leave_below(self, top: int) -> None:
+        if self.owns(top):
+            self.written[: top - FLOOR] = bytes(top - FLOOR)
+
+    def _halt(self) -> None:
         self.is_halted = True
         (start, size), at = self.block, self.uc.reg_read(names.UC_ARM_REG_PC)
         if self.is_first_time and start <= at < start + size:
@@ -219,6 +249,13 @@ class Processor(Memory):
         if address != self.start:
             self.called = address
             uc.emu_stop()
+
+    def _on_formatted(self, uc: Uc, address: int, _size: int, _data: object) -> None:
+        site = uc.reg_read(names.UC_ARM_REG_LR)
+        if any(low <= site < high for low, high in self.inside):
+            asked = asked_at(self, self.setting.layouts(address))
+            if not asked.is_constant and (asked.words or asked.refusal):
+                self.fault = self.fault or LOOSE
 
     def _on_block(self, uc: Uc, address: int, size: int, _data: object) -> None:
         for low, high in self.inside:
@@ -288,6 +325,8 @@ class Processor(Memory):
                 self.fault = self.fault or TOO_MANY_CALLS
                 return self._outcome()
             self._answer(self.called & ~1, rank)
+            if self.is_halted:
+                return self._outcome()
             rank += 1
             at = self.uc.reg_read(names.UC_ARM_REG_LR)
             flags = self.uc.reg_read(names.UC_ARM_REG_CPSR)
@@ -295,20 +334,19 @@ class Processor(Memory):
 
     def _answer(self, callee: int, rank: int) -> None:
         case, layout = self.case, self.setting.layouts(callee)
-        stack = self.uc.reg_read(names.UC_ARM_REG_SP)
         arguments, filled = [], []
+        asked = asked_at(self, layout)
         for word, kind in enumerate(layout.words):
             if kind.form == "padding":
                 continue
-            if word < REGISTERS:
-                value = self.uc.reg_read(ARGUMENTS[word])
-            else:
-                value = int.from_bytes(self.read(stack + 4 * (word - REGISTERS), 4), "little")
+            value = self.word_at(word)
             self.handed = min(self.handed, value) if self.owns(value) else self.handed
             arguments.append(self._token(value, kind, callee, word) if self.owns(value) else value)
             if self.owns(value) and kind.form == "pointer" and kind.size and not kind.is_constant:
                 filled.append((word, value, min(kind.size, CEILING - value)))
         site = self.uc.reg_read(names.UC_ARM_REG_LR)
+        if layout.is_variadic and not add_asked(self, asked, arguments, len(layout.words), site):
+            return
         self.sites.append(site)
         self.events.append(Call(callee, site, tuple(arguments), self._newly_changed(), self._aims()))
         self._return(layout, case.answers, rank)
@@ -320,10 +358,24 @@ class Processor(Memory):
             self.uc.mem_write(address, content_for(self.case.fills, rank, word, size))
             self.written[address - FLOOR : address - FLOOR + size] = b"\1" * size
 
+    def word_at(self, word: int) -> int:
+        if word < REGISTERS:
+            return self.uc.reg_read(ARGUMENTS[word])
+        return int.from_bytes(self.read(self.slot(word), 4), "little")
+
+    def slot(self, word: int) -> int:
+        return self.uc.reg_read(names.UC_ARM_REG_SP) + 4 * (word - REGISTERS)
+
+    def marks(self, address: int, size: int) -> bytes:
+        return bytes(self.written[address - FLOOR : address - FLOOR + size])
+
+    def halt_undefined(self) -> None:
+        self.fault, self.is_halted = UNDEFINED, True
+
     def _return(self, layout: Layout, answers: tuple[int, ...], rank: int) -> None:
         kind = layout.result
-        self.uc.reg_write(ARGUMENTS[0], given_by(kind, answers[rank % len(answers)]) & WORD)
-        for register, garbage in LEFT:
+        self.uc.reg_write(ARGUMENTS[0], answered_by(layout, answers[rank % len(answers)], self.pristine) & WORD)
+        for register, garbage in zip((*ARGUMENTS[1:], names.UC_ARM_REG_R12), GARBAGE, strict=True):
             self.uc.reg_write(register, garbage)
         if kind.form == "wide":
             self.uc.reg_write(ARGUMENTS[1], answers[(rank + 1) % len(answers)] & WORD)

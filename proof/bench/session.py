@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 
 from bench.bounds import Bounds
+from bench.callees import verify
 from bench.errors import Misused
 from bench.gamemap import GameMap
 from bench.judge import Judge
@@ -74,7 +75,9 @@ class Session:
         return {}
 
     def judge(self, name: str) -> Judge:
-        return Judge(self.bench, self.state(self.bench.symbols.by_name[name].module))
+        state = self.state(self.bench.symbols.by_name[name].module)
+        verify(self.bench, state, name)
+        return Judge(self.bench, state)
 
 
 def path_from(variable: str) -> Path | None:

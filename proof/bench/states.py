@@ -3,6 +3,7 @@ from __future__ import annotations
 import functools
 import hashlib
 import subprocess
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -112,10 +113,21 @@ def _overlaid(state: State, module: str, images: Images) -> State:
     return State(state.name, (*kept, module), ((MAIN, bytes(memory)), *state.parts[1:]), True)
 
 
-def state_for(root: Path, module: str, images: Images, wanted: str | None) -> State:
+def _names_in(root: Path) -> list[str]:
     if not root.is_dir():
         raise Refused(root, 0, "not a folder of states")
-    names = sorted(each.name for each in root.iterdir() if (each / "state.json").is_file())[:MOST_STATES]
+    return sorted(each.name for each in root.iterdir() if (each / "state.json").is_file())[:MOST_STATES]
+
+
+def states_with(root: Path, module: str) -> Iterator[State]:
+    for name in _names_in(root):
+        modules = _described(root / name)
+        if module in modules:
+            yield _loaded(root / name, modules)
+
+
+def state_for(root: Path, module: str, images: Images, wanted: str | None) -> State:
+    names = _names_in(root)
     if wanted is not None:
         names = [name for name in names if name == wanted]
     described = {name: _described(root / name) for name in names}

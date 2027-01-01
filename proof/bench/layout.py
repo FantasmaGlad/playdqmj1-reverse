@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from bench.given import Given
 from bench.types import VOID, WORD, WORD_KIND, Kind, Prototype
 
 REGISTERS = 4
@@ -14,6 +15,8 @@ class Layout:
     result: Kind
     words: tuple[Kind, ...]
     ranks: tuple[int, ...]
+    is_variadic: bool = False
+    given: Given | None = None
 
 
 def rank_of(argument: str) -> int:
@@ -42,7 +45,7 @@ def lay_out(prototype: Prototype) -> Layout:
             pieces = [kind]
         words.extend(pieces)
         ranks.extend([rank] * len(pieces))
-    return Layout(result, tuple(words), tuple(ranks))
+    return Layout(result, tuple(words), tuple(ranks), prototype.is_variadic)
 
 
 def unknown(words: int) -> Layout:
